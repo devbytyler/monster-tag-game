@@ -15,7 +15,10 @@
     "lint:fix": "oxlint --fix",
     "preview": "pnpm run build && vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck": "tsc -b --noEmit",
+    "knip": "knip",
+    "prepare": "husky"
   },
   "dependencies": {
     "hono": "4.11.1",
@@ -28,12 +31,24 @@
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.1",
+    "husky": "^9.1.7",
+    "knip": "^6.51.0",
+    "lint-staged": "^17.6.3",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "typescript": "5.9.3",
     "vite": "^7.0.0",
     "vitest": "^5.1.2",
     "wrangler": "4.136.1"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,jsx,mjs,cjs}": [
+      "oxlint --fix --no-error-on-unmatched-pattern",
+      "oxfmt --no-error-on-unmatched-pattern"
+    ],
+    "*.{json,jsonc,css,html,md,yaml,yml}": [
+      "oxfmt --no-error-on-unmatched-pattern"
+    ]
   },
   "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9",
   "cloudflare": {

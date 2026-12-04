@@ -80,6 +80,8 @@ The project targets **$0/month** on the **Cloudflare Workers Free plan** (~28.2 
 - `pnpm check` — Type-check, build, and `wrangler deploy --dry-run`
 - `pnpm lint` — Oxlint (`pnpm lint:fix` to auto-fix)
 - `pnpm fmt` — Oxfmt (`pnpm fmt:check` to check formatting)
+- `pnpm typecheck` — `tsc -b --noEmit`
+- `pnpm knip` — Unused files, exports, and dependencies check
 - `pnpm test` — Run unit tests with Vitest (`pnpm test:watch` for watch mode)
 - `pnpm cf-typegen` — Regenerate `worker-configuration.d.ts` after changing `wrangler.json` bindings
 - `pnpm deploy` — Deploy frontend + Worker/DOs together via `wrangler deploy`
