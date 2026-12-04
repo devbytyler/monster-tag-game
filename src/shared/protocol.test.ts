@@ -17,6 +17,11 @@ describe("protocol schemas", () => {
     });
   });
 
+  it("parses an explicit join rejection", () => {
+    const rejection = { type: "join_rejected", message: "Room has started." };
+    expect(ServerMessageSchema.parse(rejection)).toEqual(rejection);
+  });
+
   it("parses named players in room state and rejects invalid players", () => {
     const state = {
       type: "room_state",

@@ -12,7 +12,14 @@ import {
 type PlayerState = { name: string; ready: boolean; position: PlayerPosition | null };
 
 export class GameRoom extends Server<Env> {
+  static options = { hibernate: true };
+
   private started = false;
+
+  onStart() {
+    // Positions exist only after starting and survive hibernation on each socket.
+    this.started = this.getPlayers().some((player) => player.position !== null);
+  }
 
   private getPlayers(excludeId?: string) {
     return [...this.getConnections<PlayerState>()]
@@ -35,6 +42,8 @@ export class GameRoom extends Server<Env> {
 
   onConnect(connection: Connection<PlayerState>) {
     if (this.started) {
+      const reply: ServerMessage = { type: "join_rejected", message: ROOM_STARTED_MESSAGE };
+      connection.send(JSON.stringify(reply));
       connection.close(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
       return;
     }
@@ -79,6 +88,14 @@ export class GameRoom extends Server<Env> {
       const reply: ServerMessage = { type: "pong", connections };
       connection.send(JSON.stringify(reply));
     } else {
+      if (this.started && parsed.data.type !== "start") {
+        const reply: ServerMessage = {
+          type: "error",
+          message: "Player settings cannot be changed after the room starts.",
+        };
+        connection.send(JSON.stringify(reply));
+        return;
+      }
       if (parsed.data.type === "start") {
         if (this.started || !canStartRoom(this.getPlayers())) {
           const reply: ServerMessage = {

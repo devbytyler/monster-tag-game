@@ -14,6 +14,19 @@ import { GameCanvas } from "./GameCanvas";
 type ConnectionStatus = "connecting" | "connected" | "disconnected" | "rejected";
 type RoomState = Extract<ServerMessage, { type: "room_state" }>;
 
+function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
+  return (
+    previous !== null &&
+    previous.started === next.started &&
+    previous.connections === next.connections &&
+    previous.players.length === next.players.length &&
+    previous.players.every((player, index) => {
+      const other = next.players[index];
+      return player.id === other.id && player.name === other.name && player.ready === other.ready;
+    })
+  );
+}
+
 interface RoomViewProps {
   roomCode: string;
   onLeave: () => void;
@@ -76,34 +89,66 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [copied, setCopied] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const snapshot = useRef<RoomState | null>(null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const debugRef = useRef<HTMLPreElement>(null);
+  const rejected = useRef(false);
+
+  const updateDebug = (fallback: string) => {
+    if (debugRef.current && detailsRef.current?.open) {
+      debugRef.current.textContent = snapshot.current
+        ? JSON.stringify(snapshot.current, null, 2)
+        : fallback;
+    }
+  };
 
   const socket = usePartySocket({
     party: "game-room",
     room: roomCode,
-    shouldReconnectOnClose: (event) => event.code !== ROOM_STARTED_CLOSE_CODE,
+    shouldReconnectOnClose: (event) => !rejected.current && event.code !== ROOM_STARTED_CLOSE_CODE,
     onOpen() {
+      rejected.current = false;
       setStatus("connecting");
       setRoomState(null);
       setRoomError(null);
+      snapshot.current = null;
+      updateDebug("Waiting for room state...");
     },
     onClose(event) {
-      setStatus(event.code === ROOM_STARTED_CLOSE_CODE ? "rejected" : "disconnected");
-      setRoomError(event.code === ROOM_STARTED_CLOSE_CODE ? ROOM_STARTED_MESSAGE : null);
+      const wasRejected = rejected.current || event.code === ROOM_STARTED_CLOSE_CODE;
+      setStatus(wasRejected ? "rejected" : "disconnected");
+      setRoomError(wasRejected ? ROOM_STARTED_MESSAGE : null);
+      updateDebug("Disconnected.");
     },
     onMessage(event) {
       if (typeof event.data !== "string") return;
+      let raw: unknown;
       try {
-        const parsed = ServerMessageSchema.safeParse(JSON.parse(event.data));
-        if (!parsed.success) return;
-
-        if (parsed.data.type === "room_state") {
-          setRoomState(parsed.data);
-          setStatus("connected");
-        } else if (parsed.data.type === "error") {
-          setRoomError(parsed.data.message);
-        }
+        raw = JSON.parse(event.data);
       } catch {
-        // Ignore non-JSON messages
+        setRoomError("Received an invalid room message.");
+        return;
+      }
+      const parsed = ServerMessageSchema.safeParse(raw);
+      if (!parsed.success) {
+        setRoomError("Received an invalid room message.");
+        return;
+      }
+
+      if (parsed.data.type === "room_state") {
+        const next = parsed.data;
+        const previous = snapshot.current;
+        snapshot.current = next;
+        updateDebug("Waiting for room state...");
+        if (!sameRoomSummary(previous, next)) setRoomState(next);
+        if (!previous) setStatus("connected");
+      } else if (parsed.data.type === "error") {
+        setRoomError(parsed.data.message);
+      } else if (parsed.data.type === "join_rejected") {
+        rejected.current = true;
+        setStatus("rejected");
+        setRoomError(parsed.data.message);
+        socket.close(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
       }
     },
   });
@@ -140,7 +185,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         </header>
       )}
 
-      {roomState?.started && <GameCanvas players={roomState.players} currentPlayerId={socket.id} />}
+      {roomState?.started && <GameCanvas snapshot={snapshot} currentPlayerId={socket.id} />}
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
         {status !== "connected" && status !== "rejected" && (
@@ -245,19 +290,26 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       </section>
 
       <details
+        ref={detailsRef}
         open={!roomState?.started}
+        onToggle={() =>
+          updateDebug(
+            status === "disconnected" || status === "rejected"
+              ? "Disconnected."
+              : "Waiting for room state...",
+          )
+        }
         className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4"
       >
         <summary className="cursor-pointer text-sm font-semibold text-zinc-200">
           Room state (debug)
         </summary>
         <p className="text-xs text-zinc-400">Latest server broadcast of connected players.</p>
-        <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 font-mono text-xs text-zinc-300">
-          {roomState
-            ? JSON.stringify(roomState, null, 2)
-            : status === "disconnected" || status === "rejected"
-              ? "Disconnected."
-              : "Waiting for room state..."}
+        <pre
+          ref={debugRef}
+          className="overflow-x-auto rounded-lg bg-zinc-900 p-3 font-mono text-xs text-zinc-300"
+        >
+          Waiting for room state...
         </pre>
       </details>
     </div>

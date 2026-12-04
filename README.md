@@ -2,33 +2,33 @@
 
 A real-time multiplayer arena tag & survival web game.
 
-## How to Play
+## Planned Gameplay
 
 - **Don't stay cursed:** One player becomes **Cursed**, while monsters hunt whoever holds the curse.
 - **Pass the curse:** Tag another player to pass the curse (with a brief tag-back immunity window).
 - **Survive:** Get caught by the monster and you're eliminated. Last survivor wins!
-- **Monsters & Powerups:** Features classic archetypes from the original (**Basic, Jumper, Glutton, Ghost, Possessor, Speed Demon, XLR8R, Hook**) plus an expanding roster of horror monsters (zombies, werewolves, vampires, and more) and arena powerups (**Speed**, **Size**, **Trap**, **Forcefield**).
+- **Monsters & Powerups:** The planned roster includes classic archetypes from the original (**Basic, Jumper, Glutton, Ghost, Possessor, Speed Demon, XLR8R, Hook**), more horror monsters, and arena powerups (**Speed**, **Size**, **Trap**, **Forcefield**).
 
 ## Tech Stack
 
 - **UI & Lobby (`src/client/`):** React 19, TypeScript, Vite, Tailwind CSS
-- **Arena Renderer:** PixiJS (v8) or HTML5 Canvas 2D running outside React's render cycle
+- **Arena Renderer:** HTML5 Canvas 2D running outside React's render cycle
 - **Multiplayer Backend (`src/worker/`):** Cloudflare Workers, Hono, and SQLite-backed Durable Objects via `partyserver` (with `partysocket` on the client)
-- **Shared Simulation (`src/shared/`):** Pure TypeScript physics, collision math, monster configs, and message types shared by client and server
+- **Shared Code (`src/shared/`):** Arena constants, spawn positions, and message schemas; shared physics and monster definitions are planned
 - **Audio & Stats (planned):** Howler.js for SFX/music; Durable Object SQLite / Cloudflare D1 for team leaderboards
 
 ## Project Structure
 
 ```text
 src/
-├── client/   # React UI shell (lobby, room links, monster picker, HUD) + canvas mount
-├── worker/      # Cloudflare Worker (Hono) + partyserver Durable Object game rooms
-└── shared/      # Pure TS physics, monster definitions, and WebSocket protocol types
+├── client/   # React lobby and canvas renderer
+├── worker/   # Cloudflare Worker and partyserver Durable Object game rooms
+└── shared/   # Arena constants, room codes, and WebSocket protocol
 ```
 
 ## Local Development
 
-Requires **Node.js 20+** with **Corepack** (`corepack enable`). Everything (frontend HMR + local Cloudflare Workers & Durable Objects via `workerd`) runs in one command:
+Requires **Node.js 22.12+ on Node 22, Node 24, or Node 26+** and **Corepack** (`corepack enable`; install Corepack separately if your Node distribution does not include it). Everything (frontend HMR + local Cloudflare Workers & Durable Objects via `workerd`) runs in one command:
 
 ```bash
 pnpm install
@@ -39,6 +39,7 @@ Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to tes
 Each player receives a random adjective-animal name on connection, which they can edit in the room. Names must contain 1–32 characters, may be duplicated, and are reassigned on reconnect. Once all connected players are ready, anyone can start the room. New players cannot join after it starts, including players who refresh or reconnect; the room resets when everyone leaves. Starting changes the room state but does not yet begin gameplay. Rooms display the latest server-broadcast state for debugging, including PartySocket connection IDs, which are not authenticated identities. The debug view does not expose Durable Object internals or storage.
 If the connection drops, room controls are disabled and the last snapshot may be stale. Leave Room remains available.
 Starting shows a stationary dot for each player at a server-assigned random position and collapses the debug view, which remains available to open. Movement and other gameplay are not implemented yet.
+Idle rooms can hibernate with connected sockets. The current started state is recovered from their spawn positions; this is not match persistence or player reconnection. The canvas reads the latest snapshot outside React, but prediction and interpolation are not implemented yet.
 
 ### Useful Scripts
 

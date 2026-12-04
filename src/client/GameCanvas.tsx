@@ -1,12 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, type PlayerPosition } from "../shared/arena";
 
 interface GameCanvasProps {
-  players: readonly { id: string; position: PlayerPosition | null }[];
+  snapshot: RefObject<{
+    players: readonly { id: string; position: PlayerPosition | null }[];
+  } | null>;
   currentPlayerId: string;
 }
 
-export function GameCanvas({ players, currentPlayerId }: GameCanvasProps) {
+export function GameCanvas({ snapshot, currentPlayerId }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -18,15 +20,21 @@ export function GameCanvas({ players, currentPlayerId }: GameCanvasProps) {
       return;
     }
 
-    context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
-    for (const player of players) {
-      if (!player.position) continue;
-      context.beginPath();
-      context.arc(player.position.x, player.position.y, PLAYER_RADIUS, 0, Math.PI * 2);
-      context.fillStyle = player.id === currentPlayerId ? "#f87171" : "#7dd3fc";
-      context.fill();
-    }
-  }, [players, currentPlayerId]);
+    let frame: number;
+    const render = () => {
+      context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+      for (const player of snapshot.current?.players ?? []) {
+        if (!player.position) continue;
+        context.beginPath();
+        context.arc(player.position.x, player.position.y, PLAYER_RADIUS, 0, Math.PI * 2);
+        context.fillStyle = player.id === currentPlayerId ? "#f87171" : "#7dd3fc";
+        context.fill();
+      }
+      frame = requestAnimationFrame(render);
+    };
+    render();
+    return () => cancelAnimationFrame(frame);
+  }, [snapshot, currentPlayerId]);
 
   return (
     <figure className="space-y-2">

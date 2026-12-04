@@ -142,16 +142,42 @@ describe("worker", () => {
           ],
         }),
       );
+      const afterStart = broadcast.mock.calls.length;
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "Alice Again" }));
+      room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
+      expect(first.state?.name).toBe("Alice");
+      expect(first.state?.ready).toBe(true);
+      expect(first.send).toHaveBeenLastCalledWith(
+        JSON.stringify({
+          type: "error",
+          message: "Player settings cannot be changed after the room starts.",
+        }),
+      );
+      expect(broadcast).toHaveBeenCalledTimes(afterStart);
       expect(first.state?.position).toEqual(firstPosition);
       expect(second.state?.position).toEqual(secondPosition);
+
+      const restoredRoom = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restoredRoom, "getConnections").mockReturnValue([first, second]);
+      restoredRoom.onStart();
+      const restoredLatePlayer = makeConnection("restored-late");
+      restoredRoom.onConnect(restoredLatePlayer);
+      expect(restoredLatePlayer.close).toHaveBeenCalledWith(
+        ROOM_STARTED_CLOSE_CODE,
+        ROOM_STARTED_MESSAGE,
+      );
+
       const latePlayer = makeConnection("three");
       connections.mockReturnValue([first, second, latePlayer]);
       const beforeRejectedJoin = broadcast.mock.calls.length;
       room.onConnect(latePlayer);
       expect(latePlayer.close).toHaveBeenCalledWith(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
+      expect(latePlayer.send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "join_rejected", message: ROOM_STARTED_MESSAGE }),
+      );
       expect(latePlayer.state).toBeNull();
       expect(broadcast).toHaveBeenCalledTimes(beforeRejectedJoin);
+      vi.mocked(latePlayer.send).mockClear();
       room.onMessage(latePlayer, JSON.stringify({ type: "ping" }));
       expect(latePlayer.send).not.toHaveBeenCalled();
       room.onClose(latePlayer);

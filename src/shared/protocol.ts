@@ -60,6 +60,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("error"),
     message: z.string(),
   }),
+  z.object({
+    type: z.literal("join_rejected"),
+    message: z.string(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
