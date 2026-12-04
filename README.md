@@ -42,7 +42,8 @@ Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to tes
 - `pnpm dev` — Start Vite + local Cloudflare Workers runtime
 - `pnpm build` — Type-check and build client + worker
 - `pnpm check` — Type-check, build, and dry-run `wrangler deploy`
-- `pnpm lint` — Run ESLint
+- `pnpm lint` — Run Oxlint (`pnpm lint:fix` to auto-fix)
+- `pnpm fmt` — Format code with Oxfmt (`pnpm fmt:check` to check formatting)
 - `pnpm cf-typegen` — Regenerate `worker-configuration.d.ts` after editing `wrangler.json`
 - `pnpm deploy` — Deploy to Cloudflare Workers (`pnpm exec wrangler login` once first)
 

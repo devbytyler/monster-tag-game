@@ -78,6 +78,7 @@ The project targets **$0/month** on the **Cloudflare Workers Free plan** (~28.2 
 - `pnpm dev` — Local Vite HMR + Cloudflare Workers/DO runtime (`workerd`) in one process (`http://localhost:5173`). Open multiple browser tabs to test multiplayer.
 - `pnpm build` — `tsc -b && vite build`
 - `pnpm check` — Type-check, build, and `wrangler deploy --dry-run`
-- `pnpm lint` — ESLint
+- `pnpm lint` — Oxlint (`pnpm lint:fix` to auto-fix)
+- `pnpm fmt` — Oxfmt (`pnpm fmt:check` to check formatting)
 - `pnpm cf-typegen` — Regenerate `worker-configuration.d.ts` after changing `wrangler.json` bindings
 - `pnpm deploy` — Deploy frontend + Worker/DOs together via `wrangler deploy`
