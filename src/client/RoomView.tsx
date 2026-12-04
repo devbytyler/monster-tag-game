@@ -1,8 +1,16 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import usePartySocket from "partysocket/react";
-import { ServerMessageSchema, type ClientMessage, type ServerMessage } from "../shared/protocol";
+import {
+  PlayerNameSchema,
+  ROOM_STARTED_CLOSE_CODE,
+  ROOM_STARTED_MESSAGE,
+  ServerMessageSchema,
+  canStartRoom,
+  type ClientMessage,
+  type ServerMessage,
+} from "../shared/protocol";
 
-type ConnectionStatus = "connecting" | "connected" | "disconnected";
+type ConnectionStatus = "connecting" | "connected" | "disconnected" | "rejected";
 type RoomState = Extract<ServerMessage, { type: "room_state" }>;
 
 interface RoomViewProps {
@@ -10,28 +18,76 @@ interface RoomViewProps {
   onLeave: () => void;
 }
 
-const statusStyles: Record<ConnectionStatus, string> = {
-  connected: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
-  connecting: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
-  disconnected: "bg-rose-500/15 text-rose-300 ring-rose-500/30",
-};
+function PlayerNameInput({
+  name,
+  disabled,
+  onUpdate,
+}: {
+  name: string;
+  disabled: boolean;
+  onUpdate: (name: string) => boolean;
+}) {
+  const [draft, setDraft] = useState(name);
+  const [error, setError] = useState(false);
+  const lastSentName = useRef(name);
+
+  return (
+    <div className="min-w-0 flex-1">
+      <input
+        aria-label="Your player name"
+        aria-invalid={error}
+        aria-describedby={error ? "player-name-error" : undefined}
+        className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2 text-zinc-100 focus:border-red-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        maxLength={32}
+        disabled={disabled}
+        value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setError(false);
+        }}
+        onBlur={() => {
+          if (disabled) return;
+          const parsed = PlayerNameSchema.safeParse(draft);
+          if (!parsed.success) {
+            setError(true);
+            return;
+          }
+          setDraft(parsed.data);
+          if (parsed.data !== lastSentName.current && onUpdate(parsed.data)) {
+            lastSentName.current = parsed.data;
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+      {error && (
+        <p id="player-name-error" role="alert" className="mt-1 text-xs text-rose-400">
+          Enter a name of 1–32 characters without control characters.
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [roomState, setRoomState] = useState<RoomState | null>(null);
-  const [lastPong, setLastPong] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
 
   const socket = usePartySocket({
     party: "game-room",
     room: roomCode,
+    shouldReconnectOnClose: (event) => event.code !== ROOM_STARTED_CLOSE_CODE,
     onOpen() {
-      setStatus("connected");
-    },
-    onClose() {
-      setStatus("disconnected");
+      setStatus("connecting");
       setRoomState(null);
-      setLastPong(null);
+      setRoomError(null);
+    },
+    onClose(event) {
+      setStatus(event.code === ROOM_STARTED_CLOSE_CODE ? "rejected" : "disconnected");
+      setRoomError(event.code === ROOM_STARTED_CLOSE_CODE ? ROOM_STARTED_MESSAGE : null);
     },
     onMessage(event) {
       if (typeof event.data !== "string") return;
@@ -41,8 +97,9 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
         if (parsed.data.type === "room_state") {
           setRoomState(parsed.data);
-        } else if (parsed.data.type === "pong") {
-          setLastPong(new Date().toLocaleTimeString());
+          setStatus("connected");
+        } else if (parsed.data.type === "error") {
+          setRoomError(parsed.data.message);
         }
       } catch {
         // Ignore non-JSON messages
@@ -50,11 +107,19 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     },
   });
 
-  const sendPing = () => {
-    const msg: ClientMessage = { type: "ping" };
-    socket.send(JSON.stringify(msg));
+  const currentPlayer = roomState?.players.find((player) => player.id === socket.id);
+  const otherPlayers = roomState?.players.filter((player) => player.id !== socket.id) ?? [];
+  const canStart =
+    status === "connected" && roomState && !roomState.started && canStartRoom(roomState.players);
+  const sendMessage = (message: ClientMessage): boolean => {
+    if (socket.readyState !== WebSocket.OPEN) {
+      setRoomError("Connection unavailable. Please wait to reconnect.");
+      return false;
+    }
+    setRoomError(null);
+    socket.send(JSON.stringify(message));
+    return true;
   };
-
   const copyInviteLink = async () => {
     await navigator.clipboard.writeText(window.location.href);
     setCopied(true);
@@ -69,14 +134,13 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       </header>
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-zinc-400">Status</span>
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ${statusStyles[status]}`}
-          >
-            {status}
-          </span>
-        </div>
+        {status !== "connected" && status !== "rejected" && (
+          <p role="status" className="text-sm text-amber-300">
+            {status === "connecting"
+              ? "Connecting to room..."
+              : "Connection lost. Reconnecting... Room state may be out of date."}
+          </p>
+        )}
 
         <div className="flex items-center justify-between text-sm">
           <span className="text-zinc-400">Players Connected</span>
@@ -85,25 +149,63 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           </span>
         </div>
 
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-zinc-400">Room</span>
+          <span className="text-zinc-100">
+            {roomState ? (roomState.started ? "Started" : "Waiting") : "—"}
+          </span>
+        </div>
+
         {roomState && (
-          <ul aria-label="Connected players" className="space-y-1 text-sm text-zinc-300">
-            {roomState.players.map((player) => (
-              <li key={player.id} className="break-all">
-                {player.name}
-                {player.id === socket.id && <span className="font-sans text-zinc-500"> (you)</span>}
+          <ul aria-label="Connected players" className="space-y-2 text-sm text-zinc-300">
+            {currentPlayer && (
+              <li className="flex items-start gap-2">
+                <PlayerNameInput
+                  key={currentPlayer.id}
+                  name={currentPlayer.name}
+                  disabled={status !== "connected"}
+                  onUpdate={(name) => sendMessage({ type: "set_name", name })}
+                />
+                <button
+                  type="button"
+                  aria-pressed={currentPlayer.ready}
+                  disabled={status !== "connected"}
+                  onClick={() => sendMessage({ type: "toggle_ready" })}
+                  className={`h-11 cursor-pointer rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
+                    currentPlayer.ready
+                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                      : "border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+                  }`}
+                >
+                  Ready
+                </button>
+              </li>
+            )}
+            {otherPlayers.map((player) => (
+              <li key={player.id} className="flex items-center justify-between gap-2">
+                <span className="min-w-0 break-all">{player.name}</span>
+                <span className="shrink-0 text-xs text-zinc-400">
+                  {player.ready ? "Ready" : "Not ready"}
+                </span>
               </li>
             ))}
           </ul>
         )}
 
+        {roomError && (
+          <p role="alert" className="text-sm text-rose-400">
+            {roomError}
+          </p>
+        )}
+
         <div className="flex flex-col gap-2 pt-1">
           <button
             type="button"
-            onClick={sendPing}
-            disabled={status !== "connected"}
-            className="w-full cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => sendMessage({ type: "start" })}
+            disabled={!canStart}
+            className="w-full cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
           >
-            Ping Room{lastPong ? ` (pong @ ${lastPong})` : ""}
+            {roomState?.started ? "Started" : "Start"}
           </button>
 
           <button
@@ -111,7 +213,8 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             onClick={() => {
               void copyInviteLink();
             }}
-            className="w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700"
+            disabled={status !== "connected"}
+            className="w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {copied ? "Copied Invite Link!" : "Copy Invite Link"}
           </button>
@@ -132,7 +235,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 font-mono text-xs text-zinc-300">
           {roomState
             ? JSON.stringify(roomState, null, 2)
-            : status === "disconnected"
+            : status === "disconnected" || status === "rejected"
               ? "Disconnected."
               : "Waiting for room state..."}
         </pre>

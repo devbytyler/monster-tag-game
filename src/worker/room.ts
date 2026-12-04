@@ -1,33 +1,61 @@
 import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
-import { ClientMessageSchema, type ServerMessage } from "../shared/protocol";
+import {
+  canStartRoom,
+  ClientMessageSchema,
+  ROOM_STARTED_CLOSE_CODE,
+  ROOM_STARTED_MESSAGE,
+  type ServerMessage,
+} from "../shared/protocol";
 
-type PlayerState = { name: string };
+type PlayerState = { name: string; ready: boolean };
 
 export class GameRoom extends Server<Env> {
-  private broadcastRoomState(excludeId?: string) {
-    const players = [...this.getConnections<PlayerState>()]
-      .filter((connection) => connection.id !== excludeId)
+  private started = false;
+
+  private getPlayers(excludeId?: string) {
+    return [...this.getConnections<PlayerState>()]
+      .filter((connection) => connection.id !== excludeId && connection.state !== null)
       .map((connection) => {
         if (!connection.state) throw new Error(`Missing player state for ${connection.id}`);
-        return { id: connection.id, name: connection.state.name };
+        return { id: connection.id, ...connection.state };
       });
-    const msg: ServerMessage = { type: "room_state", connections: players.length, players };
+  }
+
+  private broadcastRoomState(players = this.getPlayers()) {
+    const msg: ServerMessage = {
+      type: "room_state",
+      started: this.started,
+      connections: players.length,
+      players,
+    };
     this.broadcast(JSON.stringify(msg));
   }
 
   onConnect(connection: Connection<PlayerState>) {
+    if (this.started) {
+      connection.close(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
+      return;
+    }
     connection.setState({
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
+      ready: false,
     });
     this.broadcastRoomState();
   }
 
   onClose(connection: Connection) {
-    this.broadcastRoomState(connection.id);
+    if (!connection.state) return;
+    const players = this.getPlayers(connection.id);
+    if (players.length === 0) this.started = false;
+    this.broadcastRoomState(players);
   }
 
-  onMessage(connection: Connection, message: string | ArrayBuffer) {
+  onMessage(connection: Connection<PlayerState>, message: string | ArrayBuffer) {
+    if (!connection.state) {
+      connection.close(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
+      return;
+    }
     if (typeof message !== "string") return;
 
     let raw: unknown;
@@ -38,12 +66,33 @@ export class GameRoom extends Server<Env> {
     }
 
     const parsed = ClientMessageSchema.safeParse(raw);
-    if (!parsed.success) return;
+    if (!parsed.success) {
+      const reply: ServerMessage = { type: "error", message: "Invalid room message." };
+      connection.send(JSON.stringify(reply));
+      return;
+    }
 
     if (parsed.data.type === "ping") {
-      const connections = [...this.getConnections()].length;
+      const connections = this.getPlayers().length;
       const reply: ServerMessage = { type: "pong", connections };
       connection.send(JSON.stringify(reply));
+    } else {
+      if (parsed.data.type === "start") {
+        if (this.started || !canStartRoom(this.getPlayers())) {
+          const reply: ServerMessage = {
+            type: "error",
+            message: this.started ? "Room has already started." : "All players must be ready.",
+          };
+          connection.send(JSON.stringify(reply));
+          return;
+        }
+        this.started = true;
+      } else if (parsed.data.type === "set_name") {
+        connection.setState({ ...connection.state, name: parsed.data.name });
+      } else {
+        connection.setState({ ...connection.state, ready: !connection.state.ready });
+      }
+      this.broadcastRoomState();
     }
   }
 }

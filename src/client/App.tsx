@@ -99,12 +99,12 @@ function App() {
                 autoComplete="off"
                 spellCheck={false}
                 aria-label="Room code"
-                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-center font-mono text-base tracking-[0.25em] text-zinc-100 uppercase placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
+                className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-center font-mono text-base tracking-[0.25em] text-zinc-100 uppercase placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={joinInput.length !== ROOM_CODE_LENGTH}
-                className="cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-5 py-2 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-11 cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-5 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Join
               </button>

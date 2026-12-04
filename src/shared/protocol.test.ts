@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ClientMessageSchema, ServerMessageSchema } from "./protocol";
+import { canStartRoom, ClientMessageSchema, ServerMessageSchema } from "./protocol";
 
 describe("protocol schemas", () => {
   it("parses valid client ping message", () => {
@@ -20,15 +20,35 @@ describe("protocol schemas", () => {
   it("parses named players in room state and rejects invalid players", () => {
     const state = {
       type: "room_state",
+      started: false,
       connections: 2,
       players: [
-        { id: "one", name: "brave-otter" },
-        { id: "two", name: "calm-fox" },
+        { id: "one", name: "brave-otter", ready: false },
+        { id: "two", name: "calm-fox", ready: true },
       ],
     };
     expect(ServerMessageSchema.parse(state)).toEqual(state);
     expect(
-      ServerMessageSchema.safeParse({ ...state, players: [{ id: "one", name: "" }] }).success,
+      ServerMessageSchema.safeParse({ ...state, players: [{ id: "one", name: "", ready: false }] })
+        .success,
     ).toBe(false);
+  });
+
+  it("allows starting only with at least one player and everyone ready", () => {
+    expect(canStartRoom([])).toBe(false);
+    expect(canStartRoom([{ ready: true }, { ready: false }])).toBe(false);
+    expect(canStartRoom([{ ready: true }, { ready: true }])).toBe(true);
+    expect(ClientMessageSchema.parse({ type: "start" })).toEqual({ type: "start" });
+  });
+
+  it("normalizes names and rejects invalid names", () => {
+    expect(ClientMessageSchema.parse({ type: "set_name", name: "  Alice  " })).toEqual({
+      type: "set_name",
+      name: "Alice",
+    });
+    for (const name of ["   ", "a".repeat(33), "Alice\nBob"]) {
+      expect(ClientMessageSchema.safeParse({ type: "set_name", name }).success).toBe(false);
+    }
+    expect(ClientMessageSchema.parse({ type: "toggle_ready" })).toEqual({ type: "toggle_ready" });
   });
 });

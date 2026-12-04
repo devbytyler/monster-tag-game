@@ -35,6 +35,7 @@ Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.j
 
 - `src/client/` — **UI Shell Only** (React 19 + Tailwind CSS):
   - Lobby, shareable room codes/URLs, monster picker/voting, live HUD, kill feed, scoreboard, spectator mode, settings.
+  - Controls displayed side by side should have matching, appropriate heights and align even when validation messages are shown.
   - **CRITICAL:** Never render 60fps gameplay with React DOM elements or `useState` per frame.
 - **Gameplay Canvas Layer (mounted inside a single `<canvas>` ref in React):**
   - Use **PixiJS (v8)** (preferred for glow, particles, trails, screen shake, crisp pixel scaling) or **HTML5 Canvas 2D** for v1.

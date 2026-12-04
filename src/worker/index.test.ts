@@ -12,6 +12,7 @@ vi.mock("partyserver", () => ({
 }));
 
 import app from "./index";
+import { ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE } from "../shared/protocol";
 import { GameRoom } from "./room";
 
 describe("worker", () => {
@@ -23,18 +24,30 @@ describe("worker", () => {
 
   describe("room players", () => {
     it("broadcasts players joining and excludes a closing connection", () => {
-      const room: GameRoom = Object.create(GameRoom.prototype);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
       const makeConnection = (id: string) => {
-        let state: { name: string } | null = null;
-        return {
+        let state: { name: string; ready: boolean } | null = null;
+        const connection = {
           id,
           get state() {
             return state;
           },
-          setState(value: { name: string }) {
-            state = value;
+          setState(
+            value:
+              | { name: string; ready: boolean }
+              | ((previous: { name: string; ready: boolean } | null) => {
+                  name: string;
+                  ready: boolean;
+                })
+              | null,
+          ) {
+            state = typeof value === "function" ? value(state) : value;
+            return state;
           },
-        } as Connection<{ name: string }>;
+        } as Connection<{ name: string; ready: boolean }>;
+        connection.send = vi.fn();
+        connection.close = vi.fn();
+        return connection;
       };
       const first = makeConnection("one");
       const second = makeConnection("two");
@@ -47,8 +60,9 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          started: false,
           connections: 1,
-          players: [{ id: "one", name: firstName }],
+          players: [{ id: "one", name: firstName, ready: false }],
         }),
       );
 
@@ -59,27 +73,114 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          started: false,
           connections: 2,
           players: [
-            { id: "one", name: firstName },
-            { id: "two", name: secondName },
+            { id: "one", name: firstName, ready: false },
+            { id: "two", name: secondName, ready: false },
           ],
         }),
+      );
+
+      room.onMessage(first, JSON.stringify({ type: "set_name", name: "  Alice  ", id: "two" }));
+      expect(first.state).toEqual({ name: "Alice", ready: false });
+      expect(second.state).toEqual({ name: secondName, ready: false });
+      expect(broadcast).toHaveBeenLastCalledWith(
+        JSON.stringify({
+          type: "room_state",
+          started: false,
+          connections: 2,
+          players: [
+            { id: "one", name: "Alice", ready: false },
+            { id: "two", name: secondName, ready: false },
+          ],
+        }),
+      );
+      room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
+      expect(first.state).toEqual({ name: "Alice", ready: true });
+      expect(broadcast).toHaveBeenLastCalledWith(
+        JSON.stringify({
+          type: "room_state",
+          started: false,
+          connections: 2,
+          players: [
+            { id: "one", name: "Alice", ready: true },
+            { id: "two", name: secondName, ready: false },
+          ],
+        }),
+      );
+      room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
+      expect(first.state).toEqual({ name: "Alice", ready: false });
+      const broadcastCount = broadcast.mock.calls.length;
+      room.onMessage(first, JSON.stringify({ type: "set_name", name: "  " }));
+      expect(first.state).toEqual({ name: "Alice", ready: false });
+      expect(broadcast).toHaveBeenCalledTimes(broadcastCount);
+      expect(first.send).toHaveBeenCalledWith(
+        JSON.stringify({ type: "error", message: "Invalid room message." }),
+      );
+
+      room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
+      const beforeRejectedStart = broadcast.mock.calls.length;
+      room.onMessage(first, JSON.stringify({ type: "start" }));
+      expect(first.send).toHaveBeenLastCalledWith(
+        JSON.stringify({ type: "error", message: "All players must be ready." }),
+      );
+      expect(broadcast).toHaveBeenCalledTimes(beforeRejectedStart);
+
+      room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(first, JSON.stringify({ type: "start" }));
+      expect(broadcast).toHaveBeenLastCalledWith(
+        JSON.stringify({
+          type: "room_state",
+          started: true,
+          connections: 2,
+          players: [
+            { id: "one", name: "Alice", ready: true },
+            { id: "two", name: secondName, ready: true },
+          ],
+        }),
+      );
+      const latePlayer = makeConnection("three");
+      connections.mockReturnValue([first, second, latePlayer]);
+      const beforeRejectedJoin = broadcast.mock.calls.length;
+      room.onConnect(latePlayer);
+      expect(latePlayer.close).toHaveBeenCalledWith(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
+      expect(latePlayer.state).toBeNull();
+      expect(broadcast).toHaveBeenCalledTimes(beforeRejectedJoin);
+      room.onMessage(latePlayer, JSON.stringify({ type: "ping" }));
+      expect(latePlayer.send).not.toHaveBeenCalled();
+      room.onClose(latePlayer);
+      expect(broadcast).toHaveBeenCalledTimes(beforeRejectedJoin);
+
+      room.onMessage(second, JSON.stringify({ type: "start" }));
+      expect(second.send).toHaveBeenLastCalledWith(
+        JSON.stringify({ type: "error", message: "Room has already started." }),
       );
 
       room.onClose(first);
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          started: true,
           connections: 1,
-          players: [{ id: "two", name: secondName }],
+          players: [{ id: "two", name: secondName, ready: true }],
         }),
       );
 
-      connections.mockReturnValue([second]);
+      connections.mockReturnValue([second, latePlayer]);
       room.onClose(second);
       expect(broadcast).toHaveBeenLastCalledWith(
-        JSON.stringify({ type: "room_state", connections: 0, players: [] }),
+        JSON.stringify({ type: "room_state", started: false, connections: 0, players: [] }),
+      );
+      connections.mockReturnValue([first]);
+      room.onConnect(first);
+      expect(broadcast).toHaveBeenLastCalledWith(
+        JSON.stringify({
+          type: "room_state",
+          started: false,
+          connections: 1,
+          players: [{ id: "one", name: first.state?.name, ready: false }],
+        }),
       );
     });
   });

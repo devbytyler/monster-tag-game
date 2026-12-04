@@ -1,8 +1,28 @@
 import { z } from "zod";
 
+export const ROOM_STARTED_CLOSE_CODE = 4001;
+export const ROOM_STARTED_MESSAGE = "This game has already started. You cannot join as a player.";
+
+export const PlayerNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .regex(/^[^\p{C}]+$/u);
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("ping"),
+  }),
+  z.object({
+    type: z.literal("set_name"),
+    name: PlayerNameSchema,
+  }),
+  z.object({
+    type: z.literal("toggle_ready"),
+  }),
+  z.object({
+    type: z.literal("start"),
   }),
 ]);
 
@@ -13,10 +33,21 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("room_state"),
+    started: z.boolean(),
     connections: z.number().int().nonnegative(),
-    players: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })),
+    players: z.array(
+      z.object({ id: z.string().min(1), name: PlayerNameSchema, ready: z.boolean() }),
+    ),
+  }),
+  z.object({
+    type: z.literal("error"),
+    message: z.string(),
   }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
+
+export function canStartRoom(players: readonly { ready: boolean }[]): boolean {
+  return players.length > 0 && players.every((player) => player.ready);
+}
