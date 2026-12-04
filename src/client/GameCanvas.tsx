@@ -9,10 +9,11 @@ import {
   type MovementInput,
   type PlayerPosition,
 } from "../shared/arena";
+import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 
 interface GameCanvasProps {
   snapshot: RefObject<{
-    players: readonly { id: string; position: PlayerPosition | null }[];
+    players: readonly { id: string; isCursed: boolean; position: PlayerPosition | null }[];
   } | null>;
   currentPlayerId: string;
   enabled: boolean;
@@ -158,6 +159,13 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
         context.arc(position.x, position.y, PLAYER_RADIUS, 0, Math.PI * 2);
         context.fillStyle = player.id === currentPlayerId ? "#f87171" : "#7dd3fc";
         context.fill();
+        if (player.isCursed) {
+          context.strokeStyle = "#facc15";
+          context.lineWidth = 3;
+          context.beginPath();
+          context.arc(position.x, position.y, PLAYER_RADIUS - 1.5, 0, Math.PI * 2);
+          context.stroke();
+        }
       }
       frame = requestAnimationFrame(render);
     };
@@ -178,13 +186,14 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
         ref={canvasRef}
         width={ARENA_WIDTH}
         height={ARENA_HEIGHT}
-        aria-label="Game arena. Your player is red; other players are blue."
+        aria-label="Game arena. Your player is red, other players are blue, and the cursed player has a gold ring."
         className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
       >
         Your browser does not support the game canvas.
       </canvas>
       <figcaption className="text-xs text-zinc-400">
-        Move with WASD or the arrow keys. You are red; other players are blue.
+        Move with WASD or the arrow keys. Gold ring means cursed. After passing it, you are immune
+        for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue.
       </figcaption>
     </figure>
   );

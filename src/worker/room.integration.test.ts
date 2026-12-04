@@ -103,6 +103,7 @@ describe("room WebSocket integration", () => {
       started.type === "room_state" && started.players.every((player) => player.position),
     ).toBe(true);
     if (started.type !== "room_state") throw new Error("Missing started state");
+    expect(started.players.filter((player) => player.isCursed)).toHaveLength(1);
     const firstSpawn = started.players.find((player) => player.id === "one")?.position;
     const secondSpawn = started.players.find((player) => player.id === "two")?.position;
     if (!firstSpawn || !secondSpawn) throw new Error("Missing spawn positions");
@@ -127,7 +128,8 @@ describe("room WebSocket integration", () => {
     expect(await closed).toBe(ROOM_STARTED_CLOSE_CODE);
 
     await first.close();
-    await second.next(stateWith(1, true));
+    const remaining = await second.next(stateWith(1, true));
+    expect(remaining.type === "room_state" && remaining.players[0].isCursed).toBe(true);
     await second.close();
     const next = connect("next");
     await next.next(stateWith(1, false));

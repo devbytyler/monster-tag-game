@@ -23,7 +23,12 @@ function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
     previous.players.length === next.players.length &&
     previous.players.every((player, index) => {
       const other = next.players[index];
-      return player.id === other.id && player.name === other.name && player.ready === other.ready;
+      return (
+        player.id === other.id &&
+        player.name === other.name &&
+        player.ready === other.ready &&
+        player.isCursed === other.isCursed
+      );
     })
   );
 }
@@ -164,6 +169,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   );
 
   const currentPlayer = roomState?.players.find((player) => player.id === socket.id);
+  const cursedPlayer = roomState?.players.find((player) => player.isCursed);
   const otherPlayers = roomState?.players.filter((player) => player.id !== socket.id) ?? [];
   const canStart =
     status === "connected" && roomState && !roomState.started && canStartRoom(roomState.players);
@@ -196,12 +202,21 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       )}
 
       {roomState?.started && (
-        <GameCanvas
-          snapshot={snapshot}
-          currentPlayerId={socket.id}
-          enabled={status === "connected"}
-          onInputChange={sendInput}
-        />
+        <>
+          <p role="status" className="text-center text-sm font-semibold text-yellow-400">
+            {cursedPlayer?.id === socket.id
+              ? "You are cursed!"
+              : cursedPlayer
+                ? `${cursedPlayer.name} is cursed!`
+                : "No player is cursed."}
+          </p>
+          <GameCanvas
+            snapshot={snapshot}
+            currentPlayerId={socket.id}
+            enabled={status === "connected"}
+            onInputChange={sendInput}
+          />
+        </>
       )}
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">

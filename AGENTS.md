@@ -44,7 +44,7 @@ Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.j
 - `src/worker/` — **Authoritative Multiplayer Backend**:
   - Cloudflare Worker (Hono) + **Durable Objects** using Cloudflare's **`partyserver`** library (with `partysocket` / `usePartySocket` on the client).
   - **1 game room = 1 Durable Object** routed via `routePartykitRequest`.
-    - Idle lobbies use WebSocket hibernation; started rooms run an in-memory simulation loop until everyone leaves. The prototype restores its started flag and initial positions from connected players' spawn positions after a restart, not their current match positions; replace this invariant with explicit hibernation-safe match state before positions can be absent during a match.
+    - Idle lobbies use WebSocket hibernation; started rooms run an in-memory simulation loop until everyone leaves. After a restart, the prototype restores spawn positions and the initial cursed player (or picks another if they left), not current positions, curse transfers, or immunity. Replace this invariant with explicit hibernation-safe match state before positions can be absent during a match.
 - `src/shared/` — **Shared Pure-TypeScript Simulation**:
   - Delta-time physics (`dt`), AABB/circle collision helpers, arena bounds, monster definitions, and WebSocket message schemas.
   - **Must have zero DOM/browser dependencies** so it runs identically in both the Durable Object (`workerd`) and the browser.

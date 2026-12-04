@@ -20,7 +20,7 @@ import {
 } from "../shared/protocol";
 import { GameRoom } from "./room";
 
-type State = { name: string; ready: boolean; position: PlayerPosition | null };
+type State = { name: string; ready: boolean; isCursed: boolean; position: PlayerPosition | null };
 
 function makeConnection(id: string) {
   let state: State | null = null;
@@ -68,7 +68,7 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 1,
-          players: [{ id: "one", name: firstName, ready: false, position: null }],
+          players: [{ id: "one", name: firstName, ready: false, isCursed: false, position: null }],
         }),
       );
 
@@ -82,44 +82,49 @@ describe("worker", () => {
           started: false,
           connections: 2,
           players: [
-            { id: "one", name: firstName, ready: false, position: null },
-            { id: "two", name: secondName, ready: false, position: null },
+            { id: "one", name: firstName, ready: false, isCursed: false, position: null },
+            { id: "two", name: secondName, ready: false, isCursed: false, position: null },
           ],
         }),
       );
 
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "  Alice  ", id: "two" }));
-      expect(first.state).toEqual({ name: "Alice", ready: false, position: null });
-      expect(second.state).toEqual({ name: secondName, ready: false, position: null });
+      expect(first.state).toEqual({ name: "Alice", ready: false, isCursed: false, position: null });
+      expect(second.state).toEqual({
+        name: secondName,
+        ready: false,
+        isCursed: false,
+        position: null,
+      });
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
           started: false,
           connections: 2,
           players: [
-            { id: "one", name: "Alice", ready: false, position: null },
-            { id: "two", name: secondName, ready: false, position: null },
+            { id: "one", name: "Alice", ready: false, isCursed: false, position: null },
+            { id: "two", name: secondName, ready: false, isCursed: false, position: null },
           ],
         }),
       );
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
-      expect(first.state).toEqual({ name: "Alice", ready: true, position: null });
+      expect(first.state).toEqual({ name: "Alice", ready: true, isCursed: false, position: null });
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
           started: false,
           connections: 2,
           players: [
-            { id: "one", name: "Alice", ready: true, position: null },
-            { id: "two", name: secondName, ready: false, position: null },
+            { id: "one", name: "Alice", ready: true, isCursed: false, position: null },
+            { id: "two", name: secondName, ready: false, isCursed: false, position: null },
           ],
         }),
       );
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
-      expect(first.state).toEqual({ name: "Alice", ready: false, position: null });
+      expect(first.state).toEqual({ name: "Alice", ready: false, isCursed: false, position: null });
       const broadcastCount = broadcast.mock.calls.length;
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "  " }));
-      expect(first.state).toEqual({ name: "Alice", ready: false, position: null });
+      expect(first.state).toEqual({ name: "Alice", ready: false, isCursed: false, position: null });
       expect(broadcast).toHaveBeenCalledTimes(broadcastCount);
       expect(first.send).toHaveBeenCalledWith(
         JSON.stringify({ type: "error", message: "Invalid room message." }),
@@ -134,6 +139,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenCalledTimes(beforeRejectedStart);
 
       room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
+      vi.spyOn(Math, "random").mockReturnValue(0);
       room.onMessage(first, JSON.stringify({ type: "start" }));
       const firstPosition = first.state?.position;
       const secondPosition = second.state?.position;
@@ -149,8 +155,8 @@ describe("worker", () => {
           started: true,
           connections: 2,
           players: [
-            { id: "one", name: "Alice", ready: true, position: firstPosition },
-            { id: "two", name: secondName, ready: true, position: secondPosition },
+            { id: "one", name: "Alice", ready: true, isCursed: true, position: firstPosition },
+            { id: "two", name: secondName, ready: true, isCursed: false, position: secondPosition },
           ],
         }),
       );
@@ -206,7 +212,9 @@ describe("worker", () => {
           type: "room_state",
           started: true,
           connections: 1,
-          players: [{ id: "two", name: secondName, ready: true, position: secondPosition }],
+          players: [
+            { id: "two", name: secondName, ready: true, isCursed: true, position: secondPosition },
+          ],
         }),
       );
 
@@ -222,7 +230,9 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 1,
-          players: [{ id: "one", name: first.state?.name, ready: false, position: null }],
+          players: [
+            { id: "one", name: first.state?.name, ready: false, isCursed: false, position: null },
+          ],
         }),
       );
     });
@@ -269,6 +279,78 @@ describe("worker", () => {
       const broadcastsAfterClose = broadcast.mock.calls.length;
       vi.advanceTimersByTime(100);
       expect(broadcast).toHaveBeenCalledTimes(broadcastsAfterClose);
+    });
+
+    it("selects from all players and keeps the curse when an uncursed player leaves", () => {
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const players = [makeConnection("one"), makeConnection("two"), makeConnection("three")];
+      const connections = vi.spyOn(room, "getConnections").mockReturnValue(players);
+      const broadcast = vi.spyOn(room, "broadcast");
+      for (const player of players) {
+        room.onConnect(player);
+        room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      }
+      const random = vi.spyOn(Math, "random").mockReturnValue(0.999);
+      room.onMessage(players[0], JSON.stringify({ type: "start" }));
+      expect(players.map((player) => player.state?.isCursed)).toEqual([false, false, true]);
+
+      room.onClose(players[0]);
+      connections.mockReturnValue(players.slice(1));
+      expect(players[2].state?.isCursed).toBe(true);
+      random.mockReturnValue(0);
+      room.onClose(players[2]);
+      const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.players.map((player) => [player.id, player.isCursed])).toEqual([["two", true]]);
+      connections.mockReturnValue([players[1]]);
+      room.onClose(players[1]);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("broadcasts a contact transfer, prevents immediate tag-back, and reassigns on disconnect", () => {
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const first = makeConnection("one");
+      const second = makeConnection("two");
+      const connections = vi.spyOn(room, "getConnections").mockReturnValue([first, second]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(first);
+      room.onConnect(second);
+      room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      room.onMessage(first, JSON.stringify({ type: "start" }));
+      const firstState = vi.spyOn(first, "setState");
+      const secondState = vi.spyOn(second, "setState");
+
+      vi.advanceTimersByTime(34);
+      const transfer = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (transfer.type !== "room_state") throw new Error("Missing transfer snapshot");
+      expect(transfer.players.map((player) => [player.id, player.isCursed])).toEqual([
+        ["one", false],
+        ["two", true],
+      ]);
+      vi.advanceTimersByTime(1000);
+      const duringImmunity = ServerMessageSchema.parse(
+        JSON.parse(String(broadcast.mock.lastCall?.[0])),
+      );
+      if (duringImmunity.type !== "room_state") throw new Error("Missing room snapshot");
+      expect(duringImmunity.players.find((player) => player.isCursed)?.id).toBe("two");
+      expect(firstState).not.toHaveBeenCalled();
+      expect(secondState).not.toHaveBeenCalled();
+
+      room.onClose(second);
+      const afterLeave = ServerMessageSchema.parse(
+        JSON.parse(String(broadcast.mock.lastCall?.[0])),
+      );
+      if (afterLeave.type !== "room_state") throw new Error("Missing disconnect snapshot");
+      expect(afterLeave.players.map((player) => [player.id, player.isCursed])).toEqual([
+        ["one", true],
+      ]);
+      connections.mockReturnValue([first]);
+      room.onClose(first);
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 });

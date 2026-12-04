@@ -46,6 +46,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
         id: z.string().min(1),
         name: PlayerNameSchema,
         ready: z.boolean(),
+        isCursed: z.boolean(),
         position: z
           .object({
             x: z
