@@ -36,6 +36,7 @@ pnpm dev
 ```
 
 Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to test real-time multiplayer locally.
+Each player receives a random adjective-animal name on connection. Names may be duplicated and are reassigned on reconnect. Rooms display the latest server-broadcast state for debugging, including PartySocket connection IDs, which are not authenticated identities. The debug view does not expose Durable Object internals or storage.
 
 ### Useful Scripts
 

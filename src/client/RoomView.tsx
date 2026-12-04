@@ -1,8 +1,9 @@
 import { useState } from "react";
 import usePartySocket from "partysocket/react";
-import { ServerMessageSchema, type ClientMessage } from "../shared/protocol";
+import { ServerMessageSchema, type ClientMessage, type ServerMessage } from "../shared/protocol";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
+type RoomState = Extract<ServerMessage, { type: "room_state" }>;
 
 interface RoomViewProps {
   roomCode: string;
@@ -17,7 +18,7 @@ const statusStyles: Record<ConnectionStatus, string> = {
 
 export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
-  const [connections, setConnections] = useState<number | null>(null);
+  const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [lastPong, setLastPong] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -29,6 +30,8 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     },
     onClose() {
       setStatus("disconnected");
+      setRoomState(null);
+      setLastPong(null);
     },
     onMessage(event) {
       if (typeof event.data !== "string") return;
@@ -37,9 +40,8 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         if (!parsed.success) return;
 
         if (parsed.data.type === "room_state") {
-          setConnections(parsed.data.connections);
+          setRoomState(parsed.data);
         } else if (parsed.data.type === "pong") {
-          setConnections(parsed.data.connections);
           setLastPong(new Date().toLocaleTimeString());
         }
       } catch {
@@ -79,9 +81,20 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         <div className="flex items-center justify-between text-sm">
           <span className="text-zinc-400">Players Connected</span>
           <span className="font-mono font-semibold text-zinc-100">
-            {connections !== null ? connections : "—"}
+            {roomState ? roomState.players.length : "—"}
           </span>
         </div>
+
+        {roomState && (
+          <ul aria-label="Connected players" className="space-y-1 text-sm text-zinc-300">
+            {roomState.players.map((player) => (
+              <li key={player.id} className="break-all">
+                {player.name}
+                {player.id === socket.id && <span className="font-sans text-zinc-500"> (you)</span>}
+              </li>
+            ))}
+          </ul>
+        )}
 
         <div className="flex flex-col gap-2 pt-1">
           <button
@@ -111,6 +124,18 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             Leave Room
           </button>
         </div>
+      </section>
+
+      <section className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+        <h2 className="text-sm font-semibold text-zinc-200">Room state (debug)</h2>
+        <p className="text-xs text-zinc-400">Latest server broadcast of connected players.</p>
+        <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 font-mono text-xs text-zinc-300">
+          {roomState
+            ? JSON.stringify(roomState, null, 2)
+            : status === "disconnected"
+              ? "Disconnected."
+              : "Waiting for room state..."}
+        </pre>
       </section>
     </div>
   );

@@ -14,6 +14,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("room_state"),
     connections: z.number().int().nonnegative(),
+    players: z.array(z.object({ id: z.string().min(1), name: z.string().min(1) })),
   }),
 ]);
 

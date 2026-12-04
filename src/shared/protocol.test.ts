@@ -16,4 +16,19 @@ describe("protocol schemas", () => {
       connections: 2,
     });
   });
+
+  it("parses named players in room state and rejects invalid players", () => {
+    const state = {
+      type: "room_state",
+      connections: 2,
+      players: [
+        { id: "one", name: "brave-otter" },
+        { id: "two", name: "calm-fox" },
+      ],
+    };
+    expect(ServerMessageSchema.parse(state)).toEqual(state);
+    expect(
+      ServerMessageSchema.safeParse({ ...state, players: [{ id: "one", name: "" }] }).success,
+    ).toBe(false);
+  });
 });
