@@ -14,7 +14,7 @@ A real-time multiplayer arena tag & survival web game.
 - **UI & Lobby (`src/client/`):** React 19, TypeScript, Vite, Tailwind CSS
 - **Arena Renderer:** HTML5 Canvas 2D running outside React's render cycle
 - **Multiplayer Backend (`src/worker/`):** Cloudflare Workers, Hono, and SQLite-backed Durable Objects via `partyserver` (with `partysocket` on the client)
-- **Shared Code (`src/shared/`):** Arena constants, spawn positions, and message schemas; shared physics and monster definitions are planned
+- **Shared Code (`src/shared/`):** Arena constants, movement physics, spawn positions, and message schemas; monster definitions are planned
 - **Audio & Stats (planned):** Howler.js for SFX/music; Durable Object SQLite / Cloudflare D1 for team leaderboards
 
 ## Project Structure
@@ -36,10 +36,10 @@ pnpm dev
 ```
 
 Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to test real-time multiplayer locally.
-Each player receives a random adjective-animal name on connection, which they can edit in the room. Names must contain 1–32 characters, may be duplicated, and are reassigned on reconnect. Once all connected players are ready, anyone can start the room. New players cannot join after it starts, including players who refresh or reconnect; the room resets when everyone leaves. Starting changes the room state but does not yet begin gameplay. Rooms display the latest server-broadcast state for debugging, including PartySocket connection IDs, which are not authenticated identities. The debug view does not expose Durable Object internals or storage.
+Each player receives a random adjective-animal name on connection, which they can edit in the room. Names must contain 1–32 characters, may be duplicated, and are reassigned on reconnect. Once all connected players are ready, anyone can start the room. New players cannot join after it starts, including players who refresh or reconnect; the room resets when everyone leaves. Rooms display the latest server-broadcast state for debugging, including PartySocket connection IDs, which are not authenticated identities. The debug view does not expose Durable Object internals or storage.
 If the connection drops, room controls are disabled and the last snapshot may be stale. Leave Room remains available.
-Starting shows a stationary dot for each player at a server-assigned random position and collapses the debug view, which remains available to open. Movement and other gameplay are not implemented yet.
-Idle rooms can hibernate with connected sockets. The current started state is recovered from their spawn positions; this is not match persistence or player reconnection. The canvas reads the latest snapshot outside React, but prediction and interpolation are not implemented yet.
+Starting shows a dot for each player at a server-assigned random position. Move with WASD or the arrow keys. The server simulates movement; the canvas predicts your movement and interpolates other players. The debug view collapses but remains available to open. Tagging, monsters, and other gameplay are not implemented yet.
+Idle lobbies can hibernate with connected sockets. Started rooms run a simulation loop until everyone leaves. If the object restarts unexpectedly, it restores the started state and spawn positions, not the current match positions; this is not match persistence or player reconnection.
 
 ### Useful Scripts
 

@@ -1,6 +1,13 @@
 import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
-import { randomPlayerPosition, type PlayerPosition } from "../shared/arena";
+import {
+  movePlayer,
+  randomPlayerPosition,
+  TICK_RATE,
+  TICK_SECONDS,
+  type MovementInput,
+  type PlayerPosition,
+} from "../shared/arena";
 import {
   canStartRoom,
   ClientMessageSchema,
@@ -15,10 +22,47 @@ export class GameRoom extends Server<Env> {
   static options = { hibernate: true };
 
   private started = false;
+  private positions = new Map<string, PlayerPosition>();
+  private inputs = new Map<string, MovementInput>();
+  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private inputChanged = false;
 
   onStart() {
     // Positions exist only after starting and survive hibernation on each socket.
-    this.started = this.getPlayers().some((player) => player.position !== null);
+    const players = this.getPlayers();
+    this.started = players.some((player) => player.position !== null);
+    if (this.started) {
+      for (const player of players) {
+        if (player.position) this.positions.set(player.id, player.position);
+      }
+      this.startLoop();
+    }
+  }
+
+  private startLoop() {
+    if (this.tickTimer !== null) return;
+    this.tickTimer = setInterval(() => {
+      let changed = this.inputChanged;
+      this.inputChanged = false;
+      for (const [id, position] of this.positions) {
+        const input = this.inputs.get(id);
+        if (!input) continue;
+        const next = movePlayer(position, input, TICK_SECONDS);
+        if (next.x !== position.x || next.y !== position.y) {
+          this.positions.set(id, next);
+          changed = true;
+        }
+      }
+      if (changed) this.broadcastRoomState();
+    }, 1000 / TICK_RATE);
+  }
+
+  private stopLoop() {
+    if (this.tickTimer !== null) clearInterval(this.tickTimer);
+    this.tickTimer = null;
+    this.positions.clear();
+    this.inputs.clear();
+    this.inputChanged = false;
   }
 
   private getPlayers(excludeId?: string) {
@@ -26,7 +70,11 @@ export class GameRoom extends Server<Env> {
       .filter((connection) => connection.id !== excludeId && connection.state !== null)
       .map((connection) => {
         if (!connection.state) throw new Error(`Missing player state for ${connection.id}`);
-        return { id: connection.id, ...connection.state };
+        return {
+          id: connection.id,
+          ...connection.state,
+          position: this.positions.get(connection.id) ?? connection.state.position,
+        };
       });
   }
 
@@ -57,8 +105,13 @@ export class GameRoom extends Server<Env> {
 
   onClose(connection: Connection) {
     if (!connection.state) return;
+    this.positions.delete(connection.id);
+    this.inputs.delete(connection.id);
     const players = this.getPlayers(connection.id);
-    if (players.length === 0) this.started = false;
+    if (players.length === 0) {
+      this.started = false;
+      this.stopLoop();
+    }
     this.broadcastRoomState(players);
   }
 
@@ -87,6 +140,18 @@ export class GameRoom extends Server<Env> {
       const connections = this.getPlayers().length;
       const reply: ServerMessage = { type: "pong", connections };
       connection.send(JSON.stringify(reply));
+    } else if (parsed.data.type === "move") {
+      if (!this.started || !this.positions.has(connection.id)) {
+        const reply: ServerMessage = { type: "error", message: "The game has not started." };
+        connection.send(JSON.stringify(reply));
+        return;
+      }
+      const { x, y } = parsed.data;
+      const previous = this.inputs.get(connection.id);
+      if (previous?.x !== x || previous.y !== y) {
+        this.inputs.set(connection.id, { x, y });
+        this.inputChanged = true;
+      }
     } else {
       if (this.started && parsed.data.type !== "start") {
         const reply: ServerMessage = {
@@ -107,10 +172,13 @@ export class GameRoom extends Server<Env> {
         }
         for (const player of this.getConnections<PlayerState>()) {
           if (player.state) {
-            player.setState({ ...player.state, position: randomPlayerPosition(Math.random) });
+            const position = randomPlayerPosition(Math.random);
+            player.setState({ ...player.state, position });
+            this.positions.set(player.id, position);
           }
         }
         this.started = true;
+        this.startLoop();
       } else if (parsed.data.type === "set_name") {
         connection.setState({ ...connection.state, name: parsed.data.name });
       } else {

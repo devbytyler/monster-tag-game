@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Connection } from "partyserver";
 
 vi.mock("partyserver", () => ({
@@ -13,10 +13,38 @@ vi.mock("partyserver", () => ({
 
 import app from "./index";
 import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, type PlayerPosition } from "../shared/arena";
-import { ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE } from "../shared/protocol";
+import {
+  ROOM_STARTED_CLOSE_CODE,
+  ROOM_STARTED_MESSAGE,
+  ServerMessageSchema,
+} from "../shared/protocol";
 import { GameRoom } from "./room";
 
+type State = { name: string; ready: boolean; position: PlayerPosition | null };
+
+function makeConnection(id: string) {
+  let state: State | null = null;
+  const connection = {
+    id,
+    get state() {
+      return state;
+    },
+    setState(value: State | ((previous: State | null) => State) | null) {
+      state = typeof value === "function" ? value(state) : value;
+      return state;
+    },
+  } as Connection<State>;
+  connection.send = vi.fn();
+  connection.close = vi.fn();
+  return connection;
+}
+
 describe("worker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
   it("returns Cloudflare from /api/", async () => {
     const res = await app.request("/api/");
     expect(res.status).toBe(200);
@@ -25,24 +53,8 @@ describe("worker", () => {
 
   describe("room players", () => {
     it("broadcasts players joining and excludes a closing connection", () => {
+      vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
-      const makeConnection = (id: string) => {
-        type State = { name: string; ready: boolean; position: PlayerPosition | null };
-        let state: State | null = null;
-        const connection = {
-          id,
-          get state() {
-            return state;
-          },
-          setState(value: State | ((previous: State | null) => State) | null) {
-            state = typeof value === "function" ? value(state) : value;
-            return state;
-          },
-        } as Connection<State>;
-        connection.send = vi.fn();
-        connection.close = vi.fn();
-        return connection;
-      };
       const first = makeConnection("one");
       const second = makeConnection("two");
       const connections = vi.spyOn(room, "getConnections").mockReturnValue([first]);
@@ -213,6 +225,50 @@ describe("worker", () => {
           players: [{ id: "one", name: first.state?.name, ready: false, position: null }],
         }),
       );
+    });
+
+    it("moves only during a started match and stops its timer when the last player leaves", () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      const setState = vi.spyOn(player, "setState");
+      room.onConnect(player);
+      expect(vi.getTimerCount()).toBe(0);
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0 }));
+      expect(player.send).toHaveBeenLastCalledWith(
+        JSON.stringify({ type: "error", message: "The game has not started." }),
+      );
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      const spawn = player.state?.position;
+      expect(spawn).not.toBeNull();
+      expect(vi.getTimerCount()).toBe(1);
+      const writesAtStart = setState.mock.calls.length;
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0 }));
+      vi.advanceTimersByTime(100);
+      const moved = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (moved.type !== "room_state" || !moved.players[0].position || !spawn) {
+        throw new Error("Missing movement snapshot");
+      }
+      expect(moved.players[0].position.x).toBeGreaterThan(spawn.x);
+      expect(moved.players[0].position.y).toBe(spawn.y);
+      expect(player.state?.position).toEqual(spawn);
+      expect(setState).toHaveBeenCalledTimes(writesAtStart);
+
+      room.onMessage(player, JSON.stringify({ type: "move", x: 0, y: 0 }));
+      vi.advanceTimersByTime(100);
+      const stopped = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      expect(stopped.type === "room_state" && stopped.players[0].position).toEqual(
+        moved.players[0].position,
+      );
+      room.onClose(player);
+      expect(vi.getTimerCount()).toBe(0);
+      const broadcastsAfterClose = broadcast.mock.calls.length;
+      vi.advanceTimersByTime(100);
+      expect(broadcast).toHaveBeenCalledTimes(broadcastsAfterClose);
     });
   });
 });

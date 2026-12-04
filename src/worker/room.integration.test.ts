@@ -77,9 +77,9 @@ describe("room WebSocket integration", () => {
     await server?.close();
   });
 
-  it("joins, starts, rejects a late player, and resets after everyone leaves", async () => {
-    const connect = () => {
-      const client = new TestClient(url);
+  it("moves players, rejects late joins, and resets after everyone leaves", async () => {
+    const connect = (id: string) => {
+      const client = new TestClient(`${url}?_pk=${id}`);
       clients.push(client);
       return client;
     };
@@ -88,9 +88,9 @@ describe("room WebSocket integration", () => {
       message.players.length === count &&
       message.started === started;
 
-    const first = connect();
+    const first = connect("one");
     await first.next(stateWith(1, false));
-    const second = connect();
+    const second = connect("two");
     await Promise.all([first.next(stateWith(2, false)), second.next(stateWith(2, false))]);
     first.send({ type: "toggle_ready" });
     second.send({ type: "toggle_ready" });
@@ -102,10 +102,23 @@ describe("room WebSocket integration", () => {
     expect(
       started.type === "room_state" && started.players.every((player) => player.position),
     ).toBe(true);
+    if (started.type !== "room_state") throw new Error("Missing started state");
+    const firstSpawn = started.players.find((player) => player.id === "one")?.position;
+    const secondSpawn = started.players.find((player) => player.id === "two")?.position;
+    if (!firstSpawn || !secondSpawn) throw new Error("Missing spawn positions");
+    first.send({ type: "move", x: firstSpawn.x > 320 ? -1 : 1, y: 0 });
+    const moved = await second.next((message) => {
+      if (message.type !== "room_state") return false;
+      const position = message.players.find((player) => player.id === "one")?.position;
+      return position !== null && position !== undefined && position.x !== firstSpawn.x;
+    });
+    if (moved.type !== "room_state") throw new Error("Missing movement state");
+    expect(moved.players.find((player) => player.id === "two")?.position).toEqual(secondSpawn);
+    first.send({ type: "move", x: 0, y: 0 });
 
     second.send({ type: "toggle_ready" });
     await second.next((message) => message.type === "error");
-    const late = connect();
+    const late = connect("late");
     const closed = new Promise<number>((resolve) => {
       late.socket.addEventListener("close", (event) => resolve(event.code), { once: true });
     });
@@ -116,7 +129,7 @@ describe("room WebSocket integration", () => {
     await first.close();
     await second.next(stateWith(1, true));
     await second.close();
-    const next = connect();
+    const next = connect("next");
     await next.next(stateWith(1, false));
   }, 15000);
 });

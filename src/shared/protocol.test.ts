@@ -22,6 +22,18 @@ describe("protocol schemas", () => {
     expect(ServerMessageSchema.parse(rejection)).toEqual(rejection);
   });
 
+  it("accepts only bounded whole-number movement directions", () => {
+    expect(ClientMessageSchema.parse({ type: "move", x: -1, y: 1 })).toEqual({
+      type: "move",
+      x: -1,
+      y: 1,
+    });
+    for (const x of [-2, 2, 0.5]) {
+      expect(ClientMessageSchema.safeParse({ type: "move", x, y: 0 }).success).toBe(false);
+    }
+    expect(ClientMessageSchema.safeParse({ type: "move", x: 0 }).success).toBe(false);
+  });
+
   it("parses named players in room state and rejects invalid players", () => {
     const state = {
       type: "room_state",

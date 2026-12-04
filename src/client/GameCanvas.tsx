@@ -1,14 +1,36 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, type PlayerPosition } from "../shared/arena";
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  clampPlayerPosition,
+  movePlayer,
+  PLAYER_RADIUS,
+  TICK_SECONDS,
+  type MovementInput,
+  type PlayerPosition,
+} from "../shared/arena";
 
 interface GameCanvasProps {
   snapshot: RefObject<{
     players: readonly { id: string; position: PlayerPosition | null }[];
   } | null>;
   currentPlayerId: string;
+  enabled: boolean;
+  onInputChange: (input: MovementInput) => void;
 }
 
-export function GameCanvas({ snapshot, currentPlayerId }: GameCanvasProps) {
+const movementKeys = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+]);
+
+export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -20,21 +42,135 @@ export function GameCanvas({ snapshot, currentPlayerId }: GameCanvasProps) {
       return;
     }
 
+    const keys = new Set<string>();
+    let input: MovementInput = { x: 0, y: 0 };
+    const updateInput = () => {
+      const next = {
+        x:
+          Number(keys.has("ArrowRight") || keys.has("KeyD")) -
+          Number(keys.has("ArrowLeft") || keys.has("KeyA")),
+        y:
+          Number(keys.has("ArrowDown") || keys.has("KeyS")) -
+          Number(keys.has("ArrowUp") || keys.has("KeyW")),
+      };
+      if (next.x !== input.x || next.y !== input.y) {
+        input = next;
+        onInputChange(input);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!enabled || !movementKeys.has(event.code)) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement)
+      )
+        return;
+      event.preventDefault();
+      keys.add(event.code);
+      updateInput();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!keys.delete(event.code)) return;
+      event.preventDefault();
+      updateInput();
+    };
+    const releaseKeys = () => {
+      keys.clear();
+      updateInput();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) releaseKeys();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", releaseKeys);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    type Remote = { from: PlayerPosition; to: PlayerPosition; receivedAt: number };
+    const remotes = new Map<string, Remote>();
+    const interpolate = (remote: Remote, now: number): PlayerPosition => {
+      const t = Math.min(1, (now - remote.receivedAt) / (TICK_SECONDS * 1000));
+      return {
+        x: remote.from.x + (remote.to.x - remote.from.x) * t,
+        y: remote.from.y + (remote.to.y - remote.from.y) * t,
+      };
+    };
+    let lastSnapshot = snapshot.current;
+    let localPosition =
+      lastSnapshot?.players.find((player) => player.id === currentPlayerId)?.position ?? null;
+    let correction = { x: 0, y: 0 };
+    for (const player of lastSnapshot?.players ?? []) {
+      if (player.id !== currentPlayerId && player.position) {
+        remotes.set(player.id, { from: player.position, to: player.position, receivedAt: 0 });
+      }
+    }
+
     let frame: number;
-    const render = () => {
+    let lastFrame: number | null = null;
+    const render = (now: number) => {
+      const dt = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, 0.1);
+      lastFrame = now;
+      const current = snapshot.current;
+      if (current !== lastSnapshot) {
+        lastSnapshot = current;
+        const ids = new Set<string>();
+        for (const player of current?.players ?? []) {
+          if (!player.position) continue;
+          if (player.id === currentPlayerId) {
+            if (!localPosition) localPosition = player.position;
+            correction = {
+              x: player.position.x - localPosition.x,
+              y: player.position.y - localPosition.y,
+            };
+          } else {
+            ids.add(player.id);
+            const previous = remotes.get(player.id);
+            remotes.set(player.id, {
+              from: previous ? interpolate(previous, now) : player.position,
+              to: player.position,
+              receivedAt: now,
+            });
+          }
+        }
+        for (const id of remotes.keys()) {
+          if (!ids.has(id)) remotes.delete(id);
+        }
+      }
+      if (localPosition) {
+        localPosition = movePlayer(localPosition, input, dt);
+        const factor = 1 - Math.exp(-10 * dt);
+        localPosition = clampPlayerPosition({
+          x: localPosition.x + correction.x * factor,
+          y: localPosition.y + correction.y * factor,
+        });
+        correction = { x: correction.x * (1 - factor), y: correction.y * (1 - factor) };
+      }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
-      for (const player of snapshot.current?.players ?? []) {
-        if (!player.position) continue;
+      for (const player of current?.players ?? []) {
+        const remote = remotes.get(player.id);
+        const position =
+          player.id === currentPlayerId ? localPosition : remote && interpolate(remote, now);
+        if (!position) continue;
         context.beginPath();
-        context.arc(player.position.x, player.position.y, PLAYER_RADIUS, 0, Math.PI * 2);
+        context.arc(position.x, position.y, PLAYER_RADIUS, 0, Math.PI * 2);
         context.fillStyle = player.id === currentPlayerId ? "#f87171" : "#7dd3fc";
         context.fill();
       }
       frame = requestAnimationFrame(render);
     };
-    render();
-    return () => cancelAnimationFrame(frame);
-  }, [snapshot, currentPlayerId]);
+    frame = requestAnimationFrame(render);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", releaseKeys);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      releaseKeys();
+    };
+  }, [snapshot, currentPlayerId, enabled, onInputChange]);
 
   return (
     <figure className="space-y-2">
@@ -48,7 +184,7 @@ export function GameCanvas({ snapshot, currentPlayerId }: GameCanvasProps) {
         Your browser does not support the game canvas.
       </canvas>
       <figcaption className="text-xs text-zinc-400">
-        You are red. Other players are blue.
+        Move with WASD or the arrow keys. You are red; other players are blue.
       </figcaption>
     </figure>
   );

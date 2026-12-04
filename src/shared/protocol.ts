@@ -25,6 +25,11 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("start"),
   }),
+  z.object({
+    type: z.literal("move"),
+    x: z.number().int().min(-1).max(1),
+    y: z.number().int().min(-1).max(1),
+  }),
 ]);
 
 export const ServerMessageSchema = z.discriminatedUnion("type", [

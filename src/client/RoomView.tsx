@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import usePartySocket from "partysocket/react";
+import type { MovementInput } from "../shared/arena";
 import {
   PlayerNameSchema,
   ROOM_STARTED_CLOSE_CODE,
@@ -153,6 +154,15 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     },
   });
 
+  const sendInput = useCallback(
+    (input: MovementInput) => {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "move", ...input } satisfies ClientMessage));
+      }
+    },
+    [socket],
+  );
+
   const currentPlayer = roomState?.players.find((player) => player.id === socket.id);
   const otherPlayers = roomState?.players.filter((player) => player.id !== socket.id) ?? [];
   const canStart =
@@ -185,7 +195,14 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         </header>
       )}
 
-      {roomState?.started && <GameCanvas snapshot={snapshot} currentPlayerId={socket.id} />}
+      {roomState?.started && (
+        <GameCanvas
+          snapshot={snapshot}
+          currentPlayerId={socket.id}
+          enabled={status === "connected"}
+          onInputChange={sendInput}
+        />
+      )}
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
         {status !== "connected" && status !== "rejected" && (
