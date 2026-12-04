@@ -10,10 +10,17 @@ import {
   type PlayerPosition,
 } from "../shared/arena";
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
+import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
 
 interface GameCanvasProps {
   snapshot: RefObject<{
-    players: readonly { id: string; isCursed: boolean; position: PlayerPosition | null }[];
+    players: readonly {
+      id: string;
+      isCursed: boolean;
+      isEliminated: boolean;
+      position: PlayerPosition | null;
+    }[];
+    enemies: readonly Enemy[];
   } | null>;
   currentPlayerId: string;
   enabled: boolean;
@@ -92,6 +99,7 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
 
     type Remote = { from: PlayerPosition; to: PlayerPosition; receivedAt: number };
     const remotes = new Map<string, Remote>();
+    const enemies = new Map<string, Remote>();
     const interpolate = (remote: Remote, now: number): PlayerPosition => {
       const t = Math.min(1, (now - remote.receivedAt) / (TICK_SECONDS * 1000));
       return {
@@ -107,6 +115,9 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
       if (player.id !== currentPlayerId && player.position) {
         remotes.set(player.id, { from: player.position, to: player.position, receivedAt: 0 });
       }
+      for (const enemy of lastSnapshot?.enemies ?? []) {
+        enemies.set(enemy.id, { from: enemy.position, to: enemy.position, receivedAt: 0 });
+      }
     }
 
     let frame: number;
@@ -119,6 +130,10 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
         lastSnapshot = current;
         const ids = new Set<string>();
         for (const player of current?.players ?? []) {
+          if (player.id === currentPlayerId && player.isEliminated) {
+            localPosition = null;
+            continue;
+          }
           if (!player.position) continue;
           if (player.id === currentPlayerId) {
             if (!localPosition) localPosition = player.position;
@@ -139,6 +154,19 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
         for (const id of remotes.keys()) {
           if (!ids.has(id)) remotes.delete(id);
         }
+        const enemyIds = new Set<string>();
+        for (const enemy of current?.enemies ?? []) {
+          enemyIds.add(enemy.id);
+          const previous = enemies.get(enemy.id);
+          enemies.set(enemy.id, {
+            from: previous ? interpolate(previous, now) : enemy.position,
+            to: enemy.position,
+            receivedAt: now,
+          });
+        }
+        for (const id of enemies.keys()) {
+          if (!enemyIds.has(id)) enemies.delete(id);
+        }
       }
       if (localPosition) {
         localPosition = movePlayer(localPosition, input, dt);
@@ -151,6 +179,7 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
       }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
       for (const player of current?.players ?? []) {
+        if (player.isEliminated) continue;
         const remote = remotes.get(player.id);
         const position =
           player.id === currentPlayerId ? localPosition : remote && interpolate(remote, now);
@@ -165,6 +194,15 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
           context.beginPath();
           context.arc(position.x, position.y, PLAYER_RADIUS - 1.5, 0, Math.PI * 2);
           context.stroke();
+        }
+        for (const enemy of current?.enemies ?? []) {
+          const remote = enemies.get(enemy.id);
+          if (!remote) continue;
+          const position = interpolate(remote, now);
+          context.beginPath();
+          context.arc(position.x, position.y, ENEMY_RADIUS, 0, Math.PI * 2);
+          context.fillStyle = "#c084fc";
+          context.fill();
         }
       }
       frame = requestAnimationFrame(render);
@@ -186,14 +224,15 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
         ref={canvasRef}
         width={ARENA_WIDTH}
         height={ARENA_HEIGHT}
-        aria-label="Game arena. Your player is red, other players are blue, and the cursed player has a gold ring."
+        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, and enemies are purple."
         className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
       >
         Your browser does not support the game canvas.
       </canvas>
       <figcaption className="text-xs text-zinc-400">
         Move with WASD or the arrow keys. Gold ring means cursed. After passing it, you are immune
-        for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue.
+        for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue. Avoid the purple
+        enemy: it chases the cursed player but eliminates anyone it touches.
       </figcaption>
     </figure>
   );

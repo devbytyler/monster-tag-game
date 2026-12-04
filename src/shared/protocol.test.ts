@@ -39,9 +39,24 @@ describe("protocol schemas", () => {
       type: "room_state",
       started: false,
       connections: 2,
+      enemies: [],
       players: [
-        { id: "one", name: "brave-otter", ready: false, isCursed: false, position: null },
-        { id: "two", name: "calm-fox", ready: true, isCursed: false, position: null },
+        {
+          id: "one",
+          name: "brave-otter",
+          ready: false,
+          isCursed: false,
+          isEliminated: false,
+          position: null,
+        },
+        {
+          id: "two",
+          name: "calm-fox",
+          ready: true,
+          isCursed: false,
+          isEliminated: false,
+          position: null,
+        },
       ],
     };
     expect(ServerMessageSchema.parse(state)).toEqual(state);
@@ -54,7 +69,16 @@ describe("protocol schemas", () => {
     expect(
       ServerMessageSchema.safeParse({
         ...state,
-        players: [{ id: "one", name: "", ready: false, isCursed: false, position: null }],
+        players: [
+          {
+            id: "one",
+            name: "",
+            ready: false,
+            isCursed: false,
+            isEliminated: false,
+            position: null,
+          },
+        ],
       }).success,
     ).toBe(false);
     expect(
@@ -62,7 +86,14 @@ describe("protocol schemas", () => {
         ...state,
         started: true,
         players: [
-          { id: "one", name: "Alice", ready: true, isCursed: true, position: { x: -1, y: 20 } },
+          {
+            id: "one",
+            name: "Alice",
+            ready: true,
+            isCursed: true,
+            isEliminated: false,
+            position: { x: -1, y: 20 },
+          },
         ],
       }).success,
     ).toBe(false);

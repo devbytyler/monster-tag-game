@@ -2,6 +2,8 @@ import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import {
   movePlayer,
+  clampPlayerPosition,
+  PLAYER_RADIUS,
   randomPlayerPosition,
   TICK_RATE,
   TICK_SECONDS,
@@ -9,6 +11,7 @@ import {
   type PlayerPosition,
 } from "../shared/arena";
 import { advanceCurse, type CurseState } from "../shared/curse";
+import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, type Enemy } from "../shared/enemy";
 import {
   canStartRoom,
   ClientMessageSchema,
@@ -22,6 +25,7 @@ type PlayerState = {
   ready: boolean;
   isCursed: boolean;
   position: PlayerPosition | null;
+  isEliminated?: boolean;
 };
 
 export class GameRoom extends Server<Env> {
@@ -29,6 +33,8 @@ export class GameRoom extends Server<Env> {
 
   private started = false;
   private positions = new Map<string, PlayerPosition>();
+  private eliminated = new Set<string>();
+  private enemies: Enemy[] = [];
   private inputs = new Map<string, MovementInput>();
   private curse: CurseState = { cursedPlayerId: null, immunity: new Map() };
   private tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -37,18 +43,24 @@ export class GameRoom extends Server<Env> {
   onStart() {
     // Positions exist only after starting and survive hibernation on each socket.
     const players = this.getPlayers();
-    this.started = players.some((player) => player.position !== null);
+    this.started = [...this.getConnections<PlayerState>()].some(
+      (connection) => connection.state?.position != null,
+    );
     if (this.started) {
+      this.enemies = [{ id: "enemy-1", position: { ...ENEMY_SPAWN } }];
       for (const player of players) {
-        if (player.position) this.positions.set(player.id, player.position);
+        if (player.isEliminated) this.eliminated.add(player.id);
+        else if (player.position) this.positions.set(player.id, player.position);
       }
+      const survivors = players.filter((player) => !player.isEliminated);
       this.curse = {
         cursedPlayerId:
-          players.find((player) => player.isCursed)?.id ??
-          players[Math.floor(Math.random() * players.length)].id,
+          survivors.find((player) => player.isCursed)?.id ??
+          survivors[Math.floor(Math.random() * survivors.length)]?.id ??
+          null,
         immunity: new Map(),
       };
-      this.startLoop();
+      if (survivors.length > 0) this.startLoop();
     }
   }
 
@@ -66,6 +78,36 @@ export class GameRoom extends Server<Env> {
           changed = true;
         }
       }
+      const enemyResult = advanceEnemies(
+        this.enemies,
+        [...this.positions].map(([id, position]) => ({ id, position })),
+        this.curse.cursedPlayerId,
+        TICK_SECONDS,
+      );
+      if (
+        enemyResult.enemies.some(
+          (enemy, index) =>
+            enemy.position.x !== this.enemies[index].position.x ||
+            enemy.position.y !== this.enemies[index].position.y,
+        )
+      )
+        changed = true;
+      this.enemies = enemyResult.enemies;
+      for (const id of enemyResult.eliminatedIds) {
+        this.eliminated.add(id);
+        this.positions.delete(id);
+        this.inputs.delete(id);
+        changed = true;
+      }
+      if (enemyResult.eliminatedIds.includes(this.curse.cursedPlayerId ?? "")) {
+        const survivors = [...this.positions.keys()];
+        this.curse = {
+          cursedPlayerId: survivors.length
+            ? survivors[Math.floor(Math.random() * survivors.length)]
+            : null,
+          immunity: new Map(),
+        };
+      }
       const curse = advanceCurse(
         this.curse,
         [...this.positions].map(([id, position]) => ({ id, position })),
@@ -74,13 +116,29 @@ export class GameRoom extends Server<Env> {
       if (curse.cursedPlayerId !== this.curse.cursedPlayerId) changed = true;
       this.curse = curse;
       if (changed) this.broadcastRoomState();
+      if (this.positions.size === 0) this.finishSimulation();
     }, 1000 / TICK_RATE);
   }
 
-  private stopLoop() {
+  private haltLoop() {
     if (this.tickTimer !== null) clearInterval(this.tickTimer);
     this.tickTimer = null;
+  }
+
+  private finishSimulation(excludeId?: string) {
+    this.haltLoop();
+    for (const connection of this.getConnections<PlayerState>()) {
+      if (connection.id === excludeId || !connection.state || connection.state.isEliminated)
+        continue;
+      connection.setState({ ...connection.state, isEliminated: true });
+    }
+  }
+
+  private stopLoop() {
+    this.haltLoop();
     this.positions.clear();
+    this.eliminated.clear();
+    this.enemies = [];
     this.inputs.clear();
     this.curse = { cursedPlayerId: null, immunity: new Map() };
     this.inputChanged = false;
@@ -93,11 +151,17 @@ export class GameRoom extends Server<Env> {
         if (!connection.state) throw new Error(`Missing player state for ${connection.id}`);
         return {
           id: connection.id,
-          ...connection.state,
+          name: connection.state.name,
+          ready: connection.state.ready,
           isCursed: this.started
             ? connection.id === this.curse.cursedPlayerId
             : connection.state.isCursed,
-          position: this.positions.get(connection.id) ?? connection.state.position,
+          isEliminated:
+            this.eliminated.has(connection.id) || connection.state.isEliminated === true,
+          position:
+            this.eliminated.has(connection.id) || connection.state.isEliminated
+              ? null
+              : (this.positions.get(connection.id) ?? connection.state.position),
         };
       });
   }
@@ -107,6 +171,7 @@ export class GameRoom extends Server<Env> {
       type: "room_state",
       started: this.started,
       connections: players.length,
+      enemies: this.enemies,
       players,
     };
     this.broadcast(JSON.stringify(msg));
@@ -132,6 +197,7 @@ export class GameRoom extends Server<Env> {
     if (!connection.state) return;
     this.positions.delete(connection.id);
     this.inputs.delete(connection.id);
+    this.eliminated.delete(connection.id);
     const players = this.getPlayers(connection.id);
     if (players.length === 0) {
       this.started = false;
@@ -139,13 +205,15 @@ export class GameRoom extends Server<Env> {
     } else {
       const immunity = new Map(this.curse.immunity);
       immunity.delete(connection.id);
+      const survivors = players.filter((player) => !player.isEliminated);
       this.curse = {
         cursedPlayerId:
           this.curse.cursedPlayerId === connection.id
-            ? players[Math.floor(Math.random() * players.length)].id
+            ? (survivors[Math.floor(Math.random() * survivors.length)]?.id ?? null)
             : this.curse.cursedPlayerId,
         immunity,
       };
+      if (this.started && this.positions.size === 0) this.finishSimulation(connection.id);
     }
     this.broadcastRoomState(this.getPlayers(connection.id));
   }
@@ -177,7 +245,12 @@ export class GameRoom extends Server<Env> {
       connection.send(JSON.stringify(reply));
     } else if (parsed.data.type === "move") {
       if (!this.started || !this.positions.has(connection.id)) {
-        const reply: ServerMessage = { type: "error", message: "The game has not started." };
+        const reply: ServerMessage = {
+          type: "error",
+          message: this.eliminated.has(connection.id)
+            ? "Eliminated players cannot move."
+            : "The game has not started.",
+        };
         connection.send(JSON.stringify(reply));
         return;
       }
@@ -211,12 +284,22 @@ export class GameRoom extends Server<Env> {
         const cursedId = players[Math.floor(Math.random() * players.length)].id;
         for (const player of players) {
           if (player.state) {
-            const position = randomPlayerPosition(Math.random);
+            let position = randomPlayerPosition(Math.random);
+            if (
+              Math.hypot(position.x - ENEMY_SPAWN.x, position.y - ENEMY_SPAWN.y) <
+              PLAYER_RADIUS + ENEMY_RADIUS + 30
+            ) {
+              position = clampPlayerPosition({
+                x: position.x,
+                y: position.y + (position.y >= ENEMY_SPAWN.y ? 60 : -60),
+              });
+            }
             player.setState({ ...player.state, isCursed: player.id === cursedId, position });
             this.positions.set(player.id, position);
           }
         }
         this.started = true;
+        this.enemies = [{ id: "enemy-1", position: { ...ENEMY_SPAWN } }];
         this.curse = { cursedPlayerId: cursedId, immunity: new Map() };
         this.startLoop();
       } else if (parsed.data.type === "set_name") {

@@ -13,6 +13,7 @@ vi.mock("partyserver", () => ({
 
 import app from "./index";
 import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, type PlayerPosition } from "../shared/arena";
+import { ENEMY_SPAWN } from "../shared/enemy";
 import {
   ROOM_STARTED_CLOSE_CODE,
   ROOM_STARTED_MESSAGE,
@@ -68,7 +69,17 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 1,
-          players: [{ id: "one", name: firstName, ready: false, isCursed: false, position: null }],
+          enemies: [],
+          players: [
+            {
+              id: "one",
+              name: firstName,
+              ready: false,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
+          ],
         }),
       );
 
@@ -81,9 +92,24 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 2,
+          enemies: [],
           players: [
-            { id: "one", name: firstName, ready: false, isCursed: false, position: null },
-            { id: "two", name: secondName, ready: false, isCursed: false, position: null },
+            {
+              id: "one",
+              name: firstName,
+              ready: false,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
+            {
+              id: "two",
+              name: secondName,
+              ready: false,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
           ],
         }),
       );
@@ -101,9 +127,24 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 2,
+          enemies: [],
           players: [
-            { id: "one", name: "Alice", ready: false, isCursed: false, position: null },
-            { id: "two", name: secondName, ready: false, isCursed: false, position: null },
+            {
+              id: "one",
+              name: "Alice",
+              ready: false,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
+            {
+              id: "two",
+              name: secondName,
+              ready: false,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
           ],
         }),
       );
@@ -114,9 +155,24 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 2,
+          enemies: [],
           players: [
-            { id: "one", name: "Alice", ready: true, isCursed: false, position: null },
-            { id: "two", name: secondName, ready: false, isCursed: false, position: null },
+            {
+              id: "one",
+              name: "Alice",
+              ready: true,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
+            {
+              id: "two",
+              name: secondName,
+              ready: false,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
           ],
         }),
       );
@@ -154,9 +210,24 @@ describe("worker", () => {
           type: "room_state",
           started: true,
           connections: 2,
+          enemies: [{ id: "enemy-1", position: ENEMY_SPAWN }],
           players: [
-            { id: "one", name: "Alice", ready: true, isCursed: true, position: firstPosition },
-            { id: "two", name: secondName, ready: true, isCursed: false, position: secondPosition },
+            {
+              id: "one",
+              name: "Alice",
+              ready: true,
+              isCursed: true,
+              isEliminated: false,
+              position: firstPosition,
+            },
+            {
+              id: "two",
+              name: secondName,
+              ready: true,
+              isCursed: false,
+              isEliminated: false,
+              position: secondPosition,
+            },
           ],
         }),
       );
@@ -212,8 +283,16 @@ describe("worker", () => {
           type: "room_state",
           started: true,
           connections: 1,
+          enemies: [{ id: "enemy-1", position: ENEMY_SPAWN }],
           players: [
-            { id: "two", name: secondName, ready: true, isCursed: true, position: secondPosition },
+            {
+              id: "two",
+              name: secondName,
+              ready: true,
+              isCursed: true,
+              isEliminated: false,
+              position: secondPosition,
+            },
           ],
         }),
       );
@@ -221,7 +300,13 @@ describe("worker", () => {
       connections.mockReturnValue([second, latePlayer]);
       room.onClose(second);
       expect(broadcast).toHaveBeenLastCalledWith(
-        JSON.stringify({ type: "room_state", started: false, connections: 0, players: [] }),
+        JSON.stringify({
+          type: "room_state",
+          started: false,
+          connections: 0,
+          enemies: [],
+          players: [],
+        }),
       );
       connections.mockReturnValue([first]);
       room.onConnect(first);
@@ -230,8 +315,16 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 1,
+          enemies: [],
           players: [
-            { id: "one", name: first.state?.name, ready: false, isCursed: false, position: null },
+            {
+              id: "one",
+              name: first.state?.name,
+              ready: false,
+              isCursed: false,
+              isEliminated: false,
+              position: null,
+            },
           ],
         }),
       );
@@ -279,6 +372,24 @@ describe("worker", () => {
       const broadcastsAfterClose = broadcast.mock.calls.length;
       vi.advanceTimersByTime(100);
       expect(broadcast).toHaveBeenCalledTimes(broadcastsAfterClose);
+    });
+
+    it("restores the initially cursed survivor after a room restart", () => {
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const first = makeConnection("one");
+      const second = makeConnection("two");
+      first.setState({ name: "One", ready: true, isCursed: false, position: { x: 10, y: 10 } });
+      second.setState({ name: "Two", ready: true, isCursed: true, position: { x: 600, y: 300 } });
+      const connections = vi.spyOn(room, "getConnections").mockReturnValue([first, second]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onStart();
+      room.onClose(first);
+      const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.players.find((player) => player.isCursed)?.id).toBe("two");
+      connections.mockReturnValue([second]);
+      room.onClose(second);
     });
 
     it("selects from all players and keeps the curse when an uncursed player leaves", () => {
@@ -351,6 +462,65 @@ describe("worker", () => {
       connections.mockReturnValue([first]);
       room.onClose(first);
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("eliminates any touched player, reassigns the curse, and stops when no players survive", () => {
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const players = [makeConnection("one"), makeConnection("two"), makeConnection("three")];
+      vi.spyOn(room, "getConnections").mockReturnValue(players);
+      const broadcast = vi.spyOn(room, "broadcast");
+      for (const player of players) {
+        room.onConnect(player);
+        room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      }
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(90 / 380)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(135 / 380)
+        .mockReturnValueOnce(0.1)
+        .mockReturnValueOnce(0.2)
+        .mockReturnValue(0);
+      room.onMessage(players[0], JSON.stringify({ type: "start" }));
+      const setStates = players.map((player) => vi.spyOn(player, "setState"));
+      vi.advanceTimersByTime(450);
+      let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.enemies[0].position.y).toBeLessThan(168);
+      expect(
+        state.players.map((player) => [player.id, player.isEliminated, player.isCursed]),
+      ).toEqual([
+        ["one", false, true],
+        ["two", true, false],
+        ["three", false, false],
+      ]);
+      expect(state.players[1].position).toBeNull();
+      room.onMessage(players[1], JSON.stringify({ type: "move", x: 1, y: 0 }));
+      expect(players[1].send).toHaveBeenLastCalledWith(
+        JSON.stringify({ type: "error", message: "Eliminated players cannot move." }),
+      );
+      vi.advanceTimersByTime(600);
+      state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.players.find((player) => player.isCursed)?.id).toBe("three");
+      expect(state.players[0].isEliminated).toBe(true);
+      expect(setStates.every((setState) => setState.mock.calls.length === 0)).toBe(true);
+      vi.advanceTimersByTime(10000);
+      state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.players.every((player) => player.isEliminated)).toBe(true);
+      expect(state.players.some((player) => player.isCursed)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(setStates.every((setState) => setState.mock.calls.length === 1)).toBe(true);
+      const restored = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restored, "getConnections").mockReturnValue(players);
+      restored.onStart();
+      expect(vi.getTimerCount()).toBe(0);
+      const late = makeConnection("late");
+      restored.onConnect(late);
+      expect(late.close).toHaveBeenCalledWith(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
     });
   });
 });
