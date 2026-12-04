@@ -1,22 +1,23 @@
-// src/App.tsx
-
 import { useState } from "react";
 import usePartySocket from "partysocket/react";
 import { ServerMessageSchema, type ClientMessage } from "../shared/protocol";
-import reactLogo from "./assets/react.svg";
-import viteLogo from "/vite.svg";
-import cloudflareLogo from "./assets/Cloudflare_Logo.svg";
-import honoLogo from "./assets/hono.svg";
-import "./App.css";
+
+type ConnectionStatus = "connecting" | "connected" | "disconnected";
 
 function App() {
-  const [count, setCount] = useState(0);
-  const [name, setName] = useState("unknown");
+  const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [roomConnections, setRoomConnections] = useState<number | null>(null);
+  const [apiName, setApiName] = useState<string | null>(null);
 
   const socket = usePartySocket({
     party: "game-room",
     room: "lobby",
+    onOpen() {
+      setStatus("connected");
+    },
+    onClose() {
+      setStatus("disconnected");
+    },
     onMessage(event) {
       if (typeof event.data !== "string") return;
       try {
@@ -35,53 +36,59 @@ function App() {
     socket.send(JSON.stringify(msg));
   };
 
+  const checkApi = async () => {
+    const res = await fetch("/api/");
+    const data = (await res.json()) as { name: string };
+    setApiName(data.name);
+  };
+
+  const statusStyles: Record<ConnectionStatus, string> = {
+    connected: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
+    connecting: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
+    disconnected: "bg-rose-500/15 text-rose-300 ring-rose-500/30",
+  };
+
   return (
-    <>
-      <div>
-        <a href="https://vite.dev" target="_blank">
-          <img src={viteLogo} className="logo" alt="Vite logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-        <a href="https://hono.dev/" target="_blank">
-          <img src={honoLogo} className="logo cloudflare" alt="Hono logo" />
-        </a>
-        <a href="https://workers.cloudflare.com/" target="_blank">
-          <img src={cloudflareLogo} className="logo cloudflare" alt="Cloudflare logo" />
-        </a>
+    <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-950 px-6 text-zinc-100">
+      <div className="w-full max-w-md space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl">
+        <header className="space-y-2 text-center">
+          <h1 className="text-4xl font-black tracking-tight text-red-500">Cursed!</h1>
+          <p className="text-sm text-zinc-400">Real-time multiplayer tag &amp; survival</p>
+        </header>
+
+        <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-zinc-400">Lobby WebSocket</span>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ring-1 ${statusStyles[status]}`}
+            >
+              {status}
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={sendPing}
+              disabled={status !== "connected"}
+              className="w-full cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Ping Lobby{roomConnections !== null ? ` (${roomConnections} connected)` : ""}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                void checkApi();
+              }}
+              className="w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700"
+            >
+              Check Worker API{apiName ? ` (${apiName})` : ""}
+            </button>
+          </div>
+        </section>
       </div>
-      <h1>Cursed!</h1>
-      <div className="card">
-        <button onClick={() => setCount((count) => count + 1)} aria-label="increment">
-          count is {count}
-        </button>
-        <p>
-          Edit <code>src/App.tsx</code> and save to test HMR
-        </p>
-      </div>
-      <div className="card">
-        <button
-          onClick={() => {
-            fetch("/api/")
-              .then((res) => res.json() as Promise<{ name: string }>)
-              .then((data) => setName(data.name));
-          }}
-          aria-label="get name"
-        >
-          Name from API is: {name}
-        </button>
-        <p>
-          Edit <code>worker/index.ts</code> to change the name
-        </p>
-      </div>
-      <div className="card">
-        <button onClick={sendPing} aria-label="ping room">
-          Ping Lobby{roomConnections !== null ? ` (${roomConnections} connected)` : ""}
-        </button>
-      </div>
-      <p className="read-the-docs">Click on the logos to learn more</p>
-    </>
+    </main>
   );
 }
 
