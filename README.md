@@ -41,7 +41,8 @@ Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to tes
 
 - `pnpm dev` — Start Vite + local Cloudflare Workers runtime
 - `pnpm build` — Type-check and build client + worker
-- `pnpm check` — Type-check, build, and dry-run `wrangler deploy`
+- `pnpm validate` — Run format check, lint, type-check, knip, and tests in parallel
+- `pnpm deploy:check` — Build and dry-run `wrangler deploy` to verify deploy readiness
 - `pnpm lint` — Run Oxlint (`pnpm lint:fix` to auto-fix)
 - `pnpm fmt` — Format code with Oxfmt (`pnpm fmt:check` to check formatting)
 - `pnpm typecheck` — Type-check client, node, and worker projects

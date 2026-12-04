@@ -11,6 +11,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("pong"),
     connections: z.number().int().nonnegative(),
   }),
+  z.object({
+    type: z.literal("room_state"),
+    connections: z.number().int().nonnegative(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;

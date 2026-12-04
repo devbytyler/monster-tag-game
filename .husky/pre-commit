@@ -1,4 +1,2 @@
 pnpm exec lint-staged
-pnpm typecheck
-pnpm knip
-pnpm test
+pnpm run --parallel '/^(typecheck|knip|test)$/'

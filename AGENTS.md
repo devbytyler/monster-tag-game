@@ -75,9 +75,12 @@ The project targets **$0/month** on the **Cloudflare Workers Free plan** (~28.2 
 
 ## 6. Commands & Workflow
 
+After code changes, run `pnpm validate` (fast parallel check). Run `pnpm deploy:check` after changing `wrangler.json`, build config, or before deploying.
+
 - `pnpm dev` — Local Vite HMR + Cloudflare Workers/DO runtime (`workerd`) in one process (`http://localhost:5173`). Open multiple browser tabs to test multiplayer.
 - `pnpm build` — `tsc -b && vite build`
-- `pnpm check` — Type-check, build, and `wrangler deploy --dry-run`
+- `pnpm validate` — Run `fmt:check`, `lint`, `typecheck`, `knip`, and `test` in parallel
+- `pnpm deploy:check` — Build and `wrangler deploy --dry-run` to verify deploy readiness
 - `pnpm lint` — Oxlint (`pnpm lint:fix` to auto-fix)
 - `pnpm fmt` — Oxfmt (`pnpm fmt:check` to check formatting)
 - `pnpm typecheck` — `tsc -b --noEmit`
