@@ -85,3 +85,25 @@ The project targets **$0/month** on the **Cloudflare Workers Free plan** (~28.2 
 - `pnpm test` — Run unit tests with Vitest (`pnpm test:watch` for watch mode)
 - `pnpm cf-typegen` — Regenerate `worker-configuration.d.ts` after changing `wrangler.json` bindings
 - `pnpm deploy` — Deploy frontend + Worker/DOs together via `wrangler deploy`
+
+## 7. Testing Strategy
+
+Fast, layered testing designed to verify gameplay mechanics in milliseconds without spinning up a browser:
+
+1. **Layer 1 — Headless Deterministic Simulation Tests (`src/shared/`, Vitest, runs on pre-commit):**
+   - Keep all physics, collision detection, curse transfer/immunity, monster AI (all archetypes), powerups, and round/match transitions in `src/shared/` as pure TypeScript functions taking explicit `dt` and an injected seeded `rng` (never call `Math.random()` or `Date.now()` directly inside simulation code).
+   - **Mechanic unit tests:** tag transfer + immunity cooldown, arena bounds clamping, AABB/circle collisions, powerup durations, and per-monster mechanics (lunge, growth, blink, possession, hooks).
+   - **Multi-tick scenario tests:** step the simulation N ticks (`advanceTicks(state, inputs, ticks)`) to test end-to-end round sequences (tag → monster retargets → elimination → round reset → survivor win).
+   - **Prediction parity:** assert client-side prediction matches authoritative server simulation for identical input streams.
+   - **Fuzz / soak tests:** simulate randomized multi-player matches across every monster archetype to catch NaNs, stuck rounds, or out-of-bounds crashes.
+
+2. **Layer 2 — Multiplayer Room & Cost-Guardrail Tests (`src/worker/`, Vitest):**
+   - Test room lifecycle (join/leave, monster voting, spectator mode), malformed client messages, and mid-round disconnects (including when the Cursed player drops) using a lightweight mock connection harness (or `@cloudflare/vitest-pool-workers` when testing real DO SQLite/hibernation).
+   - **Cloudflare cost guardrails:** assert the tick interval is cleared on match end and when `connections === 0`, and that no storage writes occur inside the tick loop.
+
+3. **Layer 3 — Minimal Browser E2E Smoke Tests (Playwright, on-demand / CI):**
+   - Keep browser tests small and focused on what headless tests cannot verify: 2 tabs joining a room on `pnpm dev`, starting a match, rendering the canvas, sending keyboard inputs, and updating coarse React HUD events (`cursedChanged`, `playerEliminated`, `matchEnded`).
+
+### Testability Rule
+
+Keep the canvas renderer and React UI strictly read-only consumers of simulation state—if a gameplay mechanic can be verified headlessly in Layer 1, test it there.
