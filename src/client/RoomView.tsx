@@ -9,6 +9,7 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from "../shared/protocol";
+import { GameCanvas } from "./GameCanvas";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected" | "rejected";
 type RoomState = Extract<ServerMessage, { type: "room_state" }>;
@@ -127,11 +128,19 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   };
 
   return (
-    <div className="w-full max-w-md space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl">
-      <header className="space-y-2 text-center">
-        <p className="text-xs font-semibold tracking-widest text-zinc-400 uppercase">Room Code</p>
-        <h1 className="font-mono text-4xl font-black tracking-[0.2em] text-red-500">{roomCode}</h1>
-      </header>
+    <div
+      className={`w-full ${roomState?.started ? "max-w-3xl" : "max-w-md"} space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl`}
+    >
+      {!roomState?.started && (
+        <header className="space-y-2 text-center">
+          <p className="text-xs font-semibold tracking-widest text-zinc-400 uppercase">Room Code</p>
+          <h1 className="font-mono text-4xl font-black tracking-[0.2em] text-red-500">
+            {roomCode}
+          </h1>
+        </header>
+      )}
+
+      {roomState?.started && <GameCanvas players={roomState.players} currentPlayerId={socket.id} />}
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
         {status !== "connected" && status !== "rejected" && (
@@ -142,54 +151,56 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           </p>
         )}
 
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-zinc-400">Players Connected</span>
-          <span className="font-mono font-semibold text-zinc-100">
-            {roomState ? roomState.players.length : "—"}
-          </span>
-        </div>
+        {!roomState?.started && (
+          <>
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-zinc-400">Players Connected</span>
+              <span className="font-mono font-semibold text-zinc-100">
+                {roomState ? roomState.players.length : "—"}
+              </span>
+            </div>
 
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-zinc-400">Room</span>
-          <span className="text-zinc-100">
-            {roomState ? (roomState.started ? "Started" : "Waiting") : "—"}
-          </span>
-        </div>
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-zinc-400">Room</span>
+              <span className="text-zinc-100">{roomState ? "Waiting" : "—"}</span>
+            </div>
 
-        {roomState && (
-          <ul aria-label="Connected players" className="space-y-2 text-sm text-zinc-300">
-            {currentPlayer && (
-              <li className="flex items-start gap-2">
-                <PlayerNameInput
-                  key={currentPlayer.id}
-                  name={currentPlayer.name}
-                  disabled={status !== "connected"}
-                  onUpdate={(name) => sendMessage({ type: "set_name", name })}
-                />
-                <button
-                  type="button"
-                  aria-pressed={currentPlayer.ready}
-                  disabled={status !== "connected"}
-                  onClick={() => sendMessage({ type: "toggle_ready" })}
-                  className={`h-11 cursor-pointer rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
-                    currentPlayer.ready
-                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                      : "border-zinc-700 text-zinc-200 hover:bg-zinc-800"
-                  }`}
-                >
-                  Ready
-                </button>
-              </li>
+            {roomState && (
+              <ul aria-label="Connected players" className="space-y-2 text-sm text-zinc-300">
+                {currentPlayer && (
+                  <li className="flex items-start gap-2">
+                    <PlayerNameInput
+                      key={currentPlayer.id}
+                      name={currentPlayer.name}
+                      disabled={status !== "connected"}
+                      onUpdate={(name) => sendMessage({ type: "set_name", name })}
+                    />
+                    <button
+                      type="button"
+                      aria-pressed={currentPlayer.ready}
+                      disabled={status !== "connected"}
+                      onClick={() => sendMessage({ type: "toggle_ready" })}
+                      className={`h-11 cursor-pointer rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
+                        currentPlayer.ready
+                          ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                          : "border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+                      }`}
+                    >
+                      Ready
+                    </button>
+                  </li>
+                )}
+                {otherPlayers.map((player) => (
+                  <li key={player.id} className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 break-all">{player.name}</span>
+                    <span className="shrink-0 text-xs text-zinc-400">
+                      {player.ready ? "Ready" : "Not ready"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
-            {otherPlayers.map((player) => (
-              <li key={player.id} className="flex items-center justify-between gap-2">
-                <span className="min-w-0 break-all">{player.name}</span>
-                <span className="shrink-0 text-xs text-zinc-400">
-                  {player.ready ? "Ready" : "Not ready"}
-                </span>
-              </li>
-            ))}
-          </ul>
+          </>
         )}
 
         {roomError && (
@@ -199,25 +210,29 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         )}
 
         <div className="flex flex-col gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => sendMessage({ type: "start" })}
-            disabled={!canStart}
-            className="w-full cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
-          >
-            {roomState?.started ? "Started" : "Start"}
-          </button>
+          {!roomState?.started && (
+            <>
+              <button
+                type="button"
+                onClick={() => sendMessage({ type: "start" })}
+                disabled={!canStart}
+                className="w-full cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+              >
+                Start
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              void copyInviteLink();
-            }}
-            disabled={status !== "connected"}
-            className="w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {copied ? "Copied Invite Link!" : "Copy Invite Link"}
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void copyInviteLink();
+                }}
+                disabled={status !== "connected"}
+                className="w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {copied ? "Copied Invite Link!" : "Copy Invite Link"}
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -229,8 +244,13 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         </div>
       </section>
 
-      <section className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-        <h2 className="text-sm font-semibold text-zinc-200">Room state (debug)</h2>
+      <details
+        open={!roomState?.started}
+        className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4"
+      >
+        <summary className="cursor-pointer text-sm font-semibold text-zinc-200">
+          Room state (debug)
+        </summary>
         <p className="text-xs text-zinc-400">Latest server broadcast of connected players.</p>
         <pre className="overflow-x-auto rounded-lg bg-zinc-900 p-3 font-mono text-xs text-zinc-300">
           {roomState
@@ -239,7 +259,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               ? "Disconnected."
               : "Waiting for room state..."}
         </pre>
-      </section>
+      </details>
     </div>
   );
 }

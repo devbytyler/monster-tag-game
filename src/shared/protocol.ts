@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS } from "./arena";
 
 export const ROOM_STARTED_CLOSE_CODE = 4001;
 export const ROOM_STARTED_MESSAGE = "This game has already started. You cannot join as a player.";
@@ -36,7 +37,23 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     started: z.boolean(),
     connections: z.number().int().nonnegative(),
     players: z.array(
-      z.object({ id: z.string().min(1), name: PlayerNameSchema, ready: z.boolean() }),
+      z.object({
+        id: z.string().min(1),
+        name: PlayerNameSchema,
+        ready: z.boolean(),
+        position: z
+          .object({
+            x: z
+              .number()
+              .min(PLAYER_RADIUS)
+              .max(ARENA_WIDTH - PLAYER_RADIUS),
+            y: z
+              .number()
+              .min(PLAYER_RADIUS)
+              .max(ARENA_HEIGHT - PLAYER_RADIUS),
+          })
+          .nullable(),
+      }),
     ),
   }),
   z.object({

@@ -38,6 +38,7 @@ pnpm dev
 Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to test real-time multiplayer locally.
 Each player receives a random adjective-animal name on connection, which they can edit in the room. Names must contain 1–32 characters, may be duplicated, and are reassigned on reconnect. Once all connected players are ready, anyone can start the room. New players cannot join after it starts, including players who refresh or reconnect; the room resets when everyone leaves. Starting changes the room state but does not yet begin gameplay. Rooms display the latest server-broadcast state for debugging, including PartySocket connection IDs, which are not authenticated identities. The debug view does not expose Durable Object internals or storage.
 If the connection drops, room controls are disabled and the last snapshot may be stale. Leave Room remains available.
+Starting shows a stationary dot for each player at a server-assigned random position and collapses the debug view, which remains available to open. Movement and other gameplay are not implemented yet.
 
 ### Useful Scripts
 

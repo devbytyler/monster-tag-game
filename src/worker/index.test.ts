@@ -12,6 +12,7 @@ vi.mock("partyserver", () => ({
 }));
 
 import app from "./index";
+import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, type PlayerPosition } from "../shared/arena";
 import { ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE } from "../shared/protocol";
 import { GameRoom } from "./room";
 
@@ -26,25 +27,18 @@ describe("worker", () => {
     it("broadcasts players joining and excludes a closing connection", () => {
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const makeConnection = (id: string) => {
-        let state: { name: string; ready: boolean } | null = null;
+        type State = { name: string; ready: boolean; position: PlayerPosition | null };
+        let state: State | null = null;
         const connection = {
           id,
           get state() {
             return state;
           },
-          setState(
-            value:
-              | { name: string; ready: boolean }
-              | ((previous: { name: string; ready: boolean } | null) => {
-                  name: string;
-                  ready: boolean;
-                })
-              | null,
-          ) {
+          setState(value: State | ((previous: State | null) => State) | null) {
             state = typeof value === "function" ? value(state) : value;
             return state;
           },
-        } as Connection<{ name: string; ready: boolean }>;
+        } as Connection<State>;
         connection.send = vi.fn();
         connection.close = vi.fn();
         return connection;
@@ -62,7 +56,7 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 1,
-          players: [{ id: "one", name: firstName, ready: false }],
+          players: [{ id: "one", name: firstName, ready: false, position: null }],
         }),
       );
 
@@ -76,44 +70,44 @@ describe("worker", () => {
           started: false,
           connections: 2,
           players: [
-            { id: "one", name: firstName, ready: false },
-            { id: "two", name: secondName, ready: false },
+            { id: "one", name: firstName, ready: false, position: null },
+            { id: "two", name: secondName, ready: false, position: null },
           ],
         }),
       );
 
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "  Alice  ", id: "two" }));
-      expect(first.state).toEqual({ name: "Alice", ready: false });
-      expect(second.state).toEqual({ name: secondName, ready: false });
+      expect(first.state).toEqual({ name: "Alice", ready: false, position: null });
+      expect(second.state).toEqual({ name: secondName, ready: false, position: null });
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
           started: false,
           connections: 2,
           players: [
-            { id: "one", name: "Alice", ready: false },
-            { id: "two", name: secondName, ready: false },
+            { id: "one", name: "Alice", ready: false, position: null },
+            { id: "two", name: secondName, ready: false, position: null },
           ],
         }),
       );
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
-      expect(first.state).toEqual({ name: "Alice", ready: true });
+      expect(first.state).toEqual({ name: "Alice", ready: true, position: null });
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
           started: false,
           connections: 2,
           players: [
-            { id: "one", name: "Alice", ready: true },
-            { id: "two", name: secondName, ready: false },
+            { id: "one", name: "Alice", ready: true, position: null },
+            { id: "two", name: secondName, ready: false, position: null },
           ],
         }),
       );
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
-      expect(first.state).toEqual({ name: "Alice", ready: false });
+      expect(first.state).toEqual({ name: "Alice", ready: false, position: null });
       const broadcastCount = broadcast.mock.calls.length;
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "  " }));
-      expect(first.state).toEqual({ name: "Alice", ready: false });
+      expect(first.state).toEqual({ name: "Alice", ready: false, position: null });
       expect(broadcast).toHaveBeenCalledTimes(broadcastCount);
       expect(first.send).toHaveBeenCalledWith(
         JSON.stringify({ type: "error", message: "Invalid room message." }),
@@ -129,17 +123,28 @@ describe("worker", () => {
 
       room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(first, JSON.stringify({ type: "start" }));
+      const firstPosition = first.state?.position;
+      const secondPosition = second.state?.position;
+      for (const position of [firstPosition, secondPosition]) {
+        expect(position?.x).toBeGreaterThanOrEqual(PLAYER_RADIUS);
+        expect(position?.x).toBeLessThanOrEqual(ARENA_WIDTH - PLAYER_RADIUS);
+        expect(position?.y).toBeGreaterThanOrEqual(PLAYER_RADIUS);
+        expect(position?.y).toBeLessThanOrEqual(ARENA_HEIGHT - PLAYER_RADIUS);
+      }
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
           started: true,
           connections: 2,
           players: [
-            { id: "one", name: "Alice", ready: true },
-            { id: "two", name: secondName, ready: true },
+            { id: "one", name: "Alice", ready: true, position: firstPosition },
+            { id: "two", name: secondName, ready: true, position: secondPosition },
           ],
         }),
       );
+      room.onMessage(first, JSON.stringify({ type: "set_name", name: "Alice Again" }));
+      expect(first.state?.position).toEqual(firstPosition);
+      expect(second.state?.position).toEqual(secondPosition);
       const latePlayer = makeConnection("three");
       connections.mockReturnValue([first, second, latePlayer]);
       const beforeRejectedJoin = broadcast.mock.calls.length;
@@ -163,7 +168,7 @@ describe("worker", () => {
           type: "room_state",
           started: true,
           connections: 1,
-          players: [{ id: "two", name: secondName, ready: true }],
+          players: [{ id: "two", name: secondName, ready: true, position: secondPosition }],
         }),
       );
 
@@ -179,7 +184,7 @@ describe("worker", () => {
           type: "room_state",
           started: false,
           connections: 1,
-          players: [{ id: "one", name: first.state?.name, ready: false }],
+          players: [{ id: "one", name: first.state?.name, ready: false, position: null }],
         }),
       );
     });

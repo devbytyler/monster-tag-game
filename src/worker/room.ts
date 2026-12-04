@@ -1,5 +1,6 @@
 import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
+import { randomPlayerPosition, type PlayerPosition } from "../shared/arena";
 import {
   canStartRoom,
   ClientMessageSchema,
@@ -8,7 +9,7 @@ import {
   type ServerMessage,
 } from "../shared/protocol";
 
-type PlayerState = { name: string; ready: boolean };
+type PlayerState = { name: string; ready: boolean; position: PlayerPosition | null };
 
 export class GameRoom extends Server<Env> {
   private started = false;
@@ -40,6 +41,7 @@ export class GameRoom extends Server<Env> {
     connection.setState({
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       ready: false,
+      position: null,
     });
     this.broadcastRoomState();
   }
@@ -85,6 +87,11 @@ export class GameRoom extends Server<Env> {
           };
           connection.send(JSON.stringify(reply));
           return;
+        }
+        for (const player of this.getConnections<PlayerState>()) {
+          if (player.state) {
+            player.setState({ ...player.state, position: randomPlayerPosition(Math.random) });
+          }
         }
         this.started = true;
       } else if (parsed.data.type === "set_name") {

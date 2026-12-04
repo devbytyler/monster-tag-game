@@ -23,14 +23,23 @@ describe("protocol schemas", () => {
       started: false,
       connections: 2,
       players: [
-        { id: "one", name: "brave-otter", ready: false },
-        { id: "two", name: "calm-fox", ready: true },
+        { id: "one", name: "brave-otter", ready: false, position: null },
+        { id: "two", name: "calm-fox", ready: true, position: null },
       ],
     };
     expect(ServerMessageSchema.parse(state)).toEqual(state);
     expect(
-      ServerMessageSchema.safeParse({ ...state, players: [{ id: "one", name: "", ready: false }] })
-        .success,
+      ServerMessageSchema.safeParse({
+        ...state,
+        players: [{ id: "one", name: "", ready: false, position: null }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        started: true,
+        players: [{ id: "one", name: "Alice", ready: true, position: { x: -1, y: 20 } }],
+      }).success,
     ).toBe(false);
   });
 
