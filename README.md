@@ -1,90 +1,51 @@
-# React + Vite + Hono + Cloudflare Workers
+# Cursed!
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/cloudflare/templates/tree/main/vite-react-template)
+A real-time multiplayer arena tag & survival web game.
 
-This template provides a minimal setup for building a React application with TypeScript and Vite, designed to run on Cloudflare Workers. It features hot module replacement, ESLint integration, and the flexibility of Workers deployments.
+## How to Play
 
-![React + TypeScript + Vite + Cloudflare Workers](https://imagedelivery.net/wSMYJvS3Xw-n339CbDyDIA/fc7b4b62-442b-4769-641b-ad4422d74300/public)
+- **Don't stay cursed:** One player becomes **Cursed**, while monsters hunt whoever holds the curse.
+- **Pass the curse:** Tag another player to pass the curse (with a brief tag-back immunity window).
+- **Survive:** Get caught by the monster and you're eliminated. Last survivor wins!
+- **Monsters & Powerups:** Features classic archetypes from the original (**Basic, Jumper, Glutton, Ghost, Possessor, Speed Demon, XLR8R, Hook**) plus an expanding roster of horror monsters (zombies, werewolves, vampires, and more) and arena powerups (**Speed**, **Size**, **Trap**, **Forcefield**).
 
-<!-- dash-content-start -->
+## Tech Stack
 
-🚀 Supercharge your web development with this powerful stack:
+- **UI & Lobby (`src/client/`):** React 19, TypeScript, Vite, Tailwind CSS
+- **Arena Renderer:** PixiJS (v8) or HTML5 Canvas 2D running outside React's render cycle
+- **Multiplayer Backend (`src/worker/`):** Cloudflare Workers, Hono, and SQLite-backed Durable Objects via `partyserver` (with `partysocket` on the client)
+- **Shared Simulation (`src/shared/`):** Pure TypeScript physics, collision math, monster configs, and message types shared by client and server
+- **Audio & Stats (planned):** Howler.js for SFX/music; Durable Object SQLite / Cloudflare D1 for team leaderboards
 
-- [**React**](https://react.dev/) - A modern UI library for building interactive interfaces
-- [**Vite**](https://vite.dev/) - Lightning-fast build tooling and development server
-- [**Hono**](https://hono.dev/) - Ultralight, modern backend framework
-- [**Cloudflare Workers**](https://developers.cloudflare.com/workers/) - Edge computing platform for global deployment
+## Project Structure
 
-### ✨ Key Features
-
-- 🔥 Hot Module Replacement (HMR) for rapid development
-- 📦 TypeScript support out of the box
-- 🛠️ ESLint configuration included
-- ⚡ Zero-config deployment to Cloudflare's global network
-- 🎯 API routes with Hono's elegant routing
-- 🔄 Full-stack development setup
-- 🔎 Built-in Observability to monitor your Worker
-
-Get started in minutes with local development or deploy directly via the Cloudflare dashboard. Perfect for building modern, performant web applications at the edge.
-
-<!-- dash-content-end -->
-
-## Getting Started
-
-To start a new project with this template, run:
-
-```bash
-npm create cloudflare@latest -- --template=cloudflare/templates/vite-react-template
+```text
+src/
+├── client/   # React UI shell (lobby, room links, monster picker, HUD) + canvas mount
+├── worker/      # Cloudflare Worker (Hono) + partyserver Durable Object game rooms
+└── shared/      # Pure TS physics, monster definitions, and WebSocket protocol types
 ```
 
-A live deployment of this template is available at:
-[https://react-vite-template.templates.workers.dev](https://react-vite-template.templates.workers.dev)
+## Local Development
 
-## Development
-
-Install dependencies:
+Requires **Node.js 20+** with **Corepack** (`corepack enable`). Everything (frontend HMR + local Cloudflare Workers & Durable Objects via `workerd`) runs in one command:
 
 ```bash
-npm install
+pnpm install
+pnpm dev
 ```
 
-Start the development server with:
+Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to test real-time multiplayer locally.
 
-```bash
-npm run dev
-```
+### Useful Scripts
 
-Your application will be available at [http://localhost:5173](http://localhost:5173).
+- `pnpm dev` — Start Vite + local Cloudflare Workers runtime
+- `pnpm build` — Type-check and build client + worker
+- `pnpm check` — Type-check, build, and dry-run `wrangler deploy`
+- `pnpm lint` — Run ESLint
+- `pnpm cf-typegen` — Regenerate `worker-configuration.d.ts` after editing `wrangler.json`
+- `pnpm deploy` — Deploy to Cloudflare Workers (`pnpm exec wrangler login` once first)
 
-## Production
+## Hosting & Cost
 
-Build your project for production:
-
-```bash
-npm run build
-```
-
-Preview your build locally:
-
-```bash
-npm run preview
-```
-
-Deploy your project to Cloudflare Workers:
-
-```bash
-npm run build && npm run deploy
-```
-
-Monitor your workers:
-
-```bash
-npx wrangler tail
-```
-
-## Additional Resources
-
-- [Cloudflare Workers Documentation](https://developers.cloudflare.com/workers/)
-- [Vite Documentation](https://vitejs.dev/guide/)
-- [React Documentation](https://reactjs.org/)
-- [Hono Documentation](https://hono.dev/)
+Designed to run at **$0/month** on the **Cloudflare Workers Free plan** using SQLite-backed Durable Objects (~28 active room-hours/day free; outbound WebSocket broadcasts are free and inbound messages are metered 20:1). See `AGENTS.md` for architecture details and cost guardrails.

@@ -1,0 +1,83 @@
+# AGENTS.md — Cursed!
+
+Architecture decisions, gameplay specs, performance patterns, and Cloudflare cost guardrails for **Cursed!**.
+
+## 1. Project Identity & Context
+
+- **Title:** **Cursed!**
+- **Origin:** Modern real-time multiplayer web remake of a high-school C# WinForms game (_Book of the Dead / Demonic Pursuit / Monster Tag_, legacy repo at `~/tyler/MonsterTag`).
+- **Theme:** Broad horror/monster roster — **not limited to demons**. Plan for diverse monster types (demons, zombies, werewolves, vampires, ghosts, etc.), each with distinct hunting mechanics.
+- **Legacy Assets:** The original 6 sprites (winged demon background, red toothy monster, and 4 color-coded T-posing pixel characters) are embedded as base64 in `Form1.resx` and `Form2.resx` in the legacy repo and can be extracted if desired for retro/nostalgia skins.
+
+## 2. Core Gameplay Loop
+
+- **Tag-Survival ("Pass the Curse"):**
+  - One random player starts **Cursed** (faster movement speed + visual indicator/aura).
+  - The active monster(s) hunts whoever is currently **Cursed**.
+  - Tagging another player transfers the curse and grants the previous holder a brief immunity cooldown so players don't instantly re-tag.
+  - Contact with the monster eliminates the player, resets positions/round state, and continues until **1 survivor wins**.
+- **Original 8 Monster Archetypes (baseline to port & expand):**
+  1. **Basic:** Standard acceleration and lunge.
+  2. **Jumper:** Longer lunge/jump distance, lower base acceleration.
+  3. **Glutton:** Grows physically larger on each increment instead of accelerating.
+  4. **Ghost:** Invisible most of the time, blinking visible briefly on a timer.
+  5. **Possessor:** No separate monster entity; periodically possesses a random player who eliminates others on contact.
+  6. **Speed Demon:** No lunge, faster acceleration ramp.
+  7. **XLR8R:** Shorter start delay and faster acceleration increment cadence.
+  8. **Hook:** Stationary center threat firing targeted hooks (occasionally ultra-fast yellow hooks) that drag caught players back unless they break free.
+- **Powerups:** Start with **Speed** (temporary speed boost); expand with the originally stubbed types (**Size**, **Trap**, **Forcefield**) and optional dash/arena obstacles.
+
+## 3. Architecture & Separation of Concerns
+
+Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.json`).
+
+### Directory Responsibilities
+
+- `src/client/` — **UI Shell Only** (React 19 + Tailwind CSS):
+  - Lobby, shareable room codes/URLs, monster picker/voting, live HUD, kill feed, scoreboard, spectator mode, settings.
+  - **CRITICAL:** Never render 60fps gameplay with React DOM elements or `useState` per frame.
+- **Gameplay Canvas Layer (mounted inside a single `<canvas>` ref in React):**
+  - Use **PixiJS (v8)** (preferred for glow, particles, trails, screen shake, crisp pixel scaling) or **HTML5 Canvas 2D** for v1.
+  - Run a standalone `requestAnimationFrame` loop completely outside React.
+  - Communicate back to React **only via coarse events** (`roundStarted`, `cursedChanged`, `playerEliminated`, `matchEnded`, `rosterUpdated`).
+- `src/worker/` — **Authoritative Multiplayer Backend**:
+  - Cloudflare Worker (Hono) + **Durable Objects** using Cloudflare's **`partyserver`** library (with `partysocket` / `usePartySocket` on the client).
+  - **1 game room = 1 Durable Object** routed via `routePartykitRequest`.
+- `src/shared/` — **Shared Pure-TypeScript Simulation**:
+  - Delta-time physics (`dt`), AABB/circle collision helpers, arena bounds, monster definitions, and WebSocket message schemas.
+  - **Must have zero DOM/browser dependencies** so it runs identically in both the Durable Object (`workerd`) and the browser.
+  - Stick to custom TS AABB/circle physics for crisp arcade feel and deterministic client-side prediction. Only consider `@dimforge/rapier2d-compat` if full rigid-body physics (knockback, bouncing) is added later.
+- **Audio & Persistence (when added):**
+  - **Howler.js** for SFX and dynamic tension music.
+  - **Durable Object SQLite** or **Cloudflare D1** for persistent team leaderboards and match stats.
+
+## 4. Real-Time Netcode Patterns
+
+1. **Authoritative Fixed-Timestep Server Loop:** Run the simulation at 30–60Hz in the Durable Object using delta time (`dt`) — never frame-rate-dependent movement.
+2. **Input-on-Change Protocol:** Clients send input messages **only when key state changes** (key down/up), not every frame.
+3. **Client-Side Prediction + Reconciliation:** Apply the local player's inputs immediately on the client using `src/shared/` physics, then reconcile against authoritative server snapshots for 0ms perceived input lag.
+4. **Entity Interpolation:** Smoothly interpolate remote players, monsters, and hooks/projectiles between server snapshots so rendering stays silky at 60–120fps.
+5. **Defensive Bounds Checking:** Always validate player IDs, indices, and alive status (fixing legacy crashes like out-of-bounds player arrays or `Reset()` failing to pick a surviving player).
+
+## 5. Cloudflare Free Plan & Cost Guardrails
+
+The project targets **$0/month** on the **Cloudflare Workers Free plan** (~28.2 active room-hours/day via `13,000 GB-s/day` and `100,000 requests/day`).
+
+- **SQLite Durable Objects Required:** Always declare Durable Object migrations with **`new_sqlite_classes`** in `wrangler.json` (KV-backed DOs are not available on the Free plan).
+- **Billing Model Advantages:**
+  - **Outbound WebSocket broadcasts are $0** (not metered as requests).
+  - **Inbound WebSocket messages are metered at 20:1** (20 incoming messages = 1 billed request).
+  - Primary cost meter is active wall-clock room duration (`128 MB × seconds`).
+- **Mandatory Cost Rules:**
+  1. **No zombie timers:** Always `clearInterval` the game loop when a match ends or when the last player disconnects (`connections === 0`) so the Durable Object hibernates and stops consuming `GB-s`.
+  2. **No storage writes in the tick loop:** Keep active match state purely in memory; only write to SQLite/D1 at match end (e.g., recording wins/stats).
+  3. **Keep inbound traffic lean:** Send input deltas on key press/release rather than continuous 60Hz client streams.
+
+## 6. Commands & Workflow
+
+- `pnpm dev` — Local Vite HMR + Cloudflare Workers/DO runtime (`workerd`) in one process (`http://localhost:5173`). Open multiple browser tabs to test multiplayer.
+- `pnpm build` — `tsc -b && vite build`
+- `pnpm check` — Type-check, build, and `wrangler deploy --dry-run`
+- `pnpm lint` — ESLint
+- `pnpm cf-typegen` — Regenerate `worker-configuration.d.ts` after changing `wrangler.json` bindings
+- `pnpm deploy` — Deploy frontend + Worker/DOs together via `wrangler deploy`
