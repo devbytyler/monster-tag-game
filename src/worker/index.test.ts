@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("partyserver", () => ({
+  Server: class {},
+  routePartykitRequest: vi.fn().mockResolvedValue(null),
+}));
+
 import app from "./index";
 
 describe("worker", () => {
