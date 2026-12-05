@@ -26,7 +26,7 @@ function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
         player.name === other.name &&
         player.ready === other.ready &&
         player.isCursed === other.isCursed &&
-        player.lives === other.lives
+        player.health === other.health
       );
     })
   );
@@ -175,7 +175,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         socket.readyState === WebSocket.OPEN &&
         snapshot.current?.started &&
         player &&
-        player.lives > 0
+        player.health > 0
       ) {
         socket.send(JSON.stringify({ type: "move", ...input } satisfies ClientMessage));
       }
@@ -219,10 +219,13 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
       {showingGame && (
         <>
-          {roomState?.started && currentPlayer?.lives === 0 && (
+          {roomState?.started && currentPlayer?.health === 0 && (
             <p role="status" className="text-center text-sm font-semibold text-rose-400">
               You are spectating.
             </p>
+          )}
+          {roomState?.started && currentPlayer && currentPlayer.health > 0 && (
+            <p className="text-center text-sm text-zinc-300">Health: {currentPlayer.health}</p>
           )}
           <p role="status" className="text-center text-sm font-semibold text-yellow-400">
             {!roomState?.started
@@ -241,7 +244,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               roomState?.started === true &&
               status === "connected" &&
               currentPlayer !== undefined &&
-              currentPlayer.lives > 0
+              currentPlayer.health > 0
             }
             onInputChange={sendInput}
           />
@@ -265,7 +268,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
                 <li key={player.id} className="flex items-center justify-between gap-2">
                   <span className="min-w-0 break-all">{player.name}</span>
                   <span className="shrink-0 text-xs text-zinc-400">
-                    {player.lives > 0 ? "Playing" : "Spectating"}
+                    {player.health > 0 ? "Playing" : "Spectating"}
                   </span>
                 </li>
               ))}
@@ -343,7 +346,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               onClick={() => {
                 if (view === "room") {
                   setView("game");
-                } else if (status !== "connected" || currentPlayer?.lives === 0) {
+                } else if (status !== "connected" || currentPlayer?.health === 0) {
                   setView("room");
                 } else if (currentPlayer && sendMessage({ type: "leave_game" })) {
                   inputAllowed.current = false;
@@ -354,7 +357,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             >
               {view === "room"
                 ? "Watch Game"
-                : status !== "connected" || currentPlayer?.lives === 0
+                : status !== "connected" || currentPlayer?.health === 0
                   ? "Back to Room"
                   : "Leave Game (Forfeit)"}
             </button>

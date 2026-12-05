@@ -33,7 +33,6 @@ describe("protocol schemas", () => {
     const state = {
       type: "room_state",
       started: false,
-      resetVersion: 0,
       connections: 2,
       arenaMods: [],
       enemies: [],
@@ -43,9 +42,10 @@ describe("protocol schemas", () => {
           name: "brave-otter",
           ready: false,
           isCursed: false,
-          lives: 1,
+          health: 1,
           velocity: 150,
           mods: [],
+          respawnVersion: 0,
           position: null,
         },
         {
@@ -53,9 +53,10 @@ describe("protocol schemas", () => {
           name: "calm-fox",
           ready: true,
           isCursed: false,
-          lives: 1,
+          health: 1,
           velocity: 150,
           mods: [],
+          respawnVersion: 0,
           position: null,
         },
       ],
@@ -76,9 +77,10 @@ describe("protocol schemas", () => {
             name: "",
             ready: false,
             isCursed: false,
-            lives: 1,
+            health: 1,
             velocity: 150,
             mods: [],
+            respawnVersion: 0,
             position: null,
           },
         ],
@@ -94,9 +96,10 @@ describe("protocol schemas", () => {
             name: "Alice",
             ready: true,
             isCursed: true,
-            lives: 1,
+            health: 1,
             velocity: 150,
             mods: [],
+            respawnVersion: 0,
             position: { x: -1, y: 20 },
           },
         ],
@@ -110,16 +113,16 @@ describe("protocol schemas", () => {
       name: "Alice",
       ready: true,
       isCursed: true,
-      lives: 1,
+      health: 1,
       velocity: 0,
       mods: [],
+      respawnVersion: 0,
       position: { x: 50, y: 50 },
     };
     const enemy = { id: "enemy", velocity: 80, position: { x: 100, y: 100 }, mods: [] };
     const state = {
       type: "room_state",
       started: true,
-      resetVersion: 0,
       connections: 1,
       arenaMods: [],
       players: [player],
@@ -142,44 +145,55 @@ describe("protocol schemas", () => {
     ).toBe(false);
   });
 
-  it("requires a nonnegative integer life count", () => {
+  it("requires nonnegative finite health", () => {
     const player = {
       id: "one",
       name: "Alice",
       ready: true,
       isCursed: false,
-      lives: 1,
+      health: 1,
       velocity: 150,
       mods: [],
+      respawnVersion: 0,
       position: { x: 50, y: 50 },
     };
     const state = {
       type: "room_state",
       started: true,
-      resetVersion: 0,
       connections: 1,
       arenaMods: [],
       players: [player],
       enemies: [],
     };
-    for (const lives of [0, 1, 2]) {
+    for (const health of [0, 0.5, 1, 2]) {
       expect(
-        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, lives }] }).success,
+        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, health }] }).success,
       ).toBe(true);
     }
-    for (const lives of [-1, 0.5, Infinity, NaN, undefined]) {
+    for (const health of [-1, Infinity, NaN, undefined]) {
       expect(
-        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, lives }] }).success,
+        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, health }] }).success,
       ).toBe(false);
     }
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        players: [{ ...player, respawnVersion: -1 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        players: [{ ...player, health: undefined, lives: 1 }],
+      }).success,
+    ).toBe(false);
   });
 
   it("validates arena pickups and temporary or permanent player mods", () => {
-    const mod = { type: "velocity", amount: 50, remainingSeconds: 10 };
+    const mod = { type: "velocity", amount: 50, time: 10 };
     const state = {
       type: "room_state",
       started: true,
-      resetVersion: 0,
       connections: 1,
       arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, ...mod }],
       enemies: [],
@@ -189,10 +203,11 @@ describe("protocol schemas", () => {
           name: "Alice",
           ready: true,
           isCursed: true,
-          lives: 1,
+          health: 1,
           velocity: 200,
           position: { x: 50, y: 50 },
-          mods: [mod, { ...mod, remainingSeconds: null }],
+          mods: [mod, { ...mod, time: null }],
+          respawnVersion: 0,
         },
       ],
     };
@@ -200,7 +215,7 @@ describe("protocol schemas", () => {
     expect(
       ServerMessageSchema.safeParse({
         ...state,
-        arenaMods: [{ ...state.arenaMods[0], remainingSeconds: -1 }],
+        arenaMods: [{ ...state.arenaMods[0], time: -1 }],
       }).success,
     ).toBe(false);
     expect(
@@ -209,6 +224,30 @@ describe("protocol schemas", () => {
         arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, mod }],
       }).success,
     ).toBe(false);
+    const health = { type: "health", amount: 1, time: null };
+    const healthState = {
+      ...state,
+      arenaMods: [{ id: "health", position: { x: 100, y: 100 }, ...health }],
+      players: [{ ...state.players[0], mods: [health] }],
+    };
+    expect(ServerMessageSchema.parse(healthState)).toEqual(healthState);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...healthState,
+        arenaMods: [{ ...healthState.arenaMods[0], type: "lives" }],
+      }).success,
+    ).toBe(false);
+    for (const valid of [
+      { ...health, time: 10 },
+      { ...health, amount: 2 },
+    ]) {
+      expect(
+        ServerMessageSchema.safeParse({
+          ...healthState,
+          arenaMods: [{ ...healthState.arenaMods[0], ...valid }],
+        }).success,
+      ).toBe(true);
+    }
   });
 
   it("allows starting only with at least one player and everyone ready", () => {

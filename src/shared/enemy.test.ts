@@ -46,9 +46,10 @@ describe("enemies", () => {
   it("uses each mod only for its remaining duration without changing the pursuit target", () => {
     const boosted = {
       ...enemy,
+      velocity: ENEMY_SPEED + 70,
       mods: [
-        { type: "velocity" as const, amount: 50, remainingSeconds: 0.5 },
-        { type: "velocity" as const, amount: 20, remainingSeconds: null },
+        { type: "velocity" as const, amount: 50, time: 0.5 },
+        { type: "velocity" as const, amount: 20, time: null },
       ],
     };
     const result = advanceEnemies(
@@ -58,9 +59,7 @@ describe("enemies", () => {
       1,
     );
     expect(result.enemies[0].position).toEqual({ x: 153, y: 100 });
-    expect(result.enemies[0].mods).toEqual([
-      { type: "velocity", amount: 20, remainingSeconds: null },
-    ]);
+    expect(result.enemies[0].mods).toEqual([{ type: "velocity", amount: 20, time: null }]);
     expect(boosted.mods).toHaveLength(2);
   });
 });

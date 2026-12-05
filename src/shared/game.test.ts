@@ -1,20 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { ENEMY_SPAWN } from "./enemy";
+import { ENEMY_RADIUS } from "./enemy";
 import { advanceGame, createGame, gameOutcome, removeGamePlayer, type GameState } from "./game";
-import { VELOCITY_MOD_BONUS, VELOCITY_MOD_SECONDS } from "./mod";
 import { TICK_SECONDS } from "./arena";
+import { PLAYER_RADIUS } from "./player";
 
 const random = () => 0;
 
 function playersAt(positions: Array<[string, number, number]>): GameState {
   const game = createGame(
-    positions.map(([id]) => ({ id, lives: 1, velocity: 10 })),
+    positions.map(([id]) => ({ id, health: 1, velocity: 10 })),
     random,
   );
   return {
     ...game,
     activePlayers: new Map(
-      positions.map(([id, x, y]) => [id, { position: { x, y }, velocity: 10, mods: [] }]),
+      positions.map(([id, x, y]) => [
+        id,
+        { position: { x, y }, velocity: 10, mods: [], respawnVersion: 0 },
+      ]),
     ),
     enemies: [{ id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, mods: [] }],
     arenaMods: [],
@@ -24,8 +27,8 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 describe("game simulation", () => {
   it("uses injected randomness for deterministic initial state", () => {
     const players = [
-      { id: "one", lives: 1, velocity: 150 },
-      { id: "two", lives: 1, velocity: 150 },
+      { id: "one", health: 1, velocity: 150 },
+      { id: "two", health: 1, velocity: 150 },
     ];
     const seeded = () => {
       let value = 42;
@@ -38,6 +41,18 @@ describe("game simulation", () => {
     expect(game).toEqual(createGame(players, seeded()));
     expect(game.arenaMods).toHaveLength(5);
     expect(new Set(game.arenaMods.map((mod) => mod.id)).size).toBe(5);
+    expect(game.arenaMods.filter((mod) => mod.type === "health")).toHaveLength(1);
+  });
+
+  it("accepts a match-specific array of different mods", () => {
+    const mods = [
+      { type: "velocity" as const, amount: 10, time: 10 },
+      { type: "velocity" as const, amount: 11, time: 20 },
+      { type: "health" as const, amount: 1, time: null },
+      { type: "health" as const, amount: 1, time: 10 },
+    ];
+    const game = createGame([{ id: "one", health: 1, velocity: 150 }], random, mods);
+    expect(game.arenaMods.map(({ type, amount, time }) => ({ type, amount, time }))).toEqual(mods);
   });
 
   it("collects a pickup once, applies its boost, and expires it after ten seconds", () => {
@@ -49,20 +64,20 @@ describe("game simulation", () => {
       id: "pickup",
       position: { x: 100, y: 100 },
       type: "velocity" as const,
-      amount: VELOCITY_MOD_BONUS,
-      remainingSeconds: 10,
+      amount: 50,
+      time: 10,
     };
     const collected = advanceGame({ ...initial, arenaMods: [mod] }, new Map(), 0, random);
     expect(collected.changed).toBe(true);
     expect(collected.state.arenaMods).toEqual([]);
     expect(collected.state.activePlayers.get("one")?.mods).toEqual([
-      { type: "velocity", amount: VELOCITY_MOD_BONUS, remainingSeconds: 10 },
+      { type: "velocity", amount: 50, time: 10 },
     ]);
     expect(collected.state.activePlayers.get("two")?.mods).toEqual([]);
     expect(initial.activePlayers.get("one")?.mods).toEqual([]);
 
     let state = collected.state;
-    for (let tick = 0; tick < VELOCITY_MOD_SECONDS / TICK_SECONDS - 1; tick++) {
+    for (let tick = 0; tick < 10 / TICK_SECONDS - 1; tick++) {
       state = advanceGame(state, new Map(), TICK_SECONDS, random).state;
     }
     expect(state.activePlayers.get("one")?.mods).toHaveLength(1);
@@ -82,9 +97,10 @@ describe("game simulation", () => {
           "one",
           {
             ...player,
+            velocity: 80,
             mods: [
-              { type: "velocity" as const, amount: 50, remainingSeconds: 0.5 },
-              { type: "velocity" as const, amount: 20, remainingSeconds: null },
+              { type: "velocity" as const, amount: 50, time: 0.5 },
+              { type: "velocity" as const, amount: 20, time: null },
             ],
           },
         ],
@@ -93,7 +109,7 @@ describe("game simulation", () => {
     const result = advanceGame(state, new Map([["one", { x: 1, y: 0 }]]), 1, random);
     expect(result.state.activePlayers.get("one")?.position).toEqual({ x: 155, y: 100 });
     expect(result.state.activePlayers.get("one")?.mods).toEqual([
-      { type: "velocity", amount: 20, remainingSeconds: null },
+      { type: "velocity", amount: 20, time: null },
     ]);
   });
 
@@ -104,7 +120,7 @@ describe("game simulation", () => {
       position: { x: 120, y: 100 },
       type: "velocity" as const,
       amount: 50,
-      remainingSeconds: 10,
+      time: 10,
     };
     const state = {
       ...initial,
@@ -113,9 +129,7 @@ describe("game simulation", () => {
     };
     const collected = advanceGame(state, new Map(), 1, random);
     expect(collected.state.enemies[0].position).toEqual({ x: 108, y: 100 });
-    expect(collected.state.enemies[0].mods).toEqual([
-      { type: "velocity", amount: 50, remainingSeconds: 10 },
-    ]);
+    expect(collected.state.enemies[0].mods).toEqual([{ type: "velocity", amount: 50, time: 10 }]);
     expect(collected.state.arenaMods).toEqual([]);
     expect(state.enemies[0].mods).toEqual([]);
     const boosted = advanceGame(collected.state, new Map(), 1, random);
@@ -152,7 +166,7 @@ describe("game simulation", () => {
           position: { x: 111, y: 100 },
           type: "velocity" as const,
           amount: 50,
-          remainingSeconds: 10,
+          time: 10,
         },
       ],
     };
@@ -167,6 +181,133 @@ describe("game simulation", () => {
     };
     const monsters = advanceGame(noPlayer, new Map(), 0, random);
     expect(monsters.state.enemies.map((enemy) => enemy.mods.length)).toEqual([1, 0]);
+  });
+
+  it("adds permanent health once and consumes it on a hit", () => {
+    const initial = playersAt([["one", 100, 100]]);
+    const health = {
+      id: "health",
+      position: { x: 100, y: 100 },
+      type: "health" as const,
+      amount: 1 as const,
+      time: null,
+    };
+    const collected = advanceGame({ ...initial, arenaMods: [health] }, new Map(), 0, random);
+    expect(collected.state.health.get("one")).toBe(2);
+    expect(collected.state.activePlayers.get("one")?.mods).toEqual([
+      { type: "health", amount: 1, time: null },
+    ]);
+    expect(collected.state.arenaMods).toEqual([]);
+    const moved = advanceGame(collected.state, new Map([["one", { x: 1, y: 0 }]]), 20, random);
+    expect(moved.state.activePlayers.get("one")?.position).toEqual({ x: 300, y: 100 });
+    expect(moved.state.health.get("one")).toBe(2);
+    const withEnemy = {
+      ...moved.state,
+      enemies: [{ id: "enemy-1", position: { x: 300, y: 100 }, velocity: 0, mods: [] }],
+    };
+    const hit = advanceGame(withEnemy, new Map(), 0, random);
+    expect(hit.state.health.get("one")).toBe(1);
+    expect(hit.state.activePlayers.get("one")?.mods).toEqual([
+      { type: "health", amount: 1, time: null },
+    ]);
+    expect(hit.state.activePlayers.get("one")?.respawnVersion).toBe(1);
+    expect(gameOutcome(hit.state)).toBeNull();
+    const survivor = hit.state.activePlayers.get("one");
+    if (!survivor) throw new Error("Missing survivor");
+    const finalHit = advanceGame(
+      {
+        ...hit.state,
+        enemies: [{ id: "enemy-1", position: survivor.position, velocity: 0, mods: [] }],
+      },
+      new Map(),
+      0,
+      random,
+    );
+    expect(finalHit.state.health.get("one")).toBe(0);
+    expect(gameOutcome(finalHit.state)).toEqual({ winnerId: null });
+  });
+
+  it("wastes health pickups collected by monsters", () => {
+    const initial = playersAt([["one", 100, 100]]);
+    const state = {
+      ...initial,
+      arenaMods: [
+        {
+          id: "health",
+          position: { x: 300, y: 300 },
+          type: "health" as const,
+          amount: 1 as const,
+          time: null,
+        },
+      ],
+    };
+    const result = advanceGame(state, new Map(), 0, random);
+    expect(result.changed).toBe(true);
+    expect(result.state.arenaMods).toEqual([]);
+    expect(result.state.enemies[0].mods).toEqual([]);
+    expect(result.state.health.get("one")).toBe(1);
+  });
+
+  it("removes temporary health on expiry and eliminates a player left with none", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+    ]);
+    const state = {
+      ...initial,
+      arenaMods: [
+        {
+          id: "temporary-health",
+          position: { x: 100, y: 100 },
+          type: "health" as const,
+          amount: 1,
+          time: 10,
+        },
+      ],
+    };
+    const collected = advanceGame(state, new Map(), 0, random).state;
+    expect(collected.health.get("one")).toBe(2);
+    const hit = advanceGame(
+      {
+        ...collected,
+        enemies: [{ id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, mods: [] }],
+      },
+      new Map(),
+      0,
+      random,
+    ).state;
+    expect(hit.health.get("one")).toBe(1);
+    const waiting = {
+      ...hit,
+      curse: { cursedPlayerId: "one", immunity: new Map<string, number>() },
+      enemies: [{ id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, mods: [] }],
+    };
+    const result = advanceGame(waiting, new Map(), 10, random);
+    expect(result.eliminatedIds).toEqual(["one"]);
+    expect(result.state.health.get("one")).toBe(0);
+    expect(result.state.curse.cursedPlayerId).toBe("two");
+    expect(gameOutcome(result.state)).toEqual({ winnerId: "two" });
+  });
+
+  it("expires temporary health without eliminating a player who still has health", () => {
+    const initial = playersAt([["one", 100, 100]]);
+    const state = {
+      ...initial,
+      arenaMods: [
+        {
+          id: "health",
+          position: { x: 100, y: 100 },
+          type: "health" as const,
+          amount: 1,
+          time: 10,
+        },
+      ],
+    };
+    const collected = advanceGame(state, new Map(), 0, random).state;
+    const result = advanceGame(collected, new Map(), 10, random);
+    expect(result.state.health.get("one")).toBe(1);
+    expect(result.state.activePlayers.get("one")?.mods).toEqual([]);
+    expect(gameOutcome(result.state)).toBeNull();
   });
 
   it("moves, passes the curse, eliminates a player, and ends with a survivor", () => {
@@ -188,23 +329,23 @@ describe("game simulation", () => {
     };
     const hit = advanceGame(withEnemy, new Map(), 0, random);
     expect(hit.eliminatedIds).toEqual(["two"]);
-    expect(hit.state.lives.get("two")).toBe(0);
+    expect(hit.state.health.get("two")).toBe(0);
     expect(hit.state.curse.cursedPlayerId).toBe("one");
     expect(gameOutcome(hit.state)).toBeNull();
     const forfeited = removeGamePlayer(hit.state, "one", "forfeit", random);
-    expect(forfeited.lives.get("one")).toBe(0);
+    expect(forfeited.health.get("one")).toBe(0);
     expect(gameOutcome(forfeited)).toEqual({ winnerId: "three" });
     expect(hit.state.activePlayers.has("one")).toBe(true);
   });
 
-  it("resets surviving players and enemies when a hit costs a life", () => {
+  it("respawns only the player who survived a hit", () => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 400, 300],
     ]);
     const state = {
       ...initial,
-      lives: new Map([
+      health: new Map([
         ["one", 2],
         ["two", 1],
       ]),
@@ -212,11 +353,53 @@ describe("game simulation", () => {
     };
     const result = advanceGame(state, new Map(), 0, random);
     expect(result.eliminatedIds).toEqual([]);
-    expect(result.state.lives.get("one")).toBe(1);
-    expect(result.state.resetVersion).toBe(1);
-    expect(result.state.enemies[0].position).toEqual(ENEMY_SPAWN);
+    expect(result.state.health.get("one")).toBe(1);
+    expect(result.state.activePlayers.get("one")?.respawnVersion).toBe(1);
+    expect(result.state.activePlayers.get("two")?.respawnVersion).toBe(0);
+    expect(result.state.enemies[0].position).toEqual({ x: 100, y: 100 });
     expect(result.state.activePlayers.get("one")?.position).not.toEqual({ x: 100, y: 100 });
-    expect(state.lives.get("one")).toBe(2);
+    expect(result.state.activePlayers.get("two")?.position).toEqual({ x: 400, y: 300 });
+    expect(state.health.get("one")).toBe(2);
+  });
+
+  it("respawns every hit survivor without moving the enemy or other players", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 101, 100],
+      ["three", 400, 300],
+    ]);
+    const state = {
+      ...initial,
+      health: new Map([
+        ["one", 2],
+        ["two", 2],
+        ["three", 1],
+      ]),
+      enemies: [{ id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, mods: [] }],
+    };
+    const result = advanceGame(state, new Map(), 0, random);
+    expect(result.state.activePlayers.get("one")?.respawnVersion).toBe(1);
+    expect(result.state.activePlayers.get("two")?.respawnVersion).toBe(1);
+    expect(result.state.activePlayers.get("three")?.position).toEqual({ x: 400, y: 300 });
+    expect(result.state.enemies[0].position).toEqual({ x: 100, y: 100 });
+  });
+
+  it("chooses a safe fallback when a respawn would overlap an enemy", () => {
+    const initial = playersAt([["one", 10, 10]]);
+    const state = {
+      ...initial,
+      health: new Map([["one", 2]]),
+      enemies: [{ id: "enemy-1", position: { x: 8, y: 8 }, velocity: 0, mods: [] }],
+    };
+    const result = advanceGame(state, new Map(), 0, random);
+    const position = result.state.activePlayers.get("one")?.position;
+    expect(position).toBeDefined();
+    if (!position) throw new Error("Missing respawn position");
+    expect(Math.hypot(position.x - 8, position.y - 8)).toBeGreaterThanOrEqual(
+      PLAYER_RADIUS + ENEMY_RADIUS + 30,
+    );
+    expect(result.state.enemies[0].position).toEqual({ x: 8, y: 8 });
+    expect(advanceGame(result.state, new Map(), 0, random).state.health.get("one")).toBe(1);
   });
 
   it("handles simultaneous eliminations and solo games without a winner", () => {
@@ -249,7 +432,7 @@ describe("game simulation", () => {
       curse: { ...initial.curse, immunity: new Map([["one", 1]]) },
     };
     const result = removeGamePlayer(state, "one", "disconnect", random);
-    expect(result.lives.has("one")).toBe(false);
+    expect(result.health.has("one")).toBe(false);
     expect(result.curse.cursedPlayerId).toBe("two");
     expect(result.curse.immunity.has("one")).toBe(false);
     expect(gameOutcome(result)).toBeNull();

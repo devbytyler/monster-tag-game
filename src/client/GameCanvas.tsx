@@ -8,18 +8,22 @@ import {
 } from "../shared/player";
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
-import { MOD_RADIUS, type ArenaMod } from "../shared/mod";
+import { MOD_RADIUS, type ArenaMod, type ModType } from "../shared/mod";
 
 const CANVAS_SCALE = 2;
+const MOD_APPEARANCE: Record<ModType, { color: string; textColor: string; symbol: string }> = {
+  velocity: { color: "#34d399", textColor: "#052e16", symbol: "S" },
+  health: { color: "#fb7185", textColor: "#4c0519", symbol: "+" },
+};
 
 interface GameCanvasProps {
   snapshot: RefObject<{
-    resetVersion: number;
     players: readonly {
       id: string;
       isCursed: boolean;
-      lives: number;
+      health: number;
       velocity: number;
+      respawnVersion: number;
       position: Position | null;
     }[];
     enemies: readonly Enemy[];
@@ -138,17 +142,19 @@ export function GameCanvas({
       lastFrame = now;
       const current = snapshot.current;
       if (current !== lastSnapshot) {
-        const reset = current?.resetVersion !== lastSnapshot?.resetVersion;
+        const previousPlayers = new Map(lastSnapshot?.players.map((player) => [player.id, player]));
         lastSnapshot = current;
         const ids = new Set<string>();
         for (const player of current?.players ?? []) {
-          if (player.id === currentPlayerId && player.lives === 0) {
+          if (player.id === currentPlayerId && player.health === 0) {
             localPosition = null;
             continue;
           }
           if (!player.position) continue;
+          const respawned =
+            previousPlayers.get(player.id)?.respawnVersion !== player.respawnVersion;
           if (player.id === currentPlayerId) {
-            if (!localPosition || reset) localPosition = player.position;
+            if (!localPosition || respawned) localPosition = player.position;
             correction = {
               x: player.position.x - localPosition.x,
               y: player.position.y - localPosition.y,
@@ -157,7 +163,7 @@ export function GameCanvas({
             ids.add(player.id);
             const previous = remotes.get(player.id);
             remotes.set(player.id, {
-              from: previous && !reset ? interpolate(previous, now) : player.position,
+              from: previous && !respawned ? interpolate(previous, now) : player.position,
               to: player.position,
               receivedAt: now,
             });
@@ -171,7 +177,7 @@ export function GameCanvas({
           enemyIds.add(enemy.id);
           const previous = enemies.get(enemy.id);
           enemies.set(enemy.id, {
-            from: previous && !reset ? interpolate(previous, now) : enemy.position,
+            from: previous ? interpolate(previous, now) : enemy.position,
             to: enemy.position,
             receivedAt: now,
           });
@@ -192,18 +198,19 @@ export function GameCanvas({
       }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
       for (const mod of current?.arenaMods ?? []) {
+        const definition = MOD_APPEARANCE[mod.type];
         context.beginPath();
         context.arc(mod.position.x, mod.position.y, MOD_RADIUS, 0, Math.PI * 2);
-        context.fillStyle = "#34d399";
+        context.fillStyle = definition.color;
         context.fill();
-        context.fillStyle = "#052e16";
+        context.fillStyle = definition.textColor;
         context.font = "bold 9px sans-serif";
         context.textAlign = "center";
         context.textBaseline = "middle";
-        context.fillText("+", mod.position.x, mod.position.y);
+        context.fillText(definition.symbol, mod.position.x, mod.position.y);
       }
       for (const player of current?.players ?? []) {
-        if (player.lives === 0) continue;
+        if (player.health === 0) continue;
         const remote = remotes.get(player.id);
         const position =
           player.id === currentPlayerId ? localPosition : remote && interpolate(remote, now);
@@ -248,7 +255,7 @@ export function GameCanvas({
         ref={canvasRef}
         width={ARENA_WIDTH * CANVAS_SCALE}
         height={ARENA_HEIGHT * CANVAS_SCALE}
-        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, enemies are purple, and velocity pickups are green."
+        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, enemies are purple, speed pickups are green with an S, and health pickups are pink with a plus."
         className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
       >
         Your browser does not support the game canvas.
@@ -260,8 +267,9 @@ export function GameCanvas({
           <>
             Move with WASD or the arrow keys. Gold ring means cursed. After passing it, you are
             immune for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue. Avoid
-            the purple enemy: it chases the cursed player but eliminates anyone it touches. Collect
-            green pickups for a temporary speed boost.
+            the purple enemy: it chases the cursed player but costs anyone it touches one health.
+            Collect green S pickups for a temporary speed boost or pink plus pickups for extra
+            health.
           </>
         )}
       </figcaption>

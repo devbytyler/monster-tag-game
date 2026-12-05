@@ -1,8 +1,7 @@
 import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
-import { PLAYER_DEFAULT_LIVES, PLAYER_SPEED, type MovementInput } from "../shared/player";
-import { modifiedVelocity } from "../shared/mod";
+import { PLAYER_DEFAULT_HEALTH, PLAYER_SPEED, type MovementInput } from "../shared/player";
 import {
   advanceGame,
   createGame,
@@ -20,7 +19,7 @@ type PlayerState = {
   position: Position | null;
   // Older hibernated connections may not have a velocity yet.
   velocity?: number;
-  lives: number;
+  health: number;
 };
 
 export class GameRoom extends Server<Env> {
@@ -74,7 +73,7 @@ export class GameRoom extends Server<Env> {
         ready: false,
         isCursed: false,
         position: null,
-        lives: PLAYER_DEFAULT_LIVES,
+        health: PLAYER_DEFAULT_HEALTH,
       });
     }
     this.broadcastRoomState(this.getPlayers(excludeId));
@@ -93,7 +92,7 @@ export class GameRoom extends Server<Env> {
       .filter((connection) => connection.id !== excludeId && connection.state !== null)
       .map((connection) => {
         if (!connection.state) throw new Error(`Missing player state for ${connection.id}`);
-        const lives = this.game?.lives.get(connection.id) ?? connection.state.lives;
+        const health = this.game?.health.get(connection.id) ?? connection.state.health;
         const active = this.game?.activePlayers.get(connection.id);
         return {
           id: connection.id,
@@ -102,14 +101,12 @@ export class GameRoom extends Server<Env> {
           isCursed: this.game
             ? connection.id === this.game.curse.cursedPlayerId
             : connection.state.isCursed,
-          lives,
-          velocity: modifiedVelocity(
-            active?.velocity ?? connection.state.velocity ?? PLAYER_SPEED,
-            active?.mods ?? [],
-          ),
+          health,
+          velocity: active?.velocity ?? connection.state.velocity ?? PLAYER_SPEED,
           mods: active ? [...active.mods] : [],
+          respawnVersion: active?.respawnVersion ?? 0,
           position:
-            lives === 0
+            health === 0
               ? null
               : (this.game?.activePlayers.get(connection.id)?.position ??
                 connection.state.position),
@@ -121,13 +118,11 @@ export class GameRoom extends Server<Env> {
     const msg: ServerMessage = {
       type: "room_state",
       started: this.game !== null,
-      resetVersion: this.game?.resetVersion ?? 0,
       connections: players.length,
       arenaMods: this.game ? [...this.game.arenaMods] : [],
       enemies: this.game
         ? this.game.enemies.map((enemy) => ({
             ...enemy,
-            velocity: modifiedVelocity(enemy.velocity, enemy.mods),
             mods: [...enemy.mods],
           }))
         : [],
@@ -137,14 +132,14 @@ export class GameRoom extends Server<Env> {
   }
 
   onConnect(connection: Connection<PlayerState>) {
-    const lives = this.game ? 0 : PLAYER_DEFAULT_LIVES;
+    const health = this.game ? 0 : PLAYER_DEFAULT_HEALTH;
     connection.setState({
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       ready: false,
       isCursed: false,
       position: null,
       velocity: PLAYER_SPEED,
-      lives,
+      health,
     });
     this.broadcastRoomState();
   }
@@ -194,7 +189,7 @@ export class GameRoom extends Server<Env> {
         const reply: ServerMessage = {
           type: "error",
           message:
-            this.game && (this.game.lives.get(connection.id) ?? connection.state.lives) === 0
+            this.game && (this.game.health.get(connection.id) ?? connection.state.health) === 0
               ? "Spectators cannot move."
               : "The game has not started.",
         };
@@ -215,7 +210,7 @@ export class GameRoom extends Server<Env> {
       }
       this.inputs.delete(connection.id);
       this.game = removeGamePlayer(this.game, connection.id, "forfeit", Math.random);
-      connection.setState({ ...connection.state, lives: 0 });
+      connection.setState({ ...connection.state, health: 0 });
       if (gameOutcome(this.game)) this.finishGame();
       else this.broadcastRoomState();
     } else {
@@ -244,7 +239,7 @@ export class GameRoom extends Server<Env> {
             if (!player.state) throw new Error(`Missing player state for ${player.id}`);
             return {
               id: player.id,
-              lives: player.state.lives,
+              health: player.state.health,
               velocity: player.state.velocity ?? PLAYER_SPEED,
             };
           }),

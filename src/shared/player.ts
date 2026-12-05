@@ -1,11 +1,13 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
 import type { Character } from "./character";
 
-export type Player = Character;
+export interface Player extends Character {
+  respawnVersion: number;
+}
 
 export const PLAYER_RADIUS = 6.5;
 export const PLAYER_SPEED = 150;
-export const PLAYER_DEFAULT_LIVES = 1;
+export const PLAYER_DEFAULT_HEALTH = 1;
 
 export interface MovementInput {
   x: number;

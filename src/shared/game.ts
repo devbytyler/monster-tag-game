@@ -1,8 +1,8 @@
-import type { Position } from "./arena";
+import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
 import { addCharacterMod, advanceCharacterMods } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, ENEMY_SPEED, type Enemy } from "./enemy";
-import { createArenaMods, touchesMod, type ArenaMod } from "./mod";
+import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
 import {
   clampPlayerPosition,
   movePlayer,
@@ -14,15 +14,22 @@ import {
 
 export interface GameState {
   activePlayers: ReadonlyMap<string, Player>;
-  lives: ReadonlyMap<string, number>;
+  health: ReadonlyMap<string, number>;
   enemies: readonly Enemy[];
   arenaMods: readonly ArenaMod[];
   curse: CurseState;
-  resetVersion: number;
   multiplayer: boolean;
 }
 
-type GamePlayer = { id: string; lives: number; velocity: number };
+type GamePlayer = { id: string; health: number; velocity: number };
+
+const DEFAULT_MODS: readonly Mod[] = [
+  { type: "velocity", amount: 50, time: 10 },
+  { type: "velocity", amount: 50, time: 10 },
+  { type: "velocity", amount: 50, time: 10 },
+  { type: "velocity", amount: 50, time: 10 },
+  { type: "health", amount: 1, time: null },
+];
 
 function spawnPosition(random: () => number): Position {
   let position = randomPlayerPosition(random);
@@ -38,6 +45,23 @@ function spawnPosition(random: () => number): Position {
   return position;
 }
 
+function respawnPosition(random: () => number, enemies: readonly Enemy[]): Position {
+  const isSafe = (position: Position) =>
+    enemies.every(
+      (enemy) =>
+        Math.hypot(position.x - enemy.position.x, position.y - enemy.position.y) >=
+        PLAYER_RADIUS + ENEMY_RADIUS + 30,
+    );
+  const position = spawnPosition(random);
+  if (isSafe(position)) return position;
+  for (let y = PLAYER_RADIUS; y <= ARENA_HEIGHT - PLAYER_RADIUS; y += 30) {
+    for (let x = PLAYER_RADIUS; x <= ARENA_WIDTH - PLAYER_RADIUS; x += 30) {
+      if (isSafe({ x, y })) return { x, y };
+    }
+  }
+  throw new Error("Cannot find a safe player respawn position.");
+}
+
 function initialEnemies(): Enemy[] {
   return [{ id: "enemy-1", velocity: ENEMY_SPEED, position: { ...ENEMY_SPAWN }, mods: [] }];
 }
@@ -46,29 +70,33 @@ function randomPlayerId(ids: readonly string[], random: () => number): string | 
   return ids.length ? ids[Math.floor(random() * ids.length)] : null;
 }
 
-export function createGame(players: readonly GamePlayer[], random: () => number): GameState {
+export function createGame(
+  players: readonly GamePlayer[],
+  random: () => number,
+  mods: readonly Mod[] = DEFAULT_MODS,
+): GameState {
   if (players.length === 0) throw new Error("Cannot start a game without players.");
   const cursedPlayerId = randomPlayerId(
     players.map((player) => player.id),
     random,
   );
   const activePlayers = new Map<string, Player>();
-  const lives = new Map<string, number>();
+  const health = new Map<string, number>();
   for (const player of players) {
-    lives.set(player.id, player.lives);
+    health.set(player.id, player.health);
     activePlayers.set(player.id, {
       position: spawnPosition(random),
       velocity: player.velocity,
       mods: [],
+      respawnVersion: 0,
     });
   }
   return {
     activePlayers,
-    lives,
+    health,
     enemies: initialEnemies(),
-    arenaMods: createArenaMods(random),
+    arenaMods: createArenaMods(mods, random),
     curse: { cursedPlayerId, immunity: new Map() },
-    resetVersion: 0,
     multiplayer: players.length > 1,
   };
 }
@@ -77,25 +105,27 @@ export function restoreGame(
   players: readonly (GamePlayer & { position: Position | null; isCursed: boolean })[],
   multiplayer: boolean,
   random: () => number,
+  mods: readonly Mod[] = DEFAULT_MODS,
 ): GameState {
   const activePlayers = new Map<string, Player>();
-  const lives = new Map<string, number>();
+  const health = new Map<string, number>();
   for (const player of players) {
-    lives.set(player.id, player.lives);
-    if (player.lives > 0 && player.position) {
+    health.set(player.id, player.health);
+    if (player.health > 0 && player.position) {
       activePlayers.set(player.id, {
         position: player.position,
         velocity: player.velocity,
         mods: [],
+        respawnVersion: 0,
       });
     }
   }
-  const survivors = players.filter((player) => player.lives > 0);
+  const survivors = players.filter((player) => player.health > 0);
   return {
     activePlayers,
-    lives,
+    health,
     enemies: initialEnemies(),
-    arenaMods: createArenaMods(random),
+    arenaMods: createArenaMods(mods, random),
     curse: {
       cursedPlayerId:
         survivors.find((player) => player.isCursed)?.id ??
@@ -105,7 +135,6 @@ export function restoreGame(
         ),
       immunity: new Map(),
     },
-    resetVersion: 0,
     multiplayer,
   };
 }
@@ -126,16 +155,16 @@ export function removeGamePlayer(
 ): GameState {
   const activePlayers = new Map(state.activePlayers);
   activePlayers.delete(id);
-  const lives = new Map(state.lives);
-  if (reason === "forfeit") lives.set(id, 0);
-  else lives.delete(id);
+  const health = new Map(state.health);
+  if (reason === "forfeit") health.set(id, 0);
+  else health.delete(id);
   const immunity = new Map(state.curse.immunity);
   immunity.delete(id);
   const cursedPlayerId =
     state.curse.cursedPlayerId === id
       ? randomPlayerId([...activePlayers.keys()], random)
       : state.curse.cursedPlayerId;
-  return { ...state, activePlayers, lives, curse: { cursedPlayerId, immunity } };
+  return { ...state, activePlayers, health, curse: { cursedPlayerId, immunity } };
 }
 
 export function advanceGame(
@@ -145,17 +174,33 @@ export function advanceGame(
   random: () => number,
 ): { state: GameState; changed: boolean; eliminatedIds: string[] } {
   const activePlayers = new Map(state.activePlayers);
-  const lives = new Map(state.lives);
+  const health = new Map(state.health);
   let changed = false;
+  let cursedEliminated = false;
+  const eliminatedIds: string[] = [];
   for (const [id, player] of activePlayers) {
     const input = inputs.get(id);
-    const { character, velocity } = advanceCharacterMods(player, dt);
+    const remaining = health.get(id);
+    if (remaining === undefined || remaining <= 0) {
+      throw new Error(`Missing active health for ${id}`);
+    }
+    const { character, velocity } = advanceCharacterMods({ ...player, health: remaining }, dt);
+    const { health: updatedHealth, ...updatedPlayer } = character;
+    if (updatedHealth <= 0) {
+      health.set(id, 0);
+      activePlayers.delete(id);
+      eliminatedIds.push(id);
+      if (id === state.curse.cursedPlayerId) cursedEliminated = true;
+      changed = true;
+      continue;
+    }
+    health.set(id, updatedHealth);
     const next = input ? movePlayer(player.position, input, velocity, dt) : player.position;
     if (next.x !== player.position.x || next.y !== player.position.y) {
       changed = true;
     }
     if (character.mods.length !== player.mods.length) changed = true;
-    activePlayers.set(id, { ...character, position: next });
+    activePlayers.set(id, { ...updatedPlayer, position: next });
   }
   const enemyResult = advanceEnemies(
     state.enemies,
@@ -173,49 +218,52 @@ export function advanceGame(
   )
     changed = true;
   let enemies = enemyResult.enemies;
-  let resetVersion = state.resetVersion;
-  let resetPositions = false;
-  let cursedEliminated = false;
-  const eliminatedIds: string[] = [];
   for (const id of enemyResult.hitIds) {
-    const remaining = lives.get(id);
+    const remaining = health.get(id);
     if (remaining === undefined || remaining <= 0) {
-      throw new Error(`Missing active lives for ${id}`);
+      throw new Error(`Missing active health for ${id}`);
     }
-    lives.set(id, remaining - 1);
-    if (remaining === 1) {
+    health.set(id, Math.max(0, remaining - 1));
+    if (remaining <= 1) {
       activePlayers.delete(id);
       eliminatedIds.push(id);
       if (id === state.curse.cursedPlayerId) cursedEliminated = true;
     } else {
-      resetPositions = true;
+      const player = activePlayers.get(id);
+      if (!player) throw new Error(`Missing active player ${id}`);
+      activePlayers.set(id, {
+        ...player,
+        position: respawnPosition(random, enemies),
+        respawnVersion: player.respawnVersion + 1,
+      });
     }
     changed = true;
   }
-  if (resetPositions) {
-    for (const [id, player] of activePlayers) {
-      activePlayers.set(id, { ...player, position: spawnPosition(random) });
-    }
-    enemies = enemies.map((enemy) => ({ ...enemy, position: { ...ENEMY_SPAWN } }));
-    resetVersion++;
-  }
   const arenaMods: ArenaMod[] = [];
   for (const mod of state.arenaMods) {
-    const effect = { type: mod.type, amount: mod.amount, remainingSeconds: mod.remainingSeconds };
+    const { id: _id, position: _position, ...effect } = mod;
     const collector = [...activePlayers].find(([, player]) =>
       touchesMod(player.position, PLAYER_RADIUS, mod),
     );
     if (collector) {
       const [id, player] = collector;
-      activePlayers.set(id, addCharacterMod(player, effect));
+      const remaining = health.get(id);
+      if (remaining === undefined || remaining <= 0) {
+        throw new Error(`Missing active health for ${id}`);
+      }
+      const { health: updatedHealth, ...updatedPlayer } = addCharacterMod(
+        { ...player, health: remaining },
+        effect,
+      );
+      health.set(id, updatedHealth);
+      activePlayers.set(id, updatedPlayer);
       changed = true;
       continue;
     }
     const enemyIndex = enemies.findIndex((enemy) => touchesMod(enemy.position, ENEMY_RADIUS, mod));
     if (enemyIndex !== -1) {
-      const enemy = enemies[enemyIndex];
-      enemies = enemies.map((item, index) =>
-        index === enemyIndex ? addCharacterMod(enemy, effect) : item,
+      enemies = enemies.map((enemy, index) =>
+        index === enemyIndex ? addCharacterMod(enemy, effect) : enemy,
       );
       changed = true;
     } else {
@@ -232,7 +280,7 @@ export function advanceGame(
   );
   if (curse.cursedPlayerId !== state.curse.cursedPlayerId) changed = true;
   return {
-    state: { ...state, activePlayers, lives, enemies, arenaMods, curse, resetVersion },
+    state: { ...state, activePlayers, health, enemies, arenaMods, curse },
     changed,
     eliminatedIds,
   };

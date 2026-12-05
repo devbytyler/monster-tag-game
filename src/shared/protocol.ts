@@ -1,13 +1,26 @@
 import { z } from "zod";
 import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
-import { MOD_RADIUS } from "./mod";
+import { MOD_RADIUS, MOD_TYPES } from "./mod";
 import { PLAYER_RADIUS } from "./player";
 
 const ModSchema = z.object({
-  type: z.literal("velocity"),
+  type: z.enum(MOD_TYPES),
   amount: z.number().finite().nonnegative(),
-  remainingSeconds: z.number().finite().positive().nullable(),
+  time: z.number().finite().positive().nullable(),
+});
+const ArenaModSchema = ModSchema.extend({
+  id: z.string().min(1),
+  position: z.object({
+    x: z
+      .number()
+      .min(MOD_RADIUS)
+      .max(ARENA_WIDTH - MOD_RADIUS),
+    y: z
+      .number()
+      .min(MOD_RADIUS)
+      .max(ARENA_HEIGHT - MOD_RADIUS),
+  }),
 });
 
 export const PlayerNameSchema = z
@@ -53,23 +66,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("room_state"),
     started: z.boolean(),
-    resetVersion: z.number().int().nonnegative(),
     connections: z.number().int().nonnegative(),
-    arenaMods: z.array(
-      ModSchema.extend({
-        id: z.string().min(1),
-        position: z.object({
-          x: z
-            .number()
-            .min(MOD_RADIUS)
-            .max(ARENA_WIDTH - MOD_RADIUS),
-          y: z
-            .number()
-            .min(MOD_RADIUS)
-            .max(ARENA_HEIGHT - MOD_RADIUS),
-        }),
-      }),
-    ),
+    arenaMods: z.array(ArenaModSchema),
     enemies: z.array(
       z.object({
         id: z.string().min(1),
@@ -93,9 +91,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
         name: PlayerNameSchema,
         ready: z.boolean(),
         isCursed: z.boolean(),
-        lives: z.number().int().nonnegative(),
+        health: z.number().finite().nonnegative(),
         velocity: z.number().finite().nonnegative(),
         mods: z.array(ModSchema),
+        respawnVersion: z.number().int().nonnegative(),
         position: z
           .object({
             x: z

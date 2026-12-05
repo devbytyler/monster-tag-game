@@ -25,7 +25,7 @@ type State = {
   isCursed: boolean;
   position: Position | null;
   velocity?: number;
-  lives: number;
+  health: number;
 };
 
 function makeConnection(id: string) {
@@ -86,7 +86,6 @@ describe("worker", () => {
         JSON.stringify({
           type: "room_state",
           started: false,
-          resetVersion: 0,
           connections: 1,
           arenaMods: [],
           enemies: [],
@@ -96,9 +95,10 @@ describe("worker", () => {
               name: firstName,
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
           ],
@@ -113,7 +113,6 @@ describe("worker", () => {
         JSON.stringify({
           type: "room_state",
           started: false,
-          resetVersion: 0,
           connections: 2,
           arenaMods: [],
           enemies: [],
@@ -123,9 +122,10 @@ describe("worker", () => {
               name: firstName,
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
             {
@@ -133,9 +133,10 @@ describe("worker", () => {
               name: secondName,
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
           ],
@@ -149,7 +150,7 @@ describe("worker", () => {
         isCursed: false,
         position: null,
         velocity: PLAYER_SPEED,
-        lives: 1,
+        health: 1,
       });
       expect(second.state).toEqual({
         name: secondName,
@@ -157,13 +158,12 @@ describe("worker", () => {
         isCursed: false,
         position: null,
         velocity: PLAYER_SPEED,
-        lives: 1,
+        health: 1,
       });
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
           started: false,
-          resetVersion: 0,
           connections: 2,
           arenaMods: [],
           enemies: [],
@@ -173,9 +173,10 @@ describe("worker", () => {
               name: "Alice",
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
             {
@@ -183,9 +184,10 @@ describe("worker", () => {
               name: secondName,
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
           ],
@@ -198,13 +200,12 @@ describe("worker", () => {
         isCursed: false,
         position: null,
         velocity: PLAYER_SPEED,
-        lives: 1,
+        health: 1,
       });
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
           started: false,
-          resetVersion: 0,
           connections: 2,
           arenaMods: [],
           enemies: [],
@@ -214,9 +215,10 @@ describe("worker", () => {
               name: "Alice",
               ready: true,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
             {
@@ -224,9 +226,10 @@ describe("worker", () => {
               name: secondName,
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
           ],
@@ -239,7 +242,7 @@ describe("worker", () => {
         isCursed: false,
         position: null,
         velocity: PLAYER_SPEED,
-        lives: 1,
+        health: 1,
       });
       const broadcastCount = broadcast.mock.calls.length;
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "  " }));
@@ -249,7 +252,7 @@ describe("worker", () => {
         isCursed: false,
         position: null,
         velocity: PLAYER_SPEED,
-        lives: 1,
+        health: 1,
       });
       expect(broadcast).toHaveBeenCalledTimes(broadcastCount);
       expect(first.send).toHaveBeenCalledWith(
@@ -279,9 +282,17 @@ describe("worker", () => {
         JSON.stringify({
           type: "room_state",
           started: true,
-          resetVersion: 0,
           connections: 2,
-          arenaMods: createArenaMods(() => 0),
+          arenaMods: createArenaMods(
+            [
+              { type: "velocity", amount: 50, time: 10 },
+              { type: "velocity", amount: 50, time: 10 },
+              { type: "velocity", amount: 50, time: 10 },
+              { type: "velocity", amount: 50, time: 10 },
+              { type: "health", amount: 1, time: null },
+            ],
+            () => 0,
+          ),
           enemies: [{ id: "enemy-1", velocity: ENEMY_SPEED, position: ENEMY_SPAWN, mods: [] }],
           players: [
             {
@@ -289,9 +300,10 @@ describe("worker", () => {
               name: "Alice",
               ready: true,
               isCursed: true,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: firstPosition,
             },
             {
@@ -299,9 +311,10 @@ describe("worker", () => {
               name: secondName,
               ready: true,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: secondPosition,
             },
           ],
@@ -329,7 +342,7 @@ describe("worker", () => {
       expect(latePlayer.state).toMatchObject({
         ready: false,
         isCursed: false,
-        lives: 0,
+        health: 0,
         position: null,
       });
       const withSpectator = ServerMessageSchema.parse(
@@ -337,7 +350,7 @@ describe("worker", () => {
       );
       if (withSpectator.type !== "room_state") throw new Error("Missing room state");
       expect(withSpectator.started).toBe(true);
-      expect(withSpectator.players.find((player) => player.id === "three")?.lives).toBe(0);
+      expect(withSpectator.players.find((player) => player.id === "three")?.health).toBe(0);
       room.onMessage(latePlayer, JSON.stringify({ type: "ping" }));
       expect(latePlayer.send).toHaveBeenLastCalledWith(
         JSON.stringify({ type: "pong", connections: 3 }),
@@ -362,7 +375,6 @@ describe("worker", () => {
         JSON.stringify({
           type: "room_state",
           started: false,
-          resetVersion: 0,
           connections: 1,
           arenaMods: [],
           enemies: [],
@@ -372,9 +384,10 @@ describe("worker", () => {
               name: secondName,
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
           ],
@@ -387,7 +400,6 @@ describe("worker", () => {
         JSON.stringify({
           type: "room_state",
           started: false,
-          resetVersion: 0,
           connections: 0,
           arenaMods: [],
           enemies: [],
@@ -400,7 +412,6 @@ describe("worker", () => {
         JSON.stringify({
           type: "room_state",
           started: false,
-          resetVersion: 0,
           connections: 1,
           arenaMods: [],
           enemies: [],
@@ -410,9 +421,10 @@ describe("worker", () => {
               name: first.state?.name,
               ready: false,
               isCursed: false,
-              lives: 1,
+              health: 1,
               velocity: PLAYER_SPEED,
               mods: [],
+              respawnVersion: 0,
               position: null,
             },
           ],
@@ -477,14 +489,14 @@ describe("worker", () => {
         name: "One",
         ready: true,
         isCursed: false,
-        lives: 1,
+        health: 1,
         position: { x: 10, y: 10 },
       });
       second.setState({
         name: "Two",
         ready: true,
         isCursed: true,
-        lives: 1,
+        health: 1,
         velocity: 60,
         position: { x: 600, y: 300 },
       });
@@ -516,7 +528,7 @@ describe("worker", () => {
         name: "One",
         ready: true,
         isCursed: true,
-        lives: 1,
+        health: 1,
         position: { x: 10, y: 10 },
         velocity: PLAYER_SPEED,
       });
@@ -524,7 +536,7 @@ describe("worker", () => {
         name: "Late",
         ready: false,
         isCursed: false,
-        lives: 0,
+        health: 0,
         position: null,
         velocity: PLAYER_SPEED,
       });
@@ -536,7 +548,7 @@ describe("worker", () => {
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.started).toBe(true);
-      expect(state.players.find((item) => item.id === "late")?.lives).toBe(0);
+      expect(state.players.find((item) => item.id === "late")?.health).toBe(0);
       room.onClose(spectator);
       expect(vi.getTimerCount()).toBe(1);
       connections.mockReturnValue([player]);
@@ -549,7 +561,7 @@ describe("worker", () => {
       if (state.type !== "room_state") throw new Error("Missing lobby state");
       expect(state.started).toBe(false);
       expect(state.players).toHaveLength(1);
-      expect(state.players[0]).toMatchObject({ id: "another", lives: 1, ready: false });
+      expect(state.players[0]).toMatchObject({ id: "another", health: 1, ready: false });
       expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -561,7 +573,7 @@ describe("worker", () => {
         name: "One",
         ready: true,
         isCursed: true,
-        lives: 0,
+        health: 0,
         position: { x: 10, y: 10 },
       });
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
@@ -579,7 +591,7 @@ describe("worker", () => {
       room.onClose(player);
     });
 
-    it("costs one life and resets all surviving positions when a player survives a hit", () => {
+    it("respawns only the player who survived a hit", () => {
       vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const first = makeConnection("one");
@@ -591,7 +603,7 @@ describe("worker", () => {
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
       if (!first.state) throw new Error("Missing player state");
-      first.setState({ ...first.state, lives: 2 });
+      first.setState({ ...first.state, health: 2 });
       const random = vi
         .spyOn(Math, "random")
         .mockReturnValueOnce(0)
@@ -601,37 +613,30 @@ describe("worker", () => {
         .mockReturnValueOnce(0)
         .mockReturnValue(0);
       room.onMessage(first, JSON.stringify({ type: "start" }));
-      random
-        .mockReturnValueOnce(0)
-        .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(0.9)
-        .mockReturnValueOnce(0.9);
+      random.mockReturnValueOnce(0).mockReturnValueOnce(0.5);
       const firstState = vi.spyOn(first, "setState");
       const secondState = vi.spyOn(second, "setState");
       if (!first.state?.position) throw new Error("Missing spawn position");
       advanceEnemyToHit(ENEMY_SPAWN, first.state.position);
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
-      expect(state.resetVersion).toBe(1);
-      expect(state.players.map((player) => player.lives)).toEqual([1, 1]);
+      expect(state.players.map((player) => player.health)).toEqual([1, 1]);
+      expect(state.players.map((player) => player.respawnVersion)).toEqual([1, 0]);
       expect(state.players[0].position).toEqual({ x: PLAYER_RADIUS, y: 200 });
-      expect(state.players[1].position).toEqual({
-        x: PLAYER_RADIUS + 0.9 * (ARENA_WIDTH - PLAYER_RADIUS * 2),
-        y: PLAYER_RADIUS + 0.9 * (ARENA_HEIGHT - PLAYER_RADIUS * 2),
-      });
-      expect(state.enemies[0].position).toEqual(ENEMY_SPAWN);
+      expect(state.players[1].position).toEqual(second.state?.position);
+      expect(state.enemies[0].position).not.toEqual(ENEMY_SPAWN);
       expect(state.players[0].isCursed).toBe(true);
       expect(firstState).not.toHaveBeenCalled();
       expect(secondState).not.toHaveBeenCalled();
       vi.advanceTimersByTime(100);
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
-      expect(state.players.map((player) => player.lives)).toEqual([1, 1]);
+      expect(state.players.map((player) => player.health)).toEqual([1, 1]);
       vi.advanceTimersByTime((ARENA_WIDTH / ENEMY_SPEED) * 1000);
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.started).toBe(false);
-      expect(state.players.map((player) => player.lives)).toEqual([1, 1]);
+      expect(state.players.map((player) => player.health)).toEqual([1, 1]);
       expect(state.players.every((player) => !player.ready && player.position === null)).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
       room.onClose(second);
@@ -682,6 +687,36 @@ describe("worker", () => {
       expect(state.arenaMods).toHaveLength(4);
       expect(state.enemies[0].velocity).toBe(ENEMY_SPEED + 50);
       expect(state.enemies[0].mods).toHaveLength(1);
+      room.onClose(player);
+    });
+
+    it("broadcasts extra health without changing player speed", () => {
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.9)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValue(0.5);
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      vi.advanceTimersByTime(35);
+      const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.players[0].health).toBe(2);
+      expect(state.players[0].velocity).toBe(PLAYER_SPEED);
+      expect(state.players[0].mods).toEqual([{ type: "health", amount: 1, time: null }]);
+      expect(state.arenaMods.some((mod) => mod.type === "health")).toBe(false);
+      room.onMessage(player, JSON.stringify({ type: "leave_game" }));
+      const lobby = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (lobby.type !== "room_state") throw new Error("Missing lobby state");
+      expect(lobby.started).toBe(false);
+      expect(lobby.players[0].health).toBe(1);
+      expect(lobby.players[0].mods).toEqual([]);
       room.onClose(player);
     });
 
@@ -776,7 +811,7 @@ describe("worker", () => {
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.started).toBe(true);
-      expect(state.players[0].lives).toBe(0);
+      expect(state.players[0].health).toBe(0);
       expect(state.players[0].position).toBeNull();
       expect(state.players[1].isCursed).toBe(true);
       room.onMessage(players[0], JSON.stringify({ type: "move", x: 1, y: 0 }));
@@ -794,7 +829,7 @@ describe("worker", () => {
       expect(finalMessages[0].type).toBe("room_state");
       if (finalMessages[0].type !== "room_state") throw new Error("Missing final game state");
       expect(finalMessages[0].started).toBe(true);
-      expect(finalMessages[0].players.map((player) => player.lives)).toEqual([0, 0, 1]);
+      expect(finalMessages[0].players.map((player) => player.health)).toEqual([0, 0, 1]);
       expect(finalMessages[1]).toEqual({ type: "game_over", winner: players[2].state?.name });
       expect(finalMessages[2].type === "room_state" && finalMessages[2].started).toBe(false);
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
@@ -802,7 +837,7 @@ describe("worker", () => {
       expect(state.started).toBe(false);
       expect(
         state.players.every(
-          (player) => !player.ready && player.lives === 1 && player.position === null,
+          (player) => !player.ready && player.health === 1 && player.position === null,
         ),
       ).toBe(true);
       expect(state.enemies).toEqual([]);
@@ -820,7 +855,7 @@ describe("worker", () => {
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing rematch state");
       expect(state.started).toBe(true);
-      expect(state.players.every((player) => player.lives === 1 && player.position !== null)).toBe(
+      expect(state.players.every((player) => player.health === 1 && player.position !== null)).toBe(
         true,
       );
       expect(vi.getTimerCount()).toBe(1);
@@ -859,7 +894,7 @@ describe("worker", () => {
       const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing lobby state");
       expect(state.started).toBe(false);
-      expect(state.players.every((player) => !player.ready && player.lives === 1)).toBe(true);
+      expect(state.players.every((player) => !player.ready && player.health === 1)).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -889,7 +924,7 @@ describe("worker", () => {
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.enemies[0].position.y).toBeLessThan(168);
-      expect(state.players.map((player) => [player.id, player.lives, player.isCursed])).toEqual([
+      expect(state.players.map((player) => [player.id, player.health, player.isCursed])).toEqual([
         ["one", 1, true],
         ["two", 0, false],
         ["three", 1, false],
@@ -906,7 +941,7 @@ describe("worker", () => {
       expect(state.started).toBe(false);
       expect(
         state.players.every(
-          (player) => player.lives === 1 && !player.ready && player.position === null,
+          (player) => player.health === 1 && !player.ready && player.position === null,
         ),
       ).toBe(true);
       expect(vi.getTimerCount()).toBe(0);

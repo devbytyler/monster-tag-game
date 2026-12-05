@@ -106,8 +106,9 @@ describe("room WebSocket integration", () => {
       position: { x: expect.any(Number), y: expect.any(Number) },
       type: "velocity",
       amount: 50,
-      remainingSeconds: 10,
+      time: 10,
     });
+    expect(started.arenaMods.filter((mod) => mod.type === "health")).toHaveLength(1);
     expect(started.players.every((player) => player.mods.length === 0)).toBe(true);
     const firstSpawn = started.players.find((player) => player.id === "one")?.position;
     const secondSpawn = started.players.find((player) => player.id === "two")?.position;
@@ -128,7 +129,7 @@ describe("room WebSocket integration", () => {
     const joined = await late.next(stateWith(3, true));
     if (joined.type !== "room_state") throw new Error("Missing spectator state");
     expect(joined.players.find((player) => player.id === "late")).toMatchObject({
-      lives: 0,
+      health: 0,
       position: null,
       isCursed: false,
     });
@@ -150,7 +151,7 @@ describe("room WebSocket integration", () => {
         message.players.some((player) => player.id === "late"),
     );
     if (remaining.type !== "room_state") throw new Error("Missing lobby state");
-    expect(remaining.players.every((player) => !player.ready && player.lives === 1)).toBe(true);
+    expect(remaining.players.every((player) => !player.ready && player.health === 1)).toBe(true);
     expect(remaining.arenaMods).toEqual([]);
     second.send({ type: "toggle_ready" });
     late.send({ type: "toggle_ready" });
@@ -171,7 +172,7 @@ describe("room WebSocket integration", () => {
         message.players.every((player) => player.position !== null),
     );
     expect(
-      rematch.type === "room_state" && rematch.players.every((player) => player.lives === 1),
+      rematch.type === "room_state" && rematch.players.every((player) => player.health === 1),
     ).toBe(true);
     second.send({ type: "leave_game" });
     await second.next(
@@ -217,11 +218,11 @@ describe("room WebSocket integration", () => {
     );
     if (state.type !== "room_state") throw new Error("Missing spectator state");
     expect(state.players.find((player) => player.id === "rejoin-one")).toMatchObject({
-      lives: 0,
+      health: 0,
       position: null,
       isCursed: false,
     });
-    expect(state.players.filter((player) => player.lives > 0)).toHaveLength(2);
+    expect(state.players.filter((player) => player.health > 0)).toHaveLength(2);
     await Promise.all([rejoined.close(), second.close(), third.close()]);
   }, 15000);
 });
