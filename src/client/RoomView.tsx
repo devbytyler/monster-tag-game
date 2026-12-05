@@ -3,8 +3,6 @@ import usePartySocket from "partysocket/react";
 import type { MovementInput } from "../shared/arena";
 import {
   PlayerNameSchema,
-  ROOM_STARTED_CLOSE_CODE,
-  ROOM_STARTED_MESSAGE,
   ServerMessageSchema,
   canStartRoom,
   type ClientMessage,
@@ -12,7 +10,7 @@ import {
 } from "../shared/protocol";
 import { GameCanvas } from "./GameCanvas";
 
-type ConnectionStatus = "connecting" | "connected" | "disconnected" | "rejected";
+type ConnectionStatus = "connecting" | "connected" | "disconnected";
 type RoomState = Extract<ServerMessage, { type: "room_state" }>;
 
 function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
@@ -96,10 +94,13 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [copied, setCopied] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
+  const [view, setView] = useState<"room" | "game">("room");
+  const [gameResult, setGameResult] = useState<string | null>(null);
   const snapshot = useRef<RoomState | null>(null);
+  const gameSnapshot = useRef<RoomState | null>(null);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const debugRef = useRef<HTMLPreElement>(null);
-  const rejected = useRef(false);
+  const inputAllowed = useRef(false);
 
   const updateDebug = (fallback: string) => {
     if (debugRef.current && detailsRef.current?.open) {
@@ -112,19 +113,20 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const socket = usePartySocket({
     party: "game-room",
     room: roomCode,
-    shouldReconnectOnClose: (event) => !rejected.current && event.code !== ROOM_STARTED_CLOSE_CODE,
     onOpen() {
-      rejected.current = false;
       setStatus("connecting");
       setRoomState(null);
       setRoomError(null);
+      setView("room");
+      setGameResult(null);
+      inputAllowed.current = false;
       snapshot.current = null;
+      gameSnapshot.current = null;
       updateDebug("Waiting for room state...");
     },
-    onClose(event) {
-      const wasRejected = rejected.current || event.code === ROOM_STARTED_CLOSE_CODE;
-      setStatus(wasRejected ? "rejected" : "disconnected");
-      setRoomError(wasRejected ? ROOM_STARTED_MESSAGE : null);
+    onClose() {
+      setStatus("disconnected");
+      setRoomError(null);
       updateDebug("Disconnected.");
     },
     onMessage(event) {
@@ -146,16 +148,21 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         const next = parsed.data;
         const previous = snapshot.current;
         snapshot.current = next;
+        if (next.started) gameSnapshot.current = next;
+        if (next.started && previous && !previous.started) {
+          inputAllowed.current = true;
+          setView("game");
+          setGameResult(null);
+        } else if (!next.started && previous?.started) {
+          inputAllowed.current = false;
+        }
         updateDebug("Waiting for room state...");
         if (!sameRoomSummary(previous, next)) setRoomState(next);
         if (!previous) setStatus("connected");
+      } else if (parsed.data.type === "game_over") {
+        setGameResult(parsed.data.winner ? `${parsed.data.winner} wins!` : "Game over.");
       } else if (parsed.data.type === "error") {
         setRoomError(parsed.data.message);
-      } else if (parsed.data.type === "join_rejected") {
-        rejected.current = true;
-        setStatus("rejected");
-        setRoomError(parsed.data.message);
-        socket.close(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
       }
     },
   });
@@ -163,7 +170,13 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const sendInput = useCallback(
     (input: MovementInput) => {
       const player = snapshot.current?.players.find((item) => item.id === socket.id);
-      if (socket.readyState === WebSocket.OPEN && player && player.lives > 0) {
+      if (
+        inputAllowed.current &&
+        socket.readyState === WebSocket.OPEN &&
+        snapshot.current?.started &&
+        player &&
+        player.lives > 0
+      ) {
         socket.send(JSON.stringify({ type: "move", ...input } satisfies ClientMessage));
       }
     },
@@ -173,6 +186,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const currentPlayer = roomState?.players.find((player) => player.id === socket.id);
   const cursedPlayer = roomState?.players.find((player) => player.isCursed);
   const otherPlayers = roomState?.players.filter((player) => player.id !== socket.id) ?? [];
+  const showingGame = view === "game";
   const canStart =
     status === "connected" && roomState && !roomState.started && canStartRoom(roomState.players);
   const sendMessage = (message: ClientMessage): boolean => {
@@ -192,9 +206,9 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
   return (
     <div
-      className={`w-full ${roomState?.started ? "max-w-6xl" : "max-w-md"} space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl`}
+      className={`w-full ${showingGame ? "max-w-6xl" : "max-w-md"} space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl`}
     >
-      {!roomState?.started && (
+      {!showingGame && (
         <header className="space-y-2 text-center">
           <p className="text-xs font-semibold tracking-widest text-zinc-400 uppercase">Room Code</p>
           <h1 className="font-mono text-4xl font-black tracking-[0.2em] text-red-500">
@@ -203,25 +217,31 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         </header>
       )}
 
-      {roomState?.started && (
+      {showingGame && (
         <>
-          {currentPlayer?.lives === 0 && (
+          {roomState?.started && currentPlayer?.lives === 0 && (
             <p role="status" className="text-center text-sm font-semibold text-rose-400">
-              You were eliminated. You are now spectating.
+              You are spectating.
             </p>
           )}
           <p role="status" className="text-center text-sm font-semibold text-yellow-400">
-            {cursedPlayer?.id === socket.id
-              ? "You are cursed!"
-              : cursedPlayer
-                ? `${cursedPlayer.name} is cursed!`
-                : "No player is cursed."}
+            {!roomState?.started
+              ? gameResult
+              : cursedPlayer?.id === socket.id
+                ? "You are cursed!"
+                : cursedPlayer
+                  ? `${cursedPlayer.name} is cursed!`
+                  : "No player is cursed."}
           </p>
           <GameCanvas
-            snapshot={snapshot}
+            snapshot={gameSnapshot}
             currentPlayerId={socket.id}
+            finished={!roomState?.started}
             enabled={
-              status === "connected" && currentPlayer !== undefined && currentPlayer.lives > 0
+              roomState?.started === true &&
+              status === "connected" &&
+              currentPlayer !== undefined &&
+              currentPlayer.lives > 0
             }
             onInputChange={sendInput}
           />
@@ -229,7 +249,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       )}
 
       <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
-        {status !== "connected" && status !== "rejected" && (
+        {status !== "connected" && (
           <p role="status" className="text-sm text-amber-300">
             {status === "connecting"
               ? "Connecting to room..."
@@ -237,18 +257,29 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           </p>
         )}
 
-        {!roomState?.started && (
+        {roomState?.started && view === "room" && (
+          <>
+            <p className="text-sm text-zinc-400">Game in progress</p>
+            <ul aria-label="Connected players" className="space-y-2 text-sm text-zinc-300">
+              {roomState.players.map((player) => (
+                <li key={player.id} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 break-all">{player.name}</span>
+                  <span className="shrink-0 text-xs text-zinc-400">
+                    {player.lives > 0 ? "Playing" : "Spectating"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
+        {!showingGame && !roomState?.started && (
           <>
             <div className="flex items-center justify-between text-sm">
               <span className="text-zinc-400">Players Connected</span>
               <span className="font-mono font-semibold text-zinc-100">
                 {roomState ? roomState.players.length : "—"}
               </span>
-            </div>
-
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-zinc-400">Room</span>
-              <span className="text-zinc-100">{roomState ? "Waiting" : "—"}</span>
             </div>
 
             {roomState && (
@@ -296,7 +327,39 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         )}
 
         <div className="flex flex-col gap-2 pt-1">
-          {!roomState?.started && (
+          {showingGame && !roomState?.started && (
+            <button
+              type="button"
+              onClick={() => setView("room")}
+              className="w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700"
+            >
+              Back to Room
+            </button>
+          )}
+          {roomState?.started && (
+            <button
+              type="button"
+              disabled={view === "room" && status !== "connected"}
+              onClick={() => {
+                if (view === "room") {
+                  setView("game");
+                } else if (status !== "connected" || currentPlayer?.lives === 0) {
+                  setView("room");
+                } else if (currentPlayer && sendMessage({ type: "leave_game" })) {
+                  inputAllowed.current = false;
+                  setView("room");
+                }
+              }}
+              className="w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {view === "room"
+                ? "Watch Game"
+                : status !== "connected" || currentPlayer?.lives === 0
+                  ? "Back to Room"
+                  : "Leave Game (Forfeit)"}
+            </button>
+          )}
+          {!showingGame && !roomState?.started && (
             <>
               <button
                 type="button"
@@ -320,25 +383,23 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             </>
           )}
 
-          <button
-            type="button"
-            onClick={onLeave}
-            className="w-full cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-zinc-400 transition hover:bg-zinc-800/60 hover:text-zinc-200"
-          >
-            Leave Room
-          </button>
+          {!showingGame && (
+            <button
+              type="button"
+              onClick={onLeave}
+              className="w-full cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-zinc-400 transition hover:bg-zinc-800/60 hover:text-zinc-200"
+            >
+              Leave Room
+            </button>
+          )}
         </div>
       </section>
 
       <details
         ref={detailsRef}
-        open={!roomState?.started}
+        open={!showingGame}
         onToggle={() =>
-          updateDebug(
-            status === "disconnected" || status === "rejected"
-              ? "Disconnected."
-              : "Waiting for room state...",
-          )
+          updateDebug(status === "disconnected" ? "Disconnected." : "Waiting for room state...")
         }
         className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4"
       >

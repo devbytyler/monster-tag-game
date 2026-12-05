@@ -14,7 +14,9 @@ describe("enemies", () => {
       x: 100 + ENEMY_SPEED * 0.5,
       y: 100,
     });
-    expect(advanceEnemies([enemy], players, "cursed", 10).enemies[0].position).toEqual({
+    expect(
+      advanceEnemies([enemy], players, "cursed", 100 / ENEMY_SPEED + 1).enemies[0].position,
+    ).toEqual({
       x: 200,
       y: 100,
     });

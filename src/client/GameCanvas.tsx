@@ -28,6 +28,7 @@ interface GameCanvasProps {
   } | null>;
   currentPlayerId: string;
   enabled: boolean;
+  finished: boolean;
   onInputChange: (input: MovementInput) => void;
 }
 
@@ -42,7 +43,13 @@ const movementKeys = new Set([
   "KeyD",
 ]);
 
-export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }: GameCanvasProps) {
+export function GameCanvas({
+  snapshot,
+  currentPlayerId,
+  enabled,
+  finished,
+  onInputChange,
+}: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -120,9 +127,9 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
       if (player.id !== currentPlayerId && player.position) {
         remotes.set(player.id, { from: player.position, to: player.position, receivedAt: 0 });
       }
-      for (const enemy of lastSnapshot?.enemies ?? []) {
-        enemies.set(enemy.id, { from: enemy.position, to: enemy.position, receivedAt: 0 });
-      }
+    }
+    for (const enemy of lastSnapshot?.enemies ?? []) {
+      enemies.set(enemy.id, { from: enemy.position, to: enemy.position, receivedAt: 0 });
     }
 
     let frame: number;
@@ -202,15 +209,15 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
           context.arc(position.x, position.y, PLAYER_RADIUS - 1, 0, Math.PI * 2);
           context.stroke();
         }
-        for (const enemy of current?.enemies ?? []) {
-          const remote = enemies.get(enemy.id);
-          if (!remote) continue;
-          const position = interpolate(remote, now);
-          context.beginPath();
-          context.arc(position.x, position.y, ENEMY_RADIUS, 0, Math.PI * 2);
-          context.fillStyle = "#c084fc";
-          context.fill();
-        }
+      }
+      for (const enemy of current?.enemies ?? []) {
+        const remote = enemies.get(enemy.id);
+        if (!remote) continue;
+        const position = interpolate(remote, now);
+        context.beginPath();
+        context.arc(position.x, position.y, ENEMY_RADIUS, 0, Math.PI * 2);
+        context.fillStyle = "#c084fc";
+        context.fill();
       }
       frame = requestAnimationFrame(render);
     };
@@ -237,9 +244,15 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
         Your browser does not support the game canvas.
       </canvas>
       <figcaption className="text-xs text-zinc-400">
-        Move with WASD or the arrow keys. Gold ring means cursed. After passing it, you are immune
-        for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue. Avoid the purple
-        enemy: it chases the cursed player but eliminates anyone it touches.
+        {finished ? (
+          "The game has ended. Return to the room when you are ready."
+        ) : (
+          <>
+            Move with WASD or the arrow keys. Gold ring means cursed. After passing it, you are
+            immune for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue. Avoid
+            the purple enemy: it chases the cursed player but eliminates anyone it touches.
+          </>
+        )}
       </figcaption>
     </figure>
   );

@@ -1,11 +1,7 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  ROOM_STARTED_CLOSE_CODE,
-  ServerMessageSchema,
-  type ServerMessage,
-} from "../shared/protocol";
+import { ServerMessageSchema, type ServerMessage } from "../shared/protocol";
 
 class TestClient {
   readonly socket: WebSocket;
@@ -77,7 +73,7 @@ describe("room WebSocket integration", () => {
     await server?.close();
   });
 
-  it("moves players, rejects late joins, and resets after everyone leaves", async () => {
+  it("accepts late spectators and includes them in the next match", async () => {
     const connect = (id: string) => {
       const client = new TestClient(`${url}?_pk=${id}`);
       clients.push(client);
@@ -120,18 +116,102 @@ describe("room WebSocket integration", () => {
     second.send({ type: "toggle_ready" });
     await second.next((message) => message.type === "error");
     const late = connect("late");
-    const closed = new Promise<number>((resolve) => {
-      late.socket.addEventListener("close", (event) => resolve(event.code), { once: true });
+    const joined = await late.next(stateWith(3, true));
+    if (joined.type !== "room_state") throw new Error("Missing spectator state");
+    expect(joined.players.find((player) => player.id === "late")).toMatchObject({
+      lives: 0,
+      position: null,
+      isCursed: false,
     });
-    await late.next((message) => message.type === "join_rejected");
-    late.socket.close(ROOM_STARTED_CLOSE_CODE);
-    expect(await closed).toBe(ROOM_STARTED_CLOSE_CODE);
+    late.send({ type: "move", x: 1, y: 0 });
+    expect(await late.next((message) => message.type === "error")).toEqual({
+      type: "error",
+      message: "Spectators cannot move.",
+    });
 
     await first.close();
-    const remaining = await second.next(stateWith(1, true));
-    expect(remaining.type === "room_state" && remaining.players[0].isCursed).toBe(true);
+    const result = await second.next((message) => message.type === "game_over");
+    expect(result.type === "game_over" && result.winner).toBe(
+      started.players.find((player) => player.id === "two")?.name,
+    );
+    const remaining = await second.next(
+      (message) =>
+        message.type === "room_state" &&
+        !message.started &&
+        message.players.some((player) => player.id === "late"),
+    );
+    if (remaining.type !== "room_state") throw new Error("Missing lobby state");
+    expect(remaining.players.every((player) => !player.ready && player.lives === 1)).toBe(true);
+    second.send({ type: "toggle_ready" });
+    late.send({ type: "toggle_ready" });
+    await second.next(
+      (message) =>
+        message.type === "room_state" &&
+        !message.started &&
+        message.players.length === 2 &&
+        message.players.some((player) => player.id === "late") &&
+        message.players.every((player) => player.ready),
+    );
+    second.send({ type: "start" });
+    const rematch = await late.next(
+      (message) =>
+        message.type === "room_state" &&
+        message.started &&
+        message.players.length === 2 &&
+        message.players.every((player) => player.position !== null),
+    );
+    expect(
+      rematch.type === "room_state" && rematch.players.every((player) => player.lives === 1),
+    ).toBe(true);
+    second.send({ type: "leave_game" });
+    await second.next(
+      (message) =>
+        message.type === "game_over" &&
+        message.winner === joined.players.find((player) => player.id === "late")?.name,
+    );
+    await late.close();
     await second.close();
     const next = connect("next");
     await next.next(stateWith(1, false));
+    await next.close();
+  }, 15000);
+
+  it("rejoins a disconnected player as a spectator while the match continues", async () => {
+    const connect = (id: string) => {
+      const client = new TestClient(`${url}?_pk=${id}`);
+      clients.push(client);
+      return client;
+    };
+    const first = connect("rejoin-one");
+    const second = connect("rejoin-two");
+    const third = connect("rejoin-three");
+    const threePlayers = (message: ServerMessage) =>
+      message.type === "room_state" && message.players.length === 3;
+    await Promise.all([first, second, third].map((client) => client.next(threePlayers)));
+    for (const client of [first, second, third]) client.send({ type: "toggle_ready" });
+    await first.next(
+      (message) =>
+        message.type === "room_state" &&
+        message.players.length === 3 &&
+        message.players.every((player) => player.ready),
+    );
+    first.send({ type: "start" });
+    await second.next((message) => message.type === "room_state" && message.started);
+    await first.close();
+    await second.next(
+      (message) => message.type === "room_state" && message.started && message.players.length === 2,
+    );
+    const rejoined = connect("rejoin-one");
+    const state = await rejoined.next(
+      (message) => message.type === "room_state" && message.started && message.players.length === 3,
+    );
+    if (state.type !== "room_state") throw new Error("Missing spectator state");
+    expect(state.players.find((player) => player.id === "rejoin-one")).toMatchObject({
+      lives: 0,
+      position: null,
+      isCursed: false,
+    });
+    expect(state.players.filter((player) => player.lives > 0)).toHaveLength(2);
+    await Promise.all([rejoined.close(), second.close(), third.close()]);
   }, 15000);
 });

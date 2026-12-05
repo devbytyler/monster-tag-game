@@ -19,13 +19,7 @@ import {
   ENEMY_SPEED,
   type Enemy,
 } from "../shared/enemy";
-import {
-  canStartRoom,
-  ClientMessageSchema,
-  ROOM_STARTED_CLOSE_CODE,
-  ROOM_STARTED_MESSAGE,
-  type ServerMessage,
-} from "../shared/protocol";
+import { canStartRoom, ClientMessageSchema, type ServerMessage } from "../shared/protocol";
 
 type PlayerState = {
   name: string;
@@ -65,14 +59,17 @@ export class GameRoom extends Server<Env> {
   private curse: CurseState = { cursedPlayerId: null, immunity: new Map() };
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private inputChanged = false;
+  private multiplayer = false;
 
   onStart() {
     // Positions exist only after starting and survive hibernation on each socket.
     const players = this.getPlayers();
-    this.started = [...this.getConnections<PlayerState>()].some(
+    const participants = [...this.getConnections<PlayerState>()].filter(
       (connection) => connection.state?.position != null,
     );
+    this.started = participants.length > 0;
     if (this.started) {
+      this.multiplayer = participants.length > 1;
       this.enemies = [{ id: "enemy-1", velocity: ENEMY_SPEED, position: { ...ENEMY_SPAWN } }];
       for (const player of players) {
         this.lives.set(player.id, player.lives);
@@ -91,6 +88,7 @@ export class GameRoom extends Server<Env> {
         immunity: new Map(),
       };
       if (survivors.length > 0) this.startLoop();
+      else this.finishGame();
     }
   }
 
@@ -166,8 +164,8 @@ export class GameRoom extends Server<Env> {
       );
       if (curse.cursedPlayerId !== this.curse.cursedPlayerId) changed = true;
       this.curse = curse;
-      if (changed) this.broadcastRoomState();
-      if (this.activePlayers.size === 0) this.finishSimulation();
+      if (this.isGameOver()) this.finishGame();
+      else if (changed) this.broadcastRoomState();
     }, 1000 / TICK_RATE);
   }
 
@@ -176,13 +174,29 @@ export class GameRoom extends Server<Env> {
     this.tickTimer = null;
   }
 
-  private finishSimulation(excludeId?: string) {
-    this.haltLoop();
+  private isGameOver() {
+    return this.activePlayers.size === 0 || (this.multiplayer && this.activePlayers.size === 1);
+  }
+
+  private finishGame(excludeId?: string) {
+    const winnerId = this.multiplayer ? this.activePlayers.keys().next().value : undefined;
+    const winner =
+      this.getPlayers(excludeId).find((player) => player.id === winnerId)?.name ?? null;
+    this.broadcastRoomState(this.getPlayers(excludeId));
+    this.broadcast(JSON.stringify({ type: "game_over", winner } satisfies ServerMessage));
+    this.started = false;
+    this.stopLoop();
     for (const connection of this.getConnections<PlayerState>()) {
-      if (connection.id === excludeId || !connection.state || connection.state.lives === 0)
-        continue;
-      connection.setState({ ...connection.state, lives: 0 });
+      if (connection.id === excludeId || !connection.state) continue;
+      connection.setState({
+        ...connection.state,
+        ready: false,
+        isCursed: false,
+        position: null,
+        lives: DEFAULT_LIVES,
+      });
     }
+    this.broadcastRoomState(this.getPlayers(excludeId));
   }
 
   private stopLoop() {
@@ -194,6 +208,7 @@ export class GameRoom extends Server<Env> {
     this.inputs.clear();
     this.curse = { cursedPlayerId: null, immunity: new Map() };
     this.inputChanged = false;
+    this.multiplayer = false;
   }
 
   private getPlayers(excludeId?: string) {
@@ -235,20 +250,16 @@ export class GameRoom extends Server<Env> {
   }
 
   onConnect(connection: Connection<PlayerState>) {
-    if (this.started) {
-      const reply: ServerMessage = { type: "join_rejected", message: ROOM_STARTED_MESSAGE };
-      connection.send(JSON.stringify(reply));
-      connection.close(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
-      return;
-    }
+    const lives = this.started ? 0 : DEFAULT_LIVES;
     connection.setState({
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       ready: false,
       isCursed: false,
       position: null,
       velocity: PLAYER_SPEED,
-      lives: DEFAULT_LIVES,
+      lives,
     });
+    if (this.started) this.lives.set(connection.id, lives);
     this.broadcastRoomState();
   }
 
@@ -272,14 +283,17 @@ export class GameRoom extends Server<Env> {
             : this.curse.cursedPlayerId,
         immunity,
       };
-      if (this.started && this.activePlayers.size === 0) this.finishSimulation(connection.id);
+      if (this.started && this.isGameOver()) {
+        this.finishGame(connection.id);
+        return;
+      }
     }
     this.broadcastRoomState(this.getPlayers(connection.id));
   }
 
   onMessage(connection: Connection<PlayerState>, message: string | ArrayBuffer) {
     if (!connection.state) {
-      connection.close(ROOM_STARTED_CLOSE_CODE, ROOM_STARTED_MESSAGE);
+      connection.close(1011, "Player state unavailable.");
       return;
     }
     if (typeof message !== "string") return;
@@ -308,7 +322,7 @@ export class GameRoom extends Server<Env> {
           type: "error",
           message:
             this.lives.get(connection.id) === 0
-              ? "Eliminated players cannot move."
+              ? "Spectators cannot move."
               : "The game has not started.",
         };
         connection.send(JSON.stringify(reply));
@@ -320,6 +334,28 @@ export class GameRoom extends Server<Env> {
         this.inputs.set(connection.id, { x, y });
         this.inputChanged = true;
       }
+    } else if (parsed.data.type === "leave_game") {
+      if (!this.started || !this.activePlayers.has(connection.id)) {
+        const reply: ServerMessage = { type: "error", message: "You are not playing a game." };
+        connection.send(JSON.stringify(reply));
+        return;
+      }
+      this.activePlayers.delete(connection.id);
+      this.inputs.delete(connection.id);
+      this.lives.set(connection.id, 0);
+      connection.setState({ ...connection.state, lives: 0 });
+      const immunity = new Map(this.curse.immunity);
+      immunity.delete(connection.id);
+      const survivors = [...this.activePlayers.keys()];
+      this.curse = {
+        cursedPlayerId:
+          this.curse.cursedPlayerId === connection.id
+            ? (survivors[Math.floor(Math.random() * survivors.length)] ?? null)
+            : this.curse.cursedPlayerId,
+        immunity,
+      };
+      if (this.isGameOver()) this.finishGame();
+      else this.broadcastRoomState();
     } else {
       if (this.started && parsed.data.type !== "start") {
         const reply: ServerMessage = {
@@ -354,6 +390,7 @@ export class GameRoom extends Server<Env> {
           }
         }
         this.started = true;
+        this.multiplayer = players.length > 1;
         this.enemies = [{ id: "enemy-1", velocity: ENEMY_SPEED, position: { ...ENEMY_SPAWN } }];
         this.curse = { cursedPlayerId: cursedId, immunity: new Map() };
         this.startLoop();

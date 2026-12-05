@@ -2,9 +2,6 @@ import { z } from "zod";
 import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
 
-export const ROOM_STARTED_CLOSE_CODE = 4001;
-export const ROOM_STARTED_MESSAGE = "This game has already started. You cannot join as a player.";
-
 export const PlayerNameSchema = z
   .string()
   .trim()
@@ -27,6 +24,9 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("start"),
   }),
   z.object({
+    type: z.literal("leave_game"),
+  }),
+  z.object({
     type: z.literal("move"),
     x: z.number().int().min(-1).max(1),
     y: z.number().int().min(-1).max(1),
@@ -34,6 +34,10 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
 ]);
 
 export const ServerMessageSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("game_over"),
+    winner: PlayerNameSchema.nullable(),
+  }),
   z.object({
     type: z.literal("pong"),
     connections: z.number().int().nonnegative(),
@@ -84,10 +88,6 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("error"),
-    message: z.string(),
-  }),
-  z.object({
-    type: z.literal("join_rejected"),
     message: z.string(),
   }),
 ]);

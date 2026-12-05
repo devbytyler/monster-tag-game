@@ -17,11 +17,6 @@ describe("protocol schemas", () => {
     });
   });
 
-  it("parses an explicit join rejection", () => {
-    const rejection = { type: "join_rejected", message: "Room has started." };
-    expect(ServerMessageSchema.parse(rejection)).toEqual(rejection);
-  });
-
   it("accepts only bounded whole-number movement directions", () => {
     expect(ClientMessageSchema.parse({ type: "move", x: -1, y: 1 })).toEqual({
       type: "move",

@@ -7,7 +7,7 @@ import {
 } from "./arena";
 
 export const ENEMY_RADIUS = 8;
-export const ENEMY_SPEED = 80;
+export const ENEMY_SPEED = 8;
 export const ENEMY_SPAWN = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
 
 export interface Enemy {
