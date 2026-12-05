@@ -307,6 +307,36 @@ describe("game simulation", () => {
     expect(monsters.state.enemies.map((enemy) => enemy.mods.length)).toEqual([1, 0]);
   });
 
+  it("uses the remaining players for later pickups after a same-tick elimination", () => {
+    const position = { x: 100, y: 100 };
+    const initial: GameState = {
+      ...playersAt([
+        ["one", 100, 100],
+        ["two", 100, 100],
+      ]),
+      arenaMods: [
+        {
+          id: "untouched",
+          type: "life",
+          stat: "health",
+          amount: 1,
+          time: null,
+          position: { x: 80, y: 100 },
+        },
+        { id: "damage", type: "damage", stat: "health", amount: -1, time: null, position },
+        { id: "life", type: "life", stat: "health", amount: 1, time: null, position },
+      ],
+    };
+    const result = advanceGame(initial, new Map(), TICK_SECONDS, random);
+    expect(result.eliminatedIds).toEqual(["one"]);
+    expect(result.state.activePlayers.has("one")).toBe(false);
+    expect(result.state.health.get("two")).toBe(2);
+    expect(result.state.curse.cursedPlayerId).toBe("two");
+    expect(result.state.arenaMods.map((mod) => mod.id)).toEqual(["untouched"]);
+    expect(initial.arenaMods).toHaveLength(3);
+    expect(initial.health.get("one")).toBe(1);
+  });
+
   it("adds permanent health once and consumes it on a hit", () => {
     const initial = playersAt([["one", 100, 100]]);
     const health = {

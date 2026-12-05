@@ -37,7 +37,7 @@ export interface GameConfig {
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: [{ id: "enemy-1", velocity: 70, acceleration: 1.05 }],
+  enemies: [{ id: "enemy-1", velocity: 5, acceleration: 1.025 }],
   mods: [
     { type: "haste", stat: "velocity", amount: 50, time: 10 },
     { type: "haste", stat: "velocity", amount: 50, time: 10 },
@@ -48,6 +48,8 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
     { type: "drag", stat: "velocity", amount: -50, time: 10 },
   ],
 };
+
+const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 
 function spawnPosition(random: () => number): Position {
   let position = randomPlayerPosition(random);
@@ -244,7 +246,7 @@ export function advanceGame(
     if (remaining === undefined || remaining <= 0) {
       throw new Error(`Missing active health for ${id}`);
     }
-    const character = advancePlayer({ ...player, health: remaining }, input ?? { x: 0, y: 0 }, dt);
+    const character = advancePlayer({ ...player, health: remaining }, input ?? NO_MOVEMENT, dt);
     const { health: updatedHealth, ...updatedPlayer } = character;
     if (updatedHealth <= 0) {
       health.set(id, 0);
@@ -261,7 +263,7 @@ export function advanceGame(
     }
     if (character.mods.length !== player.mods.length || character.velocity !== player.velocity)
       changed = true;
-    activePlayers.set(id, { ...updatedPlayer, position: next });
+    activePlayers.set(id, updatedPlayer);
   }
   const enemyResult = advanceEnemies(
     state.enemies,
@@ -305,12 +307,25 @@ export function advanceGame(
     }
     changed = true;
   }
-  const arenaMods: ArenaMod[] = [];
-  for (const mod of state.arenaMods) {
+  let arenaMods: ArenaMod[] | undefined;
+  for (let index = 0; index < state.arenaMods.length; index++) {
+    const mod = state.arenaMods[index];
+    let collector: [string, Player] | undefined;
+    for (const entry of activePlayers) {
+      if (touchesMod(entry[1].position, PLAYER_RADIUS, mod)) {
+        collector = entry;
+        break;
+      }
+    }
+    const enemyIndex = collector
+      ? -1
+      : enemies.findIndex((enemy) => touchesMod(enemy.position, ENEMY_RADIUS, mod));
+    if (!collector && enemyIndex === -1) {
+      arenaMods?.push(mod);
+      continue;
+    }
+    arenaMods ??= state.arenaMods.slice(0, index);
     const { id: _id, position: _position, ...effect } = mod;
-    const collector = [...activePlayers].find(([, player]) =>
-      touchesMod(player.position, PLAYER_RADIUS, mod),
-    );
     if (collector) {
       const [id, player] = collector;
       const remaining = health.get(id);
@@ -330,18 +345,12 @@ export function advanceGame(
         health.set(id, updatedHealth);
         activePlayers.set(id, updatedPlayer);
       }
-      changed = true;
-      continue;
-    }
-    const enemyIndex = enemies.findIndex((enemy) => touchesMod(enemy.position, ENEMY_RADIUS, mod));
-    if (enemyIndex !== -1) {
+    } else {
       enemies = enemies.map((enemy, index) =>
         index === enemyIndex ? addCharacterMod(enemy, effect) : enemy,
       );
-      changed = true;
-    } else {
-      arenaMods.push(mod);
     }
+    changed = true;
   }
   const previousCurse = cursedEliminated
     ? {
@@ -359,7 +368,14 @@ export function advanceGame(
   );
   if (curse.cursedPlayerId !== state.curse.cursedPlayerId) changed = true;
   return {
-    state: { ...state, activePlayers, health, enemies, arenaMods, curse },
+    state: {
+      ...state,
+      activePlayers,
+      health,
+      enemies,
+      arenaMods: arenaMods ?? state.arenaMods,
+      curse,
+    },
     changed,
     eliminatedIds,
   };

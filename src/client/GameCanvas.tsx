@@ -70,6 +70,9 @@ export function GameCanvas({
       return;
     }
     context.setTransform(CANVAS_SCALE, 0, 0, CANVAS_SCALE, 0, 0);
+    context.font = "bold 9px sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
 
     const keys = new Set<string>();
     let input: MovementInput = { x: 0, y: 0 };
@@ -129,8 +132,15 @@ export function GameCanvas({
       };
     };
     let lastSnapshot = snapshot.current;
-    let localPosition =
-      lastSnapshot?.players.find((player) => player.id === currentPlayerId)?.position ?? null;
+    const preparePlayers = (value: typeof lastSnapshot) =>
+      value?.players.map((player) => ({
+        player,
+        isLocal: player.id === currentPlayerId,
+        shielded: player.mods.some((mod) => mod.stat === "health" && mod.amount === null),
+      })) ?? [];
+    let renderPlayers = preparePlayers(lastSnapshot);
+    let localPlayer = lastSnapshot?.players.find((player) => player.id === currentPlayerId);
+    let localPosition = localPlayer?.position ?? null;
     let predicted: (Player & { health: number }) | null = null;
     let correction = { x: 0, y: 0 };
     for (const player of lastSnapshot?.players ?? []) {
@@ -151,9 +161,12 @@ export function GameCanvas({
       if (current !== lastSnapshot) {
         const previousPlayers = new Map(lastSnapshot?.players.map((player) => [player.id, player]));
         lastSnapshot = current;
+        renderPlayers = preparePlayers(current);
+        localPlayer = undefined;
         const ids = new Set<string>();
-        for (const player of current?.players ?? []) {
-          if (player.id === currentPlayerId && player.health === 0) {
+        for (const { player, isLocal } of renderPlayers) {
+          if (isLocal && !localPlayer) localPlayer = player;
+          if (isLocal && player.health === 0) {
             localPosition = null;
             predicted = null;
             continue;
@@ -161,7 +174,7 @@ export function GameCanvas({
           if (!player.position) continue;
           const respawned =
             previousPlayers.get(player.id)?.respawnVersion !== player.respawnVersion;
-          if (player.id === currentPlayerId) {
+          if (isLocal) {
             if (!localPosition || respawned) localPosition = player.position;
             predicted = { ...player, position: localPosition };
             correction = {
@@ -195,7 +208,6 @@ export function GameCanvas({
           if (!enemyIds.has(id)) enemies.delete(id);
         }
       }
-      const localPlayer = current?.players.find((player) => player.id === currentPlayerId);
       if (localPosition && localPlayer) {
         predicted ??= { ...localPlayer, position: localPosition };
         predicted = advancePlayer({ ...predicted, position: localPosition }, input, dt);
@@ -215,22 +227,18 @@ export function GameCanvas({
         context.fillStyle = definition.color;
         context.fill();
         context.fillStyle = definition.textColor;
-        context.font = "bold 9px sans-serif";
-        context.textAlign = "center";
-        context.textBaseline = "middle";
         context.fillText(definition.symbol, mod.position.x, mod.position.y);
       }
-      for (const player of current?.players ?? []) {
+      for (const { player, isLocal, shielded } of renderPlayers) {
         if (player.health === 0) continue;
         const remote = remotes.get(player.id);
-        const position =
-          player.id === currentPlayerId ? localPosition : remote && interpolate(remote, now);
+        const position = isLocal ? localPosition : remote && interpolate(remote, now);
         if (!position) continue;
         context.beginPath();
         context.arc(position.x, position.y, PLAYER_RADIUS, 0, Math.PI * 2);
-        context.fillStyle = player.id === currentPlayerId ? "#f87171" : "#7dd3fc";
+        context.fillStyle = isLocal ? "#f87171" : "#7dd3fc";
         context.fill();
-        if (player.mods.some((mod) => mod.stat === "health" && mod.amount === null)) {
+        if (shielded) {
           context.strokeStyle = "#60a5fa";
           context.lineWidth = 2;
           context.beginPath();

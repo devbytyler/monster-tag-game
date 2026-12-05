@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { canStartRoom, ClientMessageSchema, ServerMessageSchema } from "./protocol";
+import {
+  applyRoomTick,
+  canStartRoom,
+  ClientMessageSchema,
+  ServerMessageSchema,
+  type RoomState,
+} from "./protocol";
 
 describe("protocol schemas", () => {
   it("parses valid client ping message", () => {
@@ -15,6 +21,71 @@ describe("protocol schemas", () => {
       type: "pong",
       connections: 2,
     });
+  });
+
+  it("rebuilds complete snapshots from compact ticks only against a matching active roster", () => {
+    const player = {
+      id: "one",
+      isCursed: false,
+      health: 1,
+      velocity: 150,
+      acceleration: 1,
+      mods: [],
+      respawnVersion: 0,
+      position: { x: 50, y: 50 },
+    };
+    const base: RoomState = {
+      type: "room_state",
+      started: true,
+      connections: 2,
+      arenaMods: [
+        {
+          id: "pickup",
+          type: "haste",
+          stat: "velocity",
+          amount: 50,
+          time: 10,
+          position: { x: 10, y: 50 },
+        },
+      ],
+      enemies: [],
+      players: [
+        { ...player, name: "One", ready: true },
+        { ...player, id: "two", name: "Two", ready: false },
+      ],
+    };
+    const moved = {
+      ...player,
+      isCursed: true,
+      velocity: -20,
+      position: { x: 51.123456789, y: 50 },
+    };
+    const tick = ServerMessageSchema.parse({
+      type: "room_tick",
+      enemies: [],
+      players: [moved, { ...player, id: "two", position: null, health: 0 }],
+    });
+    if (tick.type !== "room_tick") throw new Error("Missing compact snapshot");
+    const merged = applyRoomTick(base, tick);
+    expect(merged).toEqual({
+      ...base,
+      players: [
+        { ...moved, name: "One", ready: true },
+        { ...player, id: "two", name: "Two", ready: false, position: null, health: 0 },
+      ],
+    });
+    expect(merged?.arenaMods).toBe(base.arenaMods);
+    expect(base.players[0].position).toEqual({ x: 50, y: 50 });
+    expect(applyRoomTick(null, tick)).toBeNull();
+    expect(applyRoomTick({ ...base, started: false }, tick)).toBeNull();
+    expect(applyRoomTick(base, { ...tick, players: [...tick.players].reverse() })).toBeNull();
+    expect(applyRoomTick(base, { ...tick, players: [moved] })).toBeNull();
+    expect(
+      ServerMessageSchema.safeParse({
+        ...tick,
+        players: [{ ...moved, position: { x: 0, y: 50 } }],
+      }).success,
+    ).toBe(false);
   });
 
   it("accepts only bounded whole-number movement directions", () => {

@@ -46,6 +46,8 @@ Matches can supply a config to `createGame(players, random, config)` with an `en
 Curse transfers and enemy hits require two arena pixels of overlap, giving players a little collision grace.
 Idle lobbies can hibernate with connected sockets. The simulation loop stops when the game ends or everyone leaves. If the object restarts unexpectedly during play, it restores the started state, spawn positions, and enemy, but not current positions, remaining health from enemy hits, curse transfers, immunity, or mods; pickups are scattered anew. This is not match persistence or player resumption.
 
+New clients opt into compact JSON snapshots over the same WebSocket. Full snapshots still arrive on join, room or pickup changes, and periodic refreshes. Between them, updates carry every player and enemy's live state without repeating names, readiness, or arena pickups. Older tabs still receive full snapshots on every broadcast. The simulation tick rate and movement precision are unchanged. During a match, the open debug panel refreshes at most ten times per second; gameplay and the HUD still use every valid update.
+
 ### Useful Scripts
 
 - `pnpm dev` — Start Vite + local Cloudflare Workers runtime

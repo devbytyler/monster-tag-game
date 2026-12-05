@@ -18,7 +18,7 @@ import { ENEMY_RADIUS, ENEMY_SPAWN } from "../shared/enemy";
 import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods } from "../shared/mod";
-import { ServerMessageSchema } from "../shared/protocol";
+import { applyRoomTick, ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
 
 const DEFAULT_ENEMY_VELOCITY = DEFAULT_GAME_CONFIG.enemies[0].velocity;
@@ -690,6 +690,49 @@ describe("worker", () => {
       expect(state.players[0].velocity).toBe(PLAYER_SPEED);
       expect(state.players[0].mods).toEqual([]);
       room.onClose(player);
+    });
+
+    it("refreshes compact clients on pickup collection and after 29 compact updates", () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const advanceEnemies = enemySimulation.advanceEnemies;
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation(
+        (enemies, players, _cursedPlayerId, dt) => advanceEnemies(enemies, players, null, dt),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, { request: new Request("https://example.test/room?snapshot=2") });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0 }));
+      vi.advanceTimersToNextTimer();
+      const pickup = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (pickup.type !== "room_state") throw new Error("Missing pickup refresh");
+      expect(pickup.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length - 1);
+      expect(pickup.players[0].mods[0].type).toBe("haste");
+      const sent = vi.mocked(player.send);
+      sent.mockClear();
+      broadcast.mockClear();
+      for (let tick = 0; tick < 29; tick++) {
+        room.onMessage(player, JSON.stringify({ type: "move", x: tick % 2 === 0 ? -1 : 1, y: 0 }));
+        vi.advanceTimersToNextTimer();
+      }
+      expect(broadcast).not.toHaveBeenCalled();
+      expect(sent).toHaveBeenCalledTimes(29);
+      const last = ServerMessageSchema.parse(JSON.parse(String(sent.mock.lastCall?.[0])));
+      if (last.type !== "room_tick") throw new Error("Missing compact update");
+      expect(applyRoomTick(pickup, last)?.players[0].mods[0].time).toBeLessThan(
+        pickup.players[0].mods[0].time,
+      );
+      vi.advanceTimersToNextTimer();
+      expect(sent).toHaveBeenCalledTimes(29);
+      expect(broadcast).toHaveBeenCalledTimes(1);
+      const refreshed = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      expect(refreshed.type).toBe("room_state");
+      room.onClose(player);
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("broadcasts monster pickups and their effective velocity", () => {

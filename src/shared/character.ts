@@ -26,6 +26,7 @@ function addToStat<T extends Character>(character: T, stat: ModStat, amount: num
 }
 
 export function advanceCharacterMods<T extends Character>(character: T, dt: number): T {
+  if (character.mods.length === 0) return character;
   let updated = character;
   const mods: ActiveMod[] = [];
   for (const mod of character.mods) {
@@ -76,11 +77,16 @@ export function advanceCharacterMotion<T extends Character>(
   let remaining = dt;
   let distance = 0;
   while (remaining > 0) {
-    const duration = Math.min(remaining, ...updated.mods.map((mod) => mod.time));
-    const rate = isStatLocked(updated, "velocity") ? 0 : Math.log(updated.acceleration);
-    let movingTime = 0;
+    let duration = remaining;
+    let velocityLocked = false;
+    for (const mod of updated.mods) {
+      duration = Math.min(duration, mod.time);
+      if (mod.stat === "velocity" && mod.amount === null) velocityLocked = true;
+    }
     let traveled = 0;
     if (distance < maxDistance && updated.velocity > 0) {
+      const rate =
+        velocityLocked || updated.acceleration === 1 ? 0 : Math.log(updated.acceleration);
       const available = maxDistance - distance;
       const timeToTarget =
         rate === 0
@@ -88,15 +94,17 @@ export function advanceCharacterMotion<T extends Character>(
           : rate < 0 && available * -rate >= updated.velocity
             ? Infinity
             : Math.log1p((available * rate) / updated.velocity) / rate;
-      movingTime = Math.min(duration, timeToTarget);
+      const movingTime = Math.min(duration, timeToTarget);
       traveled =
         rate === 0
           ? updated.velocity * movingTime
           : (updated.velocity * Math.expm1(rate * movingTime)) / rate;
-      const velocity = updated.velocity * Math.exp(rate * movingTime);
-      if (!Number.isFinite(velocity))
-        throw new Error("Character velocity exceeded numeric limits.");
-      updated = { ...updated, velocity };
+      if (rate !== 0 || !Number.isFinite(updated.velocity)) {
+        const velocity = updated.velocity * Math.exp(rate * movingTime);
+        if (!Number.isFinite(velocity))
+          throw new Error("Character velocity exceeded numeric limits.");
+        updated = { ...updated, velocity };
+      }
     }
     distance = Math.min(maxDistance, distance + traveled);
     updated = advanceCharacterMods(updated, duration);

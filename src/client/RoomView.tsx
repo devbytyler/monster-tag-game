@@ -1,17 +1,23 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import usePartySocket from "partysocket/react";
 import type { MovementInput } from "../shared/player";
 import {
+  COMPACT_SNAPSHOT_VERSION,
   PlayerNameSchema,
+  SNAPSHOT_VERSION_PARAM,
   ServerMessageSchema,
+  applyRoomTick,
   canStartRoom,
   type ClientMessage,
-  type ServerMessage,
+  type RoomState,
 } from "../shared/protocol";
 import { GameCanvas } from "./GameCanvas";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
-type RoomState = Extract<ServerMessage, { type: "room_state" }>;
+const snapshotQuery = { [SNAPSHOT_VERSION_PARAM]: COMPACT_SNAPSHOT_VERSION };
+const DEBUG_REFRESH_MS = 100;
+const INVALID_ROOM_MESSAGE = "Received an invalid room message.";
+const MISSING_SNAPSHOT = "Received a room update without a matching room snapshot.";
 
 function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
   return (
@@ -98,11 +104,24 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [gameResult, setGameResult] = useState<string | null>(null);
   const snapshot = useRef<RoomState | null>(null);
   const gameSnapshot = useRef<RoomState | null>(null);
+  const hasTickBaseline = useRef(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const debugRef = useRef<HTMLPreElement>(null);
+  const debugTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputAllowed = useRef(false);
 
+  useEffect(
+    () => () => {
+      if (debugTimer.current !== null) clearTimeout(debugTimer.current);
+    },
+    [],
+  );
+
   const updateDebug = (fallback: string) => {
+    if (debugTimer.current !== null) {
+      clearTimeout(debugTimer.current);
+      debugTimer.current = null;
+    }
     if (debugRef.current && detailsRef.current?.open) {
       debugRef.current.textContent = snapshot.current
         ? JSON.stringify(snapshot.current, null, 2)
@@ -113,6 +132,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const socket = usePartySocket({
     party: "game-room",
     room: roomCode,
+    query: snapshotQuery,
     onOpen() {
       setStatus("connecting");
       setRoomState(null);
@@ -120,6 +140,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       setView("room");
       setGameResult(null);
       inputAllowed.current = false;
+      hasTickBaseline.current = false;
       snapshot.current = null;
       gameSnapshot.current = null;
       updateDebug("Waiting for room state...");
@@ -135,18 +156,36 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       try {
         raw = JSON.parse(event.data);
       } catch {
-        setRoomError("Received an invalid room message.");
+        hasTickBaseline.current = false;
+        setRoomError(INVALID_ROOM_MESSAGE);
         return;
       }
       const parsed = ServerMessageSchema.safeParse(raw);
       if (!parsed.success) {
-        setRoomError("Received an invalid room message.");
+        if (typeof raw === "object" && raw !== null && "type" in raw && raw.type === "room_state") {
+          hasTickBaseline.current = false;
+        }
+        setRoomError(INVALID_ROOM_MESSAGE);
         return;
       }
 
-      if (parsed.data.type === "room_state") {
-        const next = parsed.data;
+      if (parsed.data.type === "room_state" || parsed.data.type === "room_tick") {
         const previous = snapshot.current;
+        const next =
+          parsed.data.type === "room_state"
+            ? parsed.data
+            : applyRoomTick(hasTickBaseline.current ? previous : null, parsed.data);
+        if (!next) {
+          hasTickBaseline.current = false;
+          setRoomError(MISSING_SNAPSHOT);
+          return;
+        }
+        if (!hasTickBaseline.current && previous?.started) {
+          setRoomError((error) =>
+            error === INVALID_ROOM_MESSAGE || error === MISSING_SNAPSHOT ? null : error,
+          );
+        }
+        hasTickBaseline.current = next.started;
         snapshot.current = next;
         if (next.started) gameSnapshot.current = next;
         if (next.started && previous && !previous.started) {
@@ -156,7 +195,14 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         } else if (!next.started && previous?.started) {
           inputAllowed.current = false;
         }
-        updateDebug("Waiting for room state...");
+        if (!next.started || !previous?.started) {
+          updateDebug("Waiting for room state...");
+        } else if (detailsRef.current?.open && debugTimer.current === null) {
+          debugTimer.current = setTimeout(() => {
+            debugTimer.current = null;
+            updateDebug("Waiting for room state...");
+          }, DEBUG_REFRESH_MS);
+        }
         if (!sameRoomSummary(previous, next)) setRoomState(next);
         if (!previous) setStatus("connected");
       } else if (parsed.data.type === "game_over") {

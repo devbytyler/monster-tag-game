@@ -43,6 +43,60 @@ export const PlayerNameSchema = z
   .max(32)
   .regex(/^[^\p{C}]+$/u);
 
+const EnemySchema = z.object({
+  id: z.string().min(1),
+  velocity: z.number().finite(),
+  acceleration: z.number().finite().min(1),
+  mods: z.array(ActiveModSchema),
+  position: z.object({
+    x: z
+      .number()
+      .min(ENEMY_RADIUS)
+      .max(ARENA_WIDTH - ENEMY_RADIUS),
+    y: z
+      .number()
+      .min(ENEMY_RADIUS)
+      .max(ARENA_HEIGHT - ENEMY_RADIUS),
+  }),
+});
+const PlayerTickSchema = z.object({
+  id: z.string().min(1),
+  isCursed: z.boolean(),
+  health: z.number().finite().nonnegative(),
+  velocity: z.number().finite(),
+  acceleration: z.number().finite().min(1),
+  mods: z.array(ActiveModSchema),
+  respawnVersion: z.number().int().nonnegative(),
+  position: z
+    .object({
+      x: z
+        .number()
+        .min(PLAYER_RADIUS)
+        .max(ARENA_WIDTH - PLAYER_RADIUS),
+      y: z
+        .number()
+        .min(PLAYER_RADIUS)
+        .max(ARENA_HEIGHT - PLAYER_RADIUS),
+    })
+    .nullable(),
+});
+const RoomStateSchema = z.object({
+  type: z.literal("room_state"),
+  started: z.boolean(),
+  connections: z.number().int().nonnegative(),
+  arenaMods: z.array(ArenaModSchema),
+  enemies: z.array(EnemySchema),
+  players: z.array(PlayerTickSchema.extend({ name: PlayerNameSchema, ready: z.boolean() })),
+});
+const RoomTickSchema = z.object({
+  type: z.literal("room_tick"),
+  enemies: z.array(EnemySchema),
+  players: z.array(PlayerTickSchema),
+});
+
+export const SNAPSHOT_VERSION_PARAM = "snapshot";
+export const COMPACT_SNAPSHOT_VERSION = "2";
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("ping"),
@@ -76,55 +130,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("pong"),
     connections: z.number().int().nonnegative(),
   }),
-  z.object({
-    type: z.literal("room_state"),
-    started: z.boolean(),
-    connections: z.number().int().nonnegative(),
-    arenaMods: z.array(ArenaModSchema),
-    enemies: z.array(
-      z.object({
-        id: z.string().min(1),
-        velocity: z.number().finite(),
-        acceleration: z.number().finite().min(1),
-        mods: z.array(ActiveModSchema),
-        position: z.object({
-          x: z
-            .number()
-            .min(ENEMY_RADIUS)
-            .max(ARENA_WIDTH - ENEMY_RADIUS),
-          y: z
-            .number()
-            .min(ENEMY_RADIUS)
-            .max(ARENA_HEIGHT - ENEMY_RADIUS),
-        }),
-      }),
-    ),
-    players: z.array(
-      z.object({
-        id: z.string().min(1),
-        name: PlayerNameSchema,
-        ready: z.boolean(),
-        isCursed: z.boolean(),
-        health: z.number().finite().nonnegative(),
-        velocity: z.number().finite(),
-        acceleration: z.number().finite().min(1),
-        mods: z.array(ActiveModSchema),
-        respawnVersion: z.number().int().nonnegative(),
-        position: z
-          .object({
-            x: z
-              .number()
-              .min(PLAYER_RADIUS)
-              .max(ARENA_WIDTH - PLAYER_RADIUS),
-            y: z
-              .number()
-              .min(PLAYER_RADIUS)
-              .max(ARENA_HEIGHT - PLAYER_RADIUS),
-          })
-          .nullable(),
-      }),
-    ),
-  }),
+  RoomStateSchema,
+  RoomTickSchema,
   z.object({
     type: z.literal("error"),
     message: z.string(),
@@ -133,6 +140,20 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
+export type RoomState = z.infer<typeof RoomStateSchema>;
+type RoomTick = z.infer<typeof RoomTickSchema>;
+
+export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState | null {
+  if (!base?.started || tick.players.length !== base.players.length) return null;
+  const players: RoomState["players"] = [];
+  for (let index = 0; index < tick.players.length; index++) {
+    const player = tick.players[index];
+    const previous = base.players[index];
+    if (player.id !== previous.id) return null;
+    players.push({ ...player, name: previous.name, ready: previous.ready });
+  }
+  return { ...base, enemies: tick.enemies, players };
+}
 
 export function canStartRoom(players: readonly { ready: boolean }[]): boolean {
   return players.length > 0 && players.every((player) => player.ready);

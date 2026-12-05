@@ -31,16 +31,20 @@ export function movePlayer(
   const magnitude = Math.hypot(input.x, input.y);
   if (magnitude === 0) return position;
   const distance = Math.max(0, velocity) * dt;
+  return moveAlong(position, input.x / magnitude, input.y / magnitude, distance);
+}
+
+function moveAlong(position: Position, x: number, y: number, distance: number): Position {
   return clampPlayerPosition({
-    x: position.x + (input.x / magnitude) * distance,
-    y: position.y + (input.y / magnitude) * distance,
+    x: position.x + x * distance,
+    y: position.y + y * distance,
   });
 }
 
 export function advancePlayer<T extends Player>(player: T, input: MovementInput, dt: number): T {
   const magnitude = Math.hypot(input.x, input.y);
-  const x = magnitude ? input.x / magnitude : 0;
-  const y = magnitude ? input.y / magnitude : 0;
+  const x = magnitude === 0 ? 0 : input.x / magnitude;
+  const y = magnitude === 0 ? 0 : input.y / magnitude;
   const xDistance =
     x > 0
       ? (ARENA_WIDTH - PLAYER_RADIUS - player.position.x) / x
@@ -57,7 +61,8 @@ export function advancePlayer<T extends Player>(player: T, input: MovementInput,
   const { character, distance } = advanceCharacterMotion(player, dt, maxDistance);
   return {
     ...character,
-    position: movePlayer(player.position, input, distance, 1),
+    position:
+      magnitude === 0 ? player.position : moveAlong(player.position, x, y, Math.max(0, distance)),
   };
 }
 

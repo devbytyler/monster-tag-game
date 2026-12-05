@@ -1,4 +1,4 @@
-import { Server, type Connection } from "partyserver";
+import { Server, type Connection, type ConnectionContext } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
 import {
@@ -15,9 +15,19 @@ import {
   restoreGame,
   type GameState,
 } from "../shared/game";
-import { canStartRoom, ClientMessageSchema, type ServerMessage } from "../shared/protocol";
+import {
+  COMPACT_SNAPSHOT_VERSION,
+  ClientMessageSchema,
+  SNAPSHOT_VERSION_PARAM,
+  canStartRoom,
+  type RoomState,
+  type ServerMessage,
+} from "../shared/protocol";
+
+const FULL_SNAPSHOT_INTERVAL = TICK_RATE;
 
 type PlayerState = {
+  compactSnapshots?: boolean;
   name: string;
   ready: boolean;
   isCursed: boolean;
@@ -34,6 +44,7 @@ export class GameRoom extends Server<Env> {
   private inputs = new Map<string, MovementInput>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private inputChanged = false;
+  private compactFrames = FULL_SNAPSHOT_INTERVAL - 1;
 
   onStart() {
     // Positions exist only after starting and survive hibernation on each socket.
@@ -52,13 +63,23 @@ export class GameRoom extends Server<Env> {
     if (this.tickTimer !== null) return;
     this.tickTimer = setInterval(() => {
       if (!this.game) throw new Error("Game loop running without a game.");
+      const pickupCount = this.game.arenaMods.length;
       const result = advanceGame(this.game, this.inputs, TICK_SECONDS, Math.random);
       this.game = result.state;
       for (const id of result.eliminatedIds) this.inputs.delete(id);
       const changed = this.inputChanged || result.changed;
       this.inputChanged = false;
       if (gameOutcome(this.game)) this.finishGame();
-      else if (changed) this.broadcastRoomState();
+      else if (changed) {
+        if (
+          this.game.arenaMods.length !== pickupCount ||
+          this.compactFrames >= FULL_SNAPSHOT_INTERVAL - 1
+        ) {
+          this.broadcastRoomState();
+        } else {
+          this.broadcastGameTick();
+        }
+      }
     }, 1000 / TICK_RATE);
   }
 
@@ -66,9 +87,9 @@ export class GameRoom extends Server<Env> {
     if (!this.game) throw new Error("Cannot finish a game that has not started.");
     const outcome = gameOutcome(this.game);
     if (!outcome) throw new Error("Cannot finish a game that is still in progress.");
-    const winner =
-      this.getPlayers(excludeId).find((player) => player.id === outcome.winnerId)?.name ?? null;
-    this.broadcastRoomState(this.getPlayers(excludeId));
+    const players = this.getPlayers(excludeId);
+    const winner = players.find((player) => player.id === outcome.winnerId)?.name ?? null;
+    this.broadcastRoomState(players);
     this.broadcast(JSON.stringify({ type: "game_over", winner } satisfies ServerMessage));
     this.stopLoop();
     for (const connection of this.getConnections<PlayerState>()) {
@@ -92,54 +113,96 @@ export class GameRoom extends Server<Env> {
     this.inputChanged = false;
   }
 
-  private getPlayers(excludeId?: string) {
-    return [...this.getConnections<PlayerState>()]
-      .filter((connection) => connection.id !== excludeId && connection.state !== null)
-      .map((connection) => {
-        if (!connection.state) throw new Error(`Missing player state for ${connection.id}`);
-        const health = this.game?.health.get(connection.id) ?? connection.state.health;
-        const active = this.game?.activePlayers.get(connection.id);
-        return {
-          id: connection.id,
-          name: connection.state.name,
-          ready: connection.state.ready,
-          isCursed: this.game
-            ? connection.id === this.game.curse.cursedPlayerId
-            : connection.state.isCursed,
-          health,
-          velocity: active?.velocity ?? connection.state.velocity ?? PLAYER_SPEED,
-          acceleration: active?.acceleration ?? PLAYER_ACCELERATION,
-          mods: active ? [...active.mods] : [],
-          respawnVersion: active?.respawnVersion ?? 0,
-          position:
-            health === 0
-              ? null
-              : (this.game?.activePlayers.get(connection.id)?.position ??
-                connection.state.position),
-        };
-      });
+  private getPlayers(excludeId?: string): RoomState["players"] {
+    const players: RoomState["players"] = [];
+    for (const connection of this.getConnections<PlayerState>()) {
+      const state = connection.state;
+      if (connection.id !== excludeId && state)
+        players.push(this.projectPlayer(connection.id, state));
+    }
+    return players;
   }
 
-  private broadcastRoomState(players = this.getPlayers()) {
-    const msg: ServerMessage = {
+  private projectPlayer(id: string, state: PlayerState): RoomState["players"][number] {
+    const health = this.game?.health.get(id) ?? state.health;
+    const active = this.game?.activePlayers.get(id);
+    return {
+      id,
+      name: state.name,
+      ready: state.ready,
+      isCursed: this.game ? id === this.game.curse.cursedPlayerId : state.isCursed,
+      health,
+      velocity: active?.velocity ?? state.velocity ?? PLAYER_SPEED,
+      acceleration: active?.acceleration ?? PLAYER_ACCELERATION,
+      mods: active ? [...active.mods] : [],
+      respawnVersion: active?.respawnVersion ?? 0,
+      position: health === 0 ? null : (active?.position ?? state.position),
+    };
+  }
+
+  private getEnemies(): RoomState["enemies"] {
+    return this.game?.enemies.map((enemy) => ({ ...enemy, mods: [...enemy.mods] })) ?? [];
+  }
+
+  private roomState(players: RoomState["players"], enemies = this.getEnemies()): RoomState {
+    return {
       type: "room_state",
       started: this.game !== null,
       connections: players.length,
       arenaMods: this.game ? [...this.game.arenaMods] : [],
-      enemies: this.game
-        ? this.game.enemies.map((enemy) => ({
-            ...enemy,
-            mods: [...enemy.mods],
-          }))
-        : [],
+      enemies,
       players,
     };
-    this.broadcast(JSON.stringify(msg));
   }
 
-  onConnect(connection: Connection<PlayerState>) {
+  private broadcastRoomState(players = this.getPlayers()) {
+    this.compactFrames = 0;
+    this.broadcast(JSON.stringify(this.roomState(players)));
+  }
+
+  private broadcastGameTick() {
+    const players: RoomState["players"] = [];
+    const compact: Connection<PlayerState>[] = [];
+    const legacy: Connection<PlayerState>[] = [];
+    for (const connection of this.getConnections<PlayerState>()) {
+      const state = connection.state;
+      if (state) players.push(this.projectPlayer(connection.id, state));
+      (state?.compactSnapshots ? compact : legacy).push(connection);
+    }
+    if (compact.length === 0) {
+      this.broadcastRoomState(players);
+      return;
+    }
+    const enemies = this.getEnemies();
+    const tick: ServerMessage = {
+      type: "room_tick",
+      players: players.map(({ name: _name, ready: _ready, ...player }) => player),
+      enemies,
+    };
+    if (legacy.length > 0)
+      this.sendSnapshot(legacy, JSON.stringify(this.roomState(players, enemies)));
+    this.sendSnapshot(compact, JSON.stringify(tick));
+    this.compactFrames++;
+  }
+
+  private sendSnapshot(connections: Connection<PlayerState>[], message: string) {
+    for (const connection of connections) {
+      try {
+        connection.send(message);
+      } catch {
+        connection.close(1011, "Unexpected error");
+      }
+    }
+  }
+
+  onConnect(connection: Connection<PlayerState>, context?: ConnectionContext) {
     const health = this.game ? 0 : PLAYER_DEFAULT_HEALTH;
+    const compactSnapshots =
+      context !== undefined &&
+      new URL(context.request.url).searchParams.get(SNAPSHOT_VERSION_PARAM) ===
+        COMPACT_SNAPSHOT_VERSION;
     connection.setState({
+      ...(compactSnapshots ? { compactSnapshots } : {}),
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       ready: false,
       isCursed: false,
@@ -162,7 +225,7 @@ export class GameRoom extends Server<Env> {
       this.finishGame(connection.id);
       return;
     }
-    this.broadcastRoomState(this.getPlayers(connection.id));
+    this.broadcastRoomState(players);
   }
 
   onMessage(connection: Connection<PlayerState>, message: string | ArrayBuffer) {
@@ -187,7 +250,10 @@ export class GameRoom extends Server<Env> {
     }
 
     if (parsed.data.type === "ping") {
-      const connections = this.getPlayers().length;
+      let connections = 0;
+      for (const player of this.getConnections<PlayerState>()) {
+        if (player.state) connections++;
+      }
       const reply: ServerMessage = { type: "pong", connections };
       connection.send(JSON.stringify(reply));
     } else if (parsed.data.type === "move") {

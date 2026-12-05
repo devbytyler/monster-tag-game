@@ -1,7 +1,7 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ServerMessageSchema, type ServerMessage } from "../shared/protocol";
+import { applyRoomTick, ServerMessageSchema, type ServerMessage } from "../shared/protocol";
 
 class TestClient {
   readonly socket: WebSocket;
@@ -225,5 +225,70 @@ describe("room WebSocket integration", () => {
     });
     expect(state.players.filter((player) => player.health > 0)).toHaveLength(2);
     await Promise.all([rejoined.close(), second.close(), third.close()]);
+  }, 15000);
+
+  it("sends equivalent full and compact states to mixed clients, including a late spectator", async () => {
+    const connect = (id: string, version?: string) => {
+      const client = new TestClient(`${url}?_pk=${id}${version ? `&snapshot=${version}` : ""}`);
+      clients.push(client);
+      return client;
+    };
+    const fullWith = (count: number, started: boolean) => (message: ServerMessage) =>
+      message.type === "room_state" && message.connections === count && message.started === started;
+    const playersById = new Map([
+      ["mixed-one", connect("mixed-one")],
+      ["mixed-two", connect("mixed-two", "2")],
+      ["mixed-three", connect("mixed-three", "unrecognized")],
+      ["mixed-four", connect("mixed-four", "2")],
+    ]);
+    const players = [...playersById.values()];
+    await Promise.all(players.map((client) => client.next(fullWith(4, false))));
+    for (const client of players) client.send({ type: "toggle_ready" });
+    await players[0].next(
+      (message) => message.type === "room_state" && message.players.every((player) => player.ready),
+    );
+    players[0].send({ type: "start" });
+    const starts = await Promise.all(players.map((client) => client.next(fullWith(4, true))));
+    const first = starts[0];
+    if (first.type !== "room_state") throw new Error("Missing initial full snapshot");
+    expect(starts.every((state) => JSON.stringify(state) === JSON.stringify(first))).toBe(true);
+    for (const player of first.players) {
+      const client = playersById.get(player.id);
+      const position = player.position;
+      if (!client || !position) throw new Error("Missing player");
+      client.send({ type: "move", x: position.x < 320 ? -1 : 1, y: position.y < 200 ? -1 : 1 });
+    }
+
+    const live = (message: ServerMessage) =>
+      message.type === "room_tick" || (message.type === "room_state" && message.started);
+    let compactCount = 0;
+    let previous = first;
+    for (let i = 0; i < 10; i++) {
+      const [legacy, compact, unknown, otherCompact] = await Promise.all(
+        players.map((client) => client.next(live)),
+      );
+      expect(legacy.type).toBe("room_state");
+      expect(unknown).toEqual(legacy);
+      expect(otherCompact).toEqual(compact);
+      if (compact.type === "room_tick") {
+        expect(applyRoomTick(previous, compact)).toEqual(legacy);
+        compactCount++;
+      } else {
+        expect(compact).toEqual(legacy);
+      }
+      if (legacy.type !== "room_state") throw new Error("Missing legacy update");
+      previous = legacy;
+    }
+    expect(compactCount).toBeGreaterThan(0);
+    const late = connect("mixed-late", "2");
+    const joined = await late.next(live);
+    if (joined.type !== "room_state") throw new Error("Late spectator did not receive a baseline");
+    expect(joined.connections).toBe(5);
+    expect(joined.players.find((player) => player.id === "mixed-late")).toMatchObject({
+      health: 0,
+      position: null,
+    });
+    expect(await players[1].next(fullWith(5, true))).toEqual(joined);
+    await Promise.all([...players, late].map((client) => client.close()));
   }, 15000);
 });
