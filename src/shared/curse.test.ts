@@ -4,11 +4,11 @@ import { advanceCurse, CURSE_IMMUNITY_SECONDS, type CurseState } from "./curse";
 
 describe("curse transfer", () => {
   const first = { id: "one", position: { x: 100, y: 100 } };
-  const second = { id: "two", position: { x: 100 + PLAYER_RADIUS * 2, y: 100 } };
+  const second = { id: "two", position: { x: 100 + PLAYER_RADIUS * 2 - 2, y: 100 } };
   const initial: CurseState = { cursedPlayerId: first.id, immunity: new Map() };
 
   it("transfers on contact and prevents tagging the previous holder until immunity expires", () => {
-    const distant = { ...second, position: { x: 121, y: 100 } };
+    const distant = { ...second, position: { x: second.position.x + 0.01, y: 100 } };
     expect(advanceCurse(initial, [first, distant], 0.1).cursedPlayerId).toBe("one");
     let state = advanceCurse(initial, [first, second], 0.1);
     expect(state.cursedPlayerId).toBe("two");
@@ -22,7 +22,7 @@ describe("curse transfer", () => {
   });
 
   it("can pass to an eligible third player while previous holders remain immune", () => {
-    const third = { id: "three", position: { x: 140, y: 100 } };
+    const third = { id: "three", position: { x: 100 + (PLAYER_RADIUS * 2 - 2) * 2, y: 100 } };
     let state = advanceCurse(initial, [first, second, third], 0.1);
     expect(state.cursedPlayerId).toBe("two");
     state = advanceCurse(state, [first, second, third], 0.1);

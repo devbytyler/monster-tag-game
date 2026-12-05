@@ -192,7 +192,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
   return (
     <div
-      className={`w-full ${roomState?.started ? "max-w-3xl" : "max-w-md"} space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl`}
+      className={`w-full ${roomState?.started ? "max-w-6xl" : "max-w-md"} space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl`}
     >
       {!roomState?.started && (
         <header className="space-y-2 text-center">

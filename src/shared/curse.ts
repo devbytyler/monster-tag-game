@@ -1,4 +1,4 @@
-import { PLAYER_RADIUS, type PlayerPosition } from "./arena";
+import { circlesCollide, PLAYER_RADIUS, type PlayerPosition } from "./arena";
 
 export const CURSE_IMMUNITY_SECONDS = 1.5;
 
@@ -22,9 +22,7 @@ export function advanceCurse(
 
   const target = players.find((player) => {
     if (player.id === cursed.id || immunity.has(player.id)) return false;
-    const dx = player.position.x - cursed.position.x;
-    const dy = player.position.y - cursed.position.y;
-    return dx * dx + dy * dy <= (PLAYER_RADIUS * 2) ** 2;
+    return circlesCollide(player.position, PLAYER_RADIUS, cursed.position, PLAYER_RADIUS);
   });
   if (!target) return { cursedPlayerId: cursed.id, immunity };
 

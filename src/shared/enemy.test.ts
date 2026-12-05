@@ -27,12 +27,12 @@ describe("enemies", () => {
     ).toEqual(enemy.position);
   });
 
-  it("eliminates every player touching any enemy, regardless of curse", () => {
-    const radius = PLAYER_RADIUS + ENEMY_RADIUS;
+  it("hits players only after two pixels of overlap, regardless of curse", () => {
+    const radius = PLAYER_RADIUS + ENEMY_RADIUS - 2;
     const players = [
       { id: "cursed", position: { x: 100 + radius, y: 100 } },
       { id: "other", position: { x: 100, y: 100 - radius } },
-      { id: "safe", position: { x: 100 + radius + 1, y: 100 } },
+      { id: "safe", position: { x: 100 + radius + 0.01, y: 100 } },
     ];
     expect(advanceEnemies([enemy], players, "cursed", 0).hitIds).toEqual(["cursed", "other"]);
     expect(advanceEnemies([enemy, enemy], players, "cursed", 0).hitIds).toEqual([

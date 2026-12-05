@@ -1,6 +1,12 @@
-import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS, type PlayerPosition } from "./arena";
+import {
+  ARENA_HEIGHT,
+  ARENA_WIDTH,
+  circlesCollide,
+  PLAYER_RADIUS,
+  type PlayerPosition,
+} from "./arena";
 
-export const ENEMY_RADIUS = 12;
+export const ENEMY_RADIUS = 8;
 export const ENEMY_SPEED = 80;
 export const ENEMY_SPAWN = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
 
@@ -34,11 +40,9 @@ export function advanceEnemies(
   });
   const hitIds = players
     .filter((player) =>
-      moved.some((enemy) => {
-        const dx = player.position.x - enemy.position.x;
-        const dy = player.position.y - enemy.position.y;
-        return dx * dx + dy * dy <= (PLAYER_RADIUS + ENEMY_RADIUS) ** 2;
-      }),
+      moved.some((enemy) =>
+        circlesCollide(player.position, PLAYER_RADIUS, enemy.position, ENEMY_RADIUS),
+      ),
     )
     .map((player) => player.id);
   return { enemies: moved, hitIds };

@@ -12,6 +12,8 @@ import {
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
 
+const CANVAS_SCALE = 2;
+
 interface GameCanvasProps {
   snapshot: RefObject<{
     resetVersion: number;
@@ -51,6 +53,7 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
       console.error("Could not initialize the game canvas.");
       return;
     }
+    context.setTransform(CANVAS_SCALE, 0, 0, CANVAS_SCALE, 0, 0);
 
     const keys = new Set<string>();
     let input: MovementInput = { x: 0, y: 0 };
@@ -194,9 +197,9 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
         context.fill();
         if (player.isCursed) {
           context.strokeStyle = "#facc15";
-          context.lineWidth = 3;
+          context.lineWidth = 2;
           context.beginPath();
-          context.arc(position.x, position.y, PLAYER_RADIUS - 1.5, 0, Math.PI * 2);
+          context.arc(position.x, position.y, PLAYER_RADIUS - 1, 0, Math.PI * 2);
           context.stroke();
         }
         for (const enemy of current?.enemies ?? []) {
@@ -226,8 +229,8 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
     <figure className="space-y-2">
       <canvas
         ref={canvasRef}
-        width={ARENA_WIDTH}
-        height={ARENA_HEIGHT}
+        width={ARENA_WIDTH * CANVAS_SCALE}
+        height={ARENA_HEIGHT * CANVAS_SCALE}
         aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, and enemies are purple."
         className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
       >

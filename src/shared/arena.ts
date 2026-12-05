@@ -1,9 +1,11 @@
 export const ARENA_WIDTH = 640;
 export const ARENA_HEIGHT = 400;
-export const PLAYER_RADIUS = 10;
+export const PLAYER_RADIUS = 6.5;
 export const PLAYER_SPEED = 150;
 export const TICK_RATE = 30;
 export const TICK_SECONDS = 1 / TICK_RATE;
+
+const COLLISION_GRACE = 2;
 
 export interface PlayerPosition {
   x: number;
@@ -13,6 +15,18 @@ export interface PlayerPosition {
 export interface MovementInput {
   x: number;
   y: number;
+}
+
+export function circlesCollide(
+  first: PlayerPosition,
+  firstRadius: number,
+  second: PlayerPosition,
+  secondRadius: number,
+): boolean {
+  const dx = first.x - second.x;
+  const dy = first.y - second.y;
+  const distance = Math.max(0, firstRadius + secondRadius - COLLISION_GRACE);
+  return dx * dx + dy * dy <= distance * distance;
 }
 
 export function clampPlayerPosition(position: PlayerPosition): PlayerPosition {

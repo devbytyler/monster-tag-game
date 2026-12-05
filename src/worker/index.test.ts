@@ -530,13 +530,16 @@ describe("worker", () => {
       room.onMessage(first, JSON.stringify({ type: "start" }));
       const firstState = vi.spyOn(first, "setState");
       const secondState = vi.spyOn(second, "setState");
-      vi.advanceTimersByTime(495);
+      vi.advanceTimersByTime(600);
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.resetVersion).toBe(1);
       expect(state.players.map((player) => player.lives)).toEqual([1, 1]);
-      expect(state.players[0].position).toEqual({ x: 10, y: 200 });
-      expect(state.players[1].position).toEqual({ x: 568, y: 352 });
+      expect(state.players[0].position).toEqual({ x: PLAYER_RADIUS, y: 200 });
+      expect(state.players[1].position).toEqual({
+        x: PLAYER_RADIUS + 0.9 * (ARENA_WIDTH - PLAYER_RADIUS * 2),
+        y: PLAYER_RADIUS + 0.9 * (ARENA_HEIGHT - PLAYER_RADIUS * 2),
+      });
       expect(state.enemies[0].position).toEqual(ENEMY_SPAWN);
       expect(state.players[0].isCursed).toBe(true);
       expect(firstState).not.toHaveBeenCalled();
@@ -650,7 +653,7 @@ describe("worker", () => {
         .mockReturnValue(0);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
       const setStates = players.map((player) => vi.spyOn(player, "setState"));
-      vi.advanceTimersByTime(450);
+      vi.advanceTimersByTime(600);
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.enemies[0].position.y).toBeLessThan(168);
