@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
+import { MOD_RADIUS } from "./mod";
 import { PLAYER_RADIUS } from "./player";
+
+const ModSchema = z.object({
+  type: z.literal("velocity"),
+  amount: z.number().finite().nonnegative(),
+  remainingSeconds: z.number().finite().positive().nullable(),
+});
 
 export const PlayerNameSchema = z
   .string()
@@ -48,10 +55,26 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     started: z.boolean(),
     resetVersion: z.number().int().nonnegative(),
     connections: z.number().int().nonnegative(),
+    arenaMods: z.array(
+      ModSchema.extend({
+        id: z.string().min(1),
+        position: z.object({
+          x: z
+            .number()
+            .min(MOD_RADIUS)
+            .max(ARENA_WIDTH - MOD_RADIUS),
+          y: z
+            .number()
+            .min(MOD_RADIUS)
+            .max(ARENA_HEIGHT - MOD_RADIUS),
+        }),
+      }),
+    ),
     enemies: z.array(
       z.object({
         id: z.string().min(1),
         velocity: z.number().finite().nonnegative(),
+        mods: z.array(ModSchema),
         position: z.object({
           x: z
             .number()
@@ -72,6 +95,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
         isCursed: z.boolean(),
         lives: z.number().int().nonnegative(),
         velocity: z.number().finite().nonnegative(),
+        mods: z.array(ModSchema),
         position: z
           .object({
             x: z

@@ -3,7 +3,7 @@ import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPEED } from "./enemy";
 import { PLAYER_RADIUS } from "./player";
 
 describe("enemies", () => {
-  const enemy = { id: "enemy", velocity: ENEMY_SPEED, position: { x: 100, y: 100 } };
+  const enemy = { id: "enemy", velocity: ENEMY_SPEED, position: { x: 100, y: 100 }, mods: [] };
 
   it("chases the cursed player at a fixed speed and does not overshoot", () => {
     const players = [
@@ -41,5 +41,26 @@ describe("enemies", () => {
       "cursed",
       "other",
     ]);
+  });
+
+  it("uses each mod only for its remaining duration without changing the pursuit target", () => {
+    const boosted = {
+      ...enemy,
+      mods: [
+        { type: "velocity" as const, amount: 50, remainingSeconds: 0.5 },
+        { type: "velocity" as const, amount: 20, remainingSeconds: null },
+      ],
+    };
+    const result = advanceEnemies(
+      [boosted],
+      [{ id: "cursed", position: { x: 300, y: 100 } }],
+      "cursed",
+      1,
+    );
+    expect(result.enemies[0].position).toEqual({ x: 153, y: 100 });
+    expect(result.enemies[0].mods).toEqual([
+      { type: "velocity", amount: 20, remainingSeconds: null },
+    ]);
+    expect(boosted.mods).toHaveLength(2);
   });
 });

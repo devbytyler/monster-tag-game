@@ -100,6 +100,15 @@ describe("room WebSocket integration", () => {
     ).toBe(true);
     if (started.type !== "room_state") throw new Error("Missing started state");
     expect(started.players.filter((player) => player.isCursed)).toHaveLength(1);
+    expect(started.arenaMods).toHaveLength(5);
+    expect(started.arenaMods[0]).toEqual({
+      id: expect.any(String),
+      position: { x: expect.any(Number), y: expect.any(Number) },
+      type: "velocity",
+      amount: 50,
+      remainingSeconds: 10,
+    });
+    expect(started.players.every((player) => player.mods.length === 0)).toBe(true);
     const firstSpawn = started.players.find((player) => player.id === "one")?.position;
     const secondSpawn = started.players.find((player) => player.id === "two")?.position;
     if (!firstSpawn || !secondSpawn) throw new Error("Missing spawn positions");
@@ -142,6 +151,7 @@ describe("room WebSocket integration", () => {
     );
     if (remaining.type !== "room_state") throw new Error("Missing lobby state");
     expect(remaining.players.every((player) => !player.ready && player.lives === 1)).toBe(true);
+    expect(remaining.arenaMods).toEqual([]);
     second.send({ type: "toggle_ready" });
     late.send({ type: "toggle_ready" });
     await second.next(

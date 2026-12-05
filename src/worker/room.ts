@@ -2,6 +2,7 @@ import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
 import { PLAYER_DEFAULT_LIVES, PLAYER_SPEED, type MovementInput } from "../shared/player";
+import { modifiedVelocity } from "../shared/mod";
 import {
   advanceGame,
   createGame,
@@ -93,6 +94,7 @@ export class GameRoom extends Server<Env> {
       .map((connection) => {
         if (!connection.state) throw new Error(`Missing player state for ${connection.id}`);
         const lives = this.game?.lives.get(connection.id) ?? connection.state.lives;
+        const active = this.game?.activePlayers.get(connection.id);
         return {
           id: connection.id,
           name: connection.state.name,
@@ -101,10 +103,11 @@ export class GameRoom extends Server<Env> {
             ? connection.id === this.game.curse.cursedPlayerId
             : connection.state.isCursed,
           lives,
-          velocity:
-            this.game?.activePlayers.get(connection.id)?.velocity ??
-            connection.state.velocity ??
-            PLAYER_SPEED,
+          velocity: modifiedVelocity(
+            active?.velocity ?? connection.state.velocity ?? PLAYER_SPEED,
+            active?.mods ?? [],
+          ),
+          mods: active ? [...active.mods] : [],
           position:
             lives === 0
               ? null
@@ -120,7 +123,14 @@ export class GameRoom extends Server<Env> {
       started: this.game !== null,
       resetVersion: this.game?.resetVersion ?? 0,
       connections: players.length,
-      enemies: this.game ? [...this.game.enemies] : [],
+      arenaMods: this.game ? [...this.game.arenaMods] : [],
+      enemies: this.game
+        ? this.game.enemies.map((enemy) => ({
+            ...enemy,
+            velocity: modifiedVelocity(enemy.velocity, enemy.mods),
+            mods: [...enemy.mods],
+          }))
+        : [],
       players,
     };
     this.broadcast(JSON.stringify(msg));

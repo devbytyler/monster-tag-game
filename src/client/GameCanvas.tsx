@@ -8,6 +8,7 @@ import {
 } from "../shared/player";
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
+import { MOD_RADIUS, type ArenaMod } from "../shared/mod";
 
 const CANVAS_SCALE = 2;
 
@@ -22,6 +23,7 @@ interface GameCanvasProps {
       position: Position | null;
     }[];
     enemies: readonly Enemy[];
+    arenaMods: readonly ArenaMod[];
   } | null>;
   currentPlayerId: string;
   enabled: boolean;
@@ -189,6 +191,17 @@ export function GameCanvas({
         correction = { x: correction.x * (1 - factor), y: correction.y * (1 - factor) };
       }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+      for (const mod of current?.arenaMods ?? []) {
+        context.beginPath();
+        context.arc(mod.position.x, mod.position.y, MOD_RADIUS, 0, Math.PI * 2);
+        context.fillStyle = "#34d399";
+        context.fill();
+        context.fillStyle = "#052e16";
+        context.font = "bold 9px sans-serif";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.fillText("+", mod.position.x, mod.position.y);
+      }
       for (const player of current?.players ?? []) {
         if (player.lives === 0) continue;
         const remote = remotes.get(player.id);
@@ -235,7 +248,7 @@ export function GameCanvas({
         ref={canvasRef}
         width={ARENA_WIDTH * CANVAS_SCALE}
         height={ARENA_HEIGHT * CANVAS_SCALE}
-        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, and enemies are purple."
+        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, enemies are purple, and velocity pickups are green."
         className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
       >
         Your browser does not support the game canvas.
@@ -247,7 +260,8 @@ export function GameCanvas({
           <>
             Move with WASD or the arrow keys. Gold ring means cursed. After passing it, you are
             immune for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue. Avoid
-            the purple enemy: it chases the cursed player but eliminates anyone it touches.
+            the purple enemy: it chases the cursed player but eliminates anyone it touches. Collect
+            green pickups for a temporary speed boost.
           </>
         )}
       </figcaption>

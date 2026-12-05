@@ -7,14 +7,14 @@ A real-time multiplayer arena tag & survival web game.
 - **Don't stay cursed:** One player becomes **Cursed**, while monsters hunt whoever holds the curse.
 - **Pass the curse:** Tag another player to pass the curse (with a brief tag-back immunity window).
 - **Survive:** Get caught by the monster and you're eliminated. Last survivor wins!
-- **Monsters & Powerups:** The planned roster includes classic archetypes from the original (**Basic, Jumper, Glutton, Ghost, Possessor, Speed Demon, XLR8R, Hook**), more horror monsters, and arena powerups (**Speed**, **Size**, **Trap**, **Forcefield**).
+- **Monsters & Powerups:** The planned roster includes classic archetypes from the original (**Basic, Jumper, Glutton, Ghost, Possessor, Speed Demon, XLR8R, Hook**), more horror monsters, and additional arena powerups (**Size**, **Trap**, **Forcefield**).
 
 ## Tech Stack
 
 - **UI & Lobby (`src/client/`):** React 19, TypeScript, Vite, Tailwind CSS
 - **Arena Renderer:** HTML5 Canvas 2D running outside React's render cycle
 - **Multiplayer Backend (`src/worker/`):** Cloudflare Workers, Hono, and SQLite-backed Durable Objects via `partyserver` (with `partysocket` on the client)
-- **Shared Code (`src/shared/`):** Arena geometry, player and enemy mechanics, deterministic match simulation, and message schemas
+- **Shared Code (`src/shared/`):** Arena geometry, shared character stats and mods, player and enemy mechanics, deterministic match simulation, and message schemas
 - **Audio & Stats (planned):** Howler.js for SFX/music; Durable Object SQLite / Cloudflare D1 for team leaderboards
 
 ## Project Structure
@@ -40,9 +40,10 @@ Each player receives a random adjective-animal name on connection, which they ca
 If the connection drops, room controls are disabled and the last snapshot may be stale. You can return to the room from the game and leave the room.
 Starting shows a dot for each player at a server-assigned random position and randomly curses one player, marked with a gold ring. Touch another player to pass the curse; the previous holder is immune to receiving it for 1.5 seconds. A purple enemy chases the cursed player and costs anyone it touches one life. Players start with one life and spectate when it reaches zero; if the cursed player is eliminated or leaves, another surviving player is chosen. If a player survives a hit, surviving players and enemies reset their positions. Move with WASD or the arrow keys. The server simulates movement, enemy pursuit and collisions; the canvas predicts your movement and interpolates other entities. The debug view collapses but remains available to open. The curse currently has no effect on speed.
 Leaving the game forfeits immediately but keeps you in the room as a spectator; spectators can switch freely between the arena and room. In multiplayer, the last survivor wins, or there is no winner if everyone is eliminated at once. A solo game ends without a winner when the player is eliminated or forfeits. At game over, players viewing the arena see the result and choose when to return to the room; spectators already in the room stay there. Everyone must ready up again before starting another game.
-Each player and enemy has a server-controlled `velocity` (speed in arena pixels per second), currently fixed at 150 and 8 respectively.
+Each player and enemy has a server-controlled base `velocity` (speed in arena pixels per second), currently 150 and 8 respectively.
+Five green velocity pickups are scattered across the arena at the start of each game. Players and monsters can collect them; each grants +50 velocity for 10 seconds. Multiple boosts stack and expire independently. Pickups are removed when collected and do not respawn during the game; monsters do not seek them out.
 Curse transfers and enemy hits require two arena pixels of overlap, giving players a little collision grace.
-Idle lobbies can hibernate with connected sockets. The simulation loop stops when the game ends or everyone leaves. If the object restarts unexpectedly during play, it restores the started state, spawn positions, and enemy, but not current positions, remaining lives from enemy hits, curse transfers, or immunity; this is not match persistence or player resumption.
+Idle lobbies can hibernate with connected sockets. The simulation loop stops when the game ends or everyone leaves. If the object restarts unexpectedly during play, it restores the started state, spawn positions, and enemy, but not current positions, remaining lives from enemy hits, curse transfers, immunity, or mods; pickups are scattered anew. This is not match persistence or player resumption.
 
 ### Useful Scripts
 

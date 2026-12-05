@@ -15,6 +15,7 @@ import app from "./index";
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../shared/arena";
 import { PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
 import { ENEMY_RADIUS, ENEMY_SPAWN, ENEMY_SPEED } from "../shared/enemy";
+import { createArenaMods } from "../shared/mod";
 import { ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
 
@@ -87,6 +88,7 @@ describe("worker", () => {
           started: false,
           resetVersion: 0,
           connections: 1,
+          arenaMods: [],
           enemies: [],
           players: [
             {
@@ -96,6 +98,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
           ],
@@ -112,6 +115,7 @@ describe("worker", () => {
           started: false,
           resetVersion: 0,
           connections: 2,
+          arenaMods: [],
           enemies: [],
           players: [
             {
@@ -121,6 +125,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
             {
@@ -130,6 +135,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
           ],
@@ -159,6 +165,7 @@ describe("worker", () => {
           started: false,
           resetVersion: 0,
           connections: 2,
+          arenaMods: [],
           enemies: [],
           players: [
             {
@@ -168,6 +175,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
             {
@@ -177,6 +185,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
           ],
@@ -197,6 +206,7 @@ describe("worker", () => {
           started: false,
           resetVersion: 0,
           connections: 2,
+          arenaMods: [],
           enemies: [],
           players: [
             {
@@ -206,6 +216,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
             {
@@ -215,6 +226,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
           ],
@@ -269,7 +281,8 @@ describe("worker", () => {
           started: true,
           resetVersion: 0,
           connections: 2,
-          enemies: [{ id: "enemy-1", velocity: ENEMY_SPEED, position: ENEMY_SPAWN }],
+          arenaMods: createArenaMods(() => 0),
+          enemies: [{ id: "enemy-1", velocity: ENEMY_SPEED, position: ENEMY_SPAWN, mods: [] }],
           players: [
             {
               id: "one",
@@ -278,6 +291,7 @@ describe("worker", () => {
               isCursed: true,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: firstPosition,
             },
             {
@@ -287,6 +301,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: secondPosition,
             },
           ],
@@ -349,6 +364,7 @@ describe("worker", () => {
           started: false,
           resetVersion: 0,
           connections: 1,
+          arenaMods: [],
           enemies: [],
           players: [
             {
@@ -358,6 +374,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
           ],
@@ -372,6 +389,7 @@ describe("worker", () => {
           started: false,
           resetVersion: 0,
           connections: 0,
+          arenaMods: [],
           enemies: [],
           players: [],
         }),
@@ -384,6 +402,7 @@ describe("worker", () => {
           started: false,
           resetVersion: 0,
           connections: 1,
+          arenaMods: [],
           enemies: [],
           players: [
             {
@@ -393,6 +412,7 @@ describe("worker", () => {
               isCursed: false,
               lives: 1,
               velocity: PLAYER_SPEED,
+              mods: [],
               position: null,
             },
           ],
@@ -431,7 +451,7 @@ describe("worker", () => {
       expect(moved.players[0].position.x).toBeCloseTo(spawn.x + 6);
       expect(moved.players[0].position.y).toBe(spawn.y);
       expect(moved.players[0].velocity).toBe(60);
-      expect(moved.enemies[0].velocity).toBe(ENEMY_SPEED);
+      expect(moved.enemies[0].velocity).toBe(ENEMY_SPEED + 50);
       expect(player.state?.position).toEqual(spawn);
       expect(setState).toHaveBeenCalledTimes(writesAtStart);
 
@@ -572,18 +592,20 @@ describe("worker", () => {
       }
       if (!first.state) throw new Error("Missing player state");
       first.setState({ ...first.state, lives: 2 });
-      vi.spyOn(Math, "random")
+      const random = vi
+        .spyOn(Math, "random")
         .mockReturnValueOnce(0)
         .mockReturnValueOnce(0.5)
         .mockReturnValueOnce(0.5)
         .mockReturnValueOnce(0)
         .mockReturnValueOnce(0)
-        .mockReturnValueOnce(0)
-        .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(0.9)
-        .mockReturnValueOnce(0.9)
         .mockReturnValue(0);
       room.onMessage(first, JSON.stringify({ type: "start" }));
+      random
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.9)
+        .mockReturnValueOnce(0.9);
       const firstState = vi.spyOn(first, "setState");
       const secondState = vi.spyOn(second, "setState");
       if (!first.state?.position) throw new Error("Missing spawn position");
@@ -615,6 +637,52 @@ describe("worker", () => {
       room.onClose(second);
       connections.mockReturnValue([first]);
       room.onClose(first);
+    });
+
+    it("broadcasts pickup collection and expiration even when the player stops", () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0 }));
+      vi.advanceTimersByTime(150);
+      room.onMessage(player, JSON.stringify({ type: "move", x: 0, y: 0 }));
+      let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.arenaMods).toHaveLength(4);
+      expect(state.players[0].velocity).toBe(PLAYER_SPEED + 50);
+      expect(state.players[0].mods).toHaveLength(1);
+      vi.advanceTimersByTime(10100);
+      state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.started).toBe(true);
+      expect(state.players[0].velocity).toBe(PLAYER_SPEED);
+      expect(state.players[0].mods).toEqual([]);
+      room.onClose(player);
+    });
+
+    it("broadcasts monster pickups and their effective velocity", () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      vi.advanceTimersByTime(35);
+      const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.arenaMods).toHaveLength(4);
+      expect(state.enemies[0].velocity).toBe(ENEMY_SPEED + 50);
+      expect(state.enemies[0].mods).toHaveLength(1);
+      room.onClose(player);
     });
 
     it("selects from all players and keeps the curse when an uncursed player leaves", () => {

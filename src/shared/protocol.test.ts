@@ -35,6 +35,7 @@ describe("protocol schemas", () => {
       started: false,
       resetVersion: 0,
       connections: 2,
+      arenaMods: [],
       enemies: [],
       players: [
         {
@@ -44,6 +45,7 @@ describe("protocol schemas", () => {
           isCursed: false,
           lives: 1,
           velocity: 150,
+          mods: [],
           position: null,
         },
         {
@@ -53,6 +55,7 @@ describe("protocol schemas", () => {
           isCursed: false,
           lives: 1,
           velocity: 150,
+          mods: [],
           position: null,
         },
       ],
@@ -75,6 +78,7 @@ describe("protocol schemas", () => {
             isCursed: false,
             lives: 1,
             velocity: 150,
+            mods: [],
             position: null,
           },
         ],
@@ -92,6 +96,7 @@ describe("protocol schemas", () => {
             isCursed: true,
             lives: 1,
             velocity: 150,
+            mods: [],
             position: { x: -1, y: 20 },
           },
         ],
@@ -107,14 +112,16 @@ describe("protocol schemas", () => {
       isCursed: true,
       lives: 1,
       velocity: 0,
+      mods: [],
       position: { x: 50, y: 50 },
     };
-    const enemy = { id: "enemy", velocity: 80, position: { x: 100, y: 100 } };
+    const enemy = { id: "enemy", velocity: 80, position: { x: 100, y: 100 }, mods: [] };
     const state = {
       type: "room_state",
       started: true,
       resetVersion: 0,
       connections: 1,
+      arenaMods: [],
       players: [player],
       enemies: [enemy],
     };
@@ -143,6 +150,7 @@ describe("protocol schemas", () => {
       isCursed: false,
       lives: 1,
       velocity: 150,
+      mods: [],
       position: { x: 50, y: 50 },
     };
     const state = {
@@ -150,6 +158,7 @@ describe("protocol schemas", () => {
       started: true,
       resetVersion: 0,
       connections: 1,
+      arenaMods: [],
       players: [player],
       enemies: [],
     };
@@ -163,6 +172,43 @@ describe("protocol schemas", () => {
         ServerMessageSchema.safeParse({ ...state, players: [{ ...player, lives }] }).success,
       ).toBe(false);
     }
+  });
+
+  it("validates arena pickups and temporary or permanent player mods", () => {
+    const mod = { type: "velocity", amount: 50, remainingSeconds: 10 };
+    const state = {
+      type: "room_state",
+      started: true,
+      resetVersion: 0,
+      connections: 1,
+      arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, ...mod }],
+      enemies: [],
+      players: [
+        {
+          id: "one",
+          name: "Alice",
+          ready: true,
+          isCursed: true,
+          lives: 1,
+          velocity: 200,
+          position: { x: 50, y: 50 },
+          mods: [mod, { ...mod, remainingSeconds: null }],
+        },
+      ],
+    };
+    expect(ServerMessageSchema.parse(state)).toEqual(state);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ ...state.arenaMods[0], remainingSeconds: -1 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, mod }],
+      }).success,
+    ).toBe(false);
   });
 
   it("allows starting only with at least one player and everyone ready", () => {
