@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
 import { advanceEnemies, ENEMY_RADIUS } from "./enemy";
 import { PLAYER_RADIUS } from "./player";
+import { ServerMessageSchema } from "./protocol";
 
 describe("enemies", () => {
   const enemy = {
@@ -82,5 +84,53 @@ describe("enemies", () => {
     ).enemies[0];
     expect(reached.position.x).toBe(110);
     expect(reached.velocity).toBeCloseTo(20 + 10 * Math.log(1.1));
+  });
+
+  it("stays inside every wall and corner while pursuing a player at the edge", () => {
+    const positions = [
+      { x: PLAYER_RADIUS, y: 200 },
+      { x: ARENA_WIDTH - PLAYER_RADIUS, y: 200 },
+      { x: 320, y: PLAYER_RADIUS },
+      { x: 320, y: ARENA_HEIGHT - PLAYER_RADIUS },
+      { x: PLAYER_RADIUS, y: PLAYER_RADIUS },
+      { x: ARENA_WIDTH - PLAYER_RADIUS, y: PLAYER_RADIUS },
+      { x: PLAYER_RADIUS, y: ARENA_HEIGHT - PLAYER_RADIUS },
+      { x: ARENA_WIDTH - PLAYER_RADIUS, y: ARENA_HEIGHT - PLAYER_RADIUS },
+    ];
+    for (const position of positions) {
+      const target = [{ id: "cursed", position }];
+      const start = { ...enemy, acceleration: 1.1, position: { x: 320, y: 200 } };
+      const arrived = advanceEnemies([start], target, "cursed", 100);
+      const bounded = {
+        x: Math.max(ENEMY_RADIUS, Math.min(ARENA_WIDTH - ENEMY_RADIUS, position.x)),
+        y: Math.max(ENEMY_RADIUS, Math.min(ARENA_HEIGHT - ENEMY_RADIUS, position.y)),
+      };
+      expect(arrived.enemies[0].position.x).toBeCloseTo(bounded.x);
+      expect(arrived.enemies[0].position.y).toBeCloseTo(bounded.y);
+      expect(arrived.hitIds).toEqual(["cursed"]);
+      const stopped = advanceEnemies(arrived.enemies, target, "cursed", 1);
+      expect(stopped.enemies[0].velocity).toBeCloseTo(arrived.enemies[0].velocity);
+      expect(
+        ServerMessageSchema.safeParse({
+          type: "room_state",
+          started: true,
+          connections: 0,
+          arenaMods: [],
+          players: [],
+          enemies: stopped.enemies,
+        }).success,
+      ).toBe(true);
+    }
+  });
+
+  it("resumes pursuit along a wall after reaching its boundary", () => {
+    const atWall = { ...enemy, position: { x: ENEMY_RADIUS, y: 200 } };
+    const result = advanceEnemies(
+      [atWall],
+      [{ id: "cursed", position: { x: PLAYER_RADIUS, y: 100 } }],
+      "cursed",
+      0.1,
+    );
+    expect(result.enemies[0].position).toEqual({ x: ENEMY_RADIUS, y: 190 });
   });
 });

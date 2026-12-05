@@ -12,6 +12,19 @@ export interface Character extends CharacterStats {
   mods: readonly ActiveMod[];
 }
 
+function addToStat<T extends Character>(character: T, stat: ModStat, amount: number): T {
+  const value = character[stat];
+  if (value === undefined) throw new Error(`Character is missing mod stat ${stat}.`);
+  const next = value + amount;
+  if (!Number.isFinite(next) || (stat === "acceleration" && next < 1 - 1e-12)) {
+    throw new Error(`Invalid ${stat} after applying mod.`);
+  }
+  return {
+    ...character,
+    [stat]: stat === "acceleration" && next < 1 ? 1 : next,
+  };
+}
+
 export function advanceCharacterMods<T extends Character>(character: T, dt: number): T {
   let updated = character;
   const mods: ActiveMod[] = [];
@@ -22,13 +35,7 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
       continue;
     }
     if (mod.amount === null) continue;
-    const value = updated[mod.stat];
-    if (value === undefined) throw new Error(`Character is missing mod stat ${mod.stat}.`);
-    const next = value - mod.amount;
-    updated = {
-      ...updated,
-      [mod.stat]: mod.stat === "acceleration" && next < 1 && next > 1 - 1e-12 ? 1 : next,
-    };
+    updated = addToStat(updated, mod.stat, -mod.amount);
   }
   return { ...updated, mods };
 }
@@ -36,17 +43,10 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
 export function addCharacterMod<T extends Character>(character: T, mod: Mod): T {
   const value = character[mod.stat];
   if (value === undefined) return character;
-  const next = mod.amount === null ? value : value + mod.amount;
-  if (
-    !Number.isFinite(next) ||
-    (mod.stat === "velocity" && next < 0) ||
-    (mod.stat === "acceleration" && next < 1)
-  ) {
-    throw new Error(`Invalid ${mod.stat} after applying mod ${mod.type}.`);
-  }
-  if (mod.time === null) return { ...character, [mod.stat]: next };
+  const updated = mod.amount === null ? character : addToStat(character, mod.stat, mod.amount);
+  if (mod.time === null) return updated;
   const existing = character.mods.find((active) => active.type === mod.type);
-  if (!existing) return { ...character, [mod.stat]: next, mods: [...character.mods, { ...mod }] };
+  if (!existing) return { ...updated, mods: [...character.mods, { ...mod }] };
   if (existing.stat !== mod.stat || (existing.amount === null) !== (mod.amount === null)) {
     throw new Error(`Conflicting mod type ${mod.type}.`);
   }
@@ -58,8 +58,7 @@ export function addCharacterMod<T extends Character>(character: T, mod: Mod): T 
   }
   const merged: ActiveMod = { type: mod.type, stat: mod.stat, amount, time };
   return {
-    ...character,
-    [mod.stat]: next,
+    ...updated,
     mods: character.mods.map((active) => (active === existing ? merged : active)),
   };
 }

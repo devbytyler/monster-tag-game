@@ -94,6 +94,7 @@ describe("mods", () => {
       amount: 50,
       time: 10,
     });
+
     const elapsed = advanceCharacterMods(first, 3);
     const stacked = addCharacterMod(elapsed, {
       type: "haste",
@@ -112,6 +113,44 @@ describe("mods", () => {
     });
     expect(slowed.velocity).toBe(80);
     expect(advanceCharacterMods(slowed, 5).velocity).toBe(100);
+  });
+
+  it("applies drag and haste independently even when drag exceeds velocity", () => {
+    const player = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 1, mods: [] };
+    const haste: Mod = { type: "haste", stat: "velocity", amount: 50, time: 3 };
+    const drag: Mod = { type: "drag", stat: "velocity", amount: -50, time: 6 };
+    const combined = addCharacterMod(addCharacterMod(player, drag), haste);
+    expect(combined.velocity).toBe(30);
+    expect(combined.mods).toHaveLength(2);
+    const hasteExpired = advanceCharacterMods(combined, 3);
+    expect(hasteExpired).toMatchObject({
+      velocity: -20,
+      mods: [{ ...drag, time: 3 }],
+    });
+    const boosted = addCharacterMod(hasteExpired, { ...haste, time: 1 });
+    expect(boosted.velocity).toBe(30);
+    const fullyExpired = advanceCharacterMods(hasteExpired, 3);
+    expect(fullyExpired.velocity).toBe(30);
+    const otherOrder = addCharacterMod(addCharacterMod(player, haste), { ...drag, time: 1 });
+    const dragExpired = advanceCharacterMods(otherOrder, 1);
+    expect(dragExpired.velocity).toBe(80);
+    expect(advanceCharacterMods(dragExpired, 2).velocity).toBe(30);
+  });
+
+  it("stacks drag without moving backwards and restores speed after expiration", () => {
+    const enemy = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 1.1, mods: [] };
+    const drag: Mod = { type: "drag", stat: "velocity", amount: -50, time: 10 };
+    const stacked = addCharacterMod(addCharacterMod(enemy, drag), drag);
+    expect(stacked).toMatchObject({
+      velocity: -70,
+      mods: [{ ...drag, amount: -100, time: 20 }],
+    });
+    const stopped = advanceCharacterMotion(stacked, 19, 1000);
+    expect(stopped.distance).toBe(0);
+    expect(stopped.character.velocity).toBe(-70);
+    const resumed = advanceCharacterMotion(stopped.character, 2, 1000);
+    expect(resumed.character.velocity).toBeCloseTo(33);
+    expect(resumed.distance).toBeCloseTo(3 / Math.log(1.1));
   });
 
   it("stacks locks by duration and applies permanent additions without recording them", () => {

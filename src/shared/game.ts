@@ -45,6 +45,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
     { type: "haste", stat: "velocity", amount: 50, time: 10 },
     { type: "life", stat: "health", amount: 1, time: null },
     { type: "shield", stat: "health", amount: null, time: 10 },
+    { type: "drag", stat: "velocity", amount: -50, time: 10 },
   ],
 };
 

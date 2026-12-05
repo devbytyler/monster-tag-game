@@ -13,7 +13,7 @@ vi.mock("partyserver", () => ({
 
 import app from "./index";
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../shared/arena";
-import { PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
+import { advancePlayer, PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
 import { ENEMY_RADIUS, ENEMY_SPAWN } from "../shared/enemy";
 import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
@@ -725,7 +725,7 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       vi.spyOn(Math, "random")
         .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(0.755)
+        .mockReturnValueOnce(0.645)
         .mockReturnValueOnce(0.5)
         .mockReturnValue(0.5);
       room.onMessage(player, JSON.stringify({ type: "start" }));
@@ -742,6 +742,39 @@ describe("worker", () => {
       expect(lobby.started).toBe(false);
       expect(lobby.players[0].health).toBe(1);
       expect(lobby.players[0].mods).toEqual([]);
+      room.onClose(player);
+    });
+
+    it("broadcasts signed velocity for correct client-side prediction", () => {
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      if (!player.state) throw new Error("Missing player state");
+      player.setState({ ...player.state, velocity: 30 });
+      const drag = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5).find(
+        (mod) => mod.type === "drag",
+      );
+      if (!drag) throw new Error("Missing drag pickup");
+      const spawnRandom = (drag.position.x - PLAYER_RADIUS) / (ARENA_WIDTH - 2 * PLAYER_RADIUS);
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(spawnRandom)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValue(0.5);
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      vi.advanceTimersByTime(35);
+      const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (state.type !== "room_state" || !state.players[0].position)
+        throw new Error("Missing player snapshot");
+      const snapshot = { ...state.players[0], position: state.players[0].position };
+      expect(snapshot.velocity).toBe(-20);
+      const predicted = advancePlayer(snapshot, { x: -1, y: 0 }, 10.1);
+      expect(predicted.velocity).toBe(30);
+      expect(predicted.position.x).toBeCloseTo(snapshot.position.x - 3);
       room.onClose(player);
     });
 

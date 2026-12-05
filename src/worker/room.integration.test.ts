@@ -100,7 +100,7 @@ describe("room WebSocket integration", () => {
     ).toBe(true);
     if (started.type !== "room_state") throw new Error("Missing started state");
     expect(started.players.filter((player) => player.isCursed)).toHaveLength(1);
-    expect(started.arenaMods).toHaveLength(6);
+    expect(started.arenaMods).toHaveLength(7);
     expect(started.arenaMods[0]).toEqual({
       id: expect.any(String),
       position: { x: expect.any(Number), y: expect.any(Number) },

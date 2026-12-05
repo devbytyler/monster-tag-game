@@ -67,9 +67,35 @@ describe("game simulation", () => {
       ...DEFAULT_GAME_CONFIG,
       mods,
     });
+
     expect(
       game.arenaMods.map(({ type, stat, amount, time }) => ({ type, stat, amount, time })),
     ).toEqual(mods);
+  });
+
+  it("collects drag and haste as independent mods and restores velocity as each expires", () => {
+    const initial = playersAt([["one", 100, 100]]);
+    const pickup = (id: string, type: string, amount: number, time: number) => ({
+      id,
+      type,
+      stat: "velocity" as const,
+      amount,
+      time,
+      position: { x: 100, y: 100 },
+    });
+    const collected = advanceGame(
+      { ...initial, arenaMods: [pickup("drag", "drag", -50, 10), pickup("haste", "haste", 50, 5)] },
+      new Map(),
+      0,
+      random,
+    ).state;
+    expect(collected.activePlayers.get("one")?.velocity).toBe(10);
+    expect(collected.activePlayers.get("one")?.mods).toHaveLength(2);
+    const slower = advanceGame(collected, new Map(), 5, random).state;
+    expect(slower.activePlayers.get("one")?.velocity).toBe(-40);
+    const restored = advanceGame(slower, new Map(), 5, random).state;
+    expect(restored.activePlayers.get("one")?.velocity).toBe(10);
+    expect(restored.activePlayers.get("one")?.mods).toEqual([]);
   });
 
   it("uses each configured enemy's velocity in new and restored games", () => {

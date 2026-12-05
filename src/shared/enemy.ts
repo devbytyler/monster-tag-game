@@ -17,16 +17,29 @@ export function advanceEnemies(
 ): { enemies: Enemy[]; hitIds: string[] } {
   const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
-    const dx = target ? target.position.x - enemy.position.x : 0;
-    const dy = target ? target.position.y - enemy.position.y : 0;
+    const targetX = target
+      ? Math.max(ENEMY_RADIUS, Math.min(ARENA_WIDTH - ENEMY_RADIUS, target.position.x))
+      : enemy.position.x;
+    const targetY = target
+      ? Math.max(ENEMY_RADIUS, Math.min(ARENA_HEIGHT - ENEMY_RADIUS, target.position.y))
+      : enemy.position.y;
+    const dx = targetX - enemy.position.x;
+    const dy = targetY - enemy.position.y;
     const distance = Math.hypot(dx, dy);
     const { character, distance: step } = advanceCharacterMotion(enemy, dt, distance);
     if (distance === 0) return character;
+    if (step === distance) return { ...character, position: { x: targetX, y: targetY } };
     return {
       ...character,
       position: {
-        x: enemy.position.x + (dx / distance) * step,
-        y: enemy.position.y + (dy / distance) * step,
+        x: Math.max(
+          ENEMY_RADIUS,
+          Math.min(ARENA_WIDTH - ENEMY_RADIUS, enemy.position.x + (dx / distance) * step),
+        ),
+        y: Math.max(
+          ENEMY_RADIUS,
+          Math.min(ARENA_HEIGHT - ENEMY_RADIUS, enemy.position.y + (dy / distance) * step),
+        ),
       },
     };
   });

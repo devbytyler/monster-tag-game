@@ -30,7 +30,7 @@ export function movePlayer(
 ): Position {
   const magnitude = Math.hypot(input.x, input.y);
   if (magnitude === 0) return position;
-  const distance = velocity * dt;
+  const distance = Math.max(0, velocity) * dt;
   return clampPlayerPosition({
     x: position.x + (input.x / magnitude) * distance,
     y: position.y + (input.y / magnitude) * distance,

@@ -37,6 +37,7 @@ describe("player spawn positions", () => {
       expect(second.y).toBeCloseTo(combined.y);
       expect(movePlayer(start, { x: 0, y: 0 }, PLAYER_SPEED, 1)).toEqual(start);
       expect(movePlayer(start, { x: 1, y: 0 }, 0, 1)).toEqual(start);
+      expect(movePlayer(start, { x: 1, y: 0 }, -20, 1)).toEqual(start);
       expect(movePlayer(start, { x: 1, y: 0 }, 40, 0.5)).toEqual({ x: 340, y: 200 });
     });
 

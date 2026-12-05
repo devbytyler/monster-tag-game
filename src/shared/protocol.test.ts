@@ -111,7 +111,7 @@ describe("protocol schemas", () => {
     ).toBe(false);
   });
 
-  it("requires nonnegative finite velocity for players and enemies", () => {
+  it("accepts signed finite velocity for players and enemies", () => {
     const player = {
       id: "one",
       name: "Alice",
@@ -140,7 +140,13 @@ describe("protocol schemas", () => {
       enemies: [enemy],
     };
     expect(ServerMessageSchema.safeParse(state).success).toBe(true);
-    for (const velocity of [-1, Infinity, NaN]) {
+    const slowed = {
+      ...state,
+      players: [{ ...player, velocity: -25 }],
+      enemies: [{ ...enemy, velocity: -10 }],
+    };
+    expect(ServerMessageSchema.parse(slowed)).toEqual(slowed);
+    for (const velocity of [Infinity, NaN]) {
       expect(
         ServerMessageSchema.safeParse({ ...state, players: [{ ...player, velocity }] }).success,
       ).toBe(false);
