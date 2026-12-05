@@ -1,15 +1,24 @@
 import { z } from "zod";
 import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
-import { MOD_RADIUS, MOD_TYPES } from "./mod";
+import { MOD_RADIUS, MOD_STATS } from "./mod";
 import { PLAYER_RADIUS } from "./player";
 
-const ModSchema = z.object({
-  type: z.enum(MOD_TYPES),
-  amount: z.number().finite().nonnegative(),
+const NumericModSchema = z.object({
+  type: z.string().refine((value) => value.trim().length > 0),
+  stat: z.enum(MOD_STATS),
+  amount: z.number().finite(),
   time: z.number().finite().positive().nullable(),
 });
-const ArenaModSchema = ModSchema.extend({
+const LockModSchema = NumericModSchema.extend({
+  amount: z.null(),
+  time: z.number().finite().positive(),
+});
+const ActiveModSchema = z.union([
+  NumericModSchema.extend({ time: z.number().finite().positive() }),
+  LockModSchema,
+]);
+const arenaFields = {
   id: z.string().min(1),
   position: z.object({
     x: z
@@ -21,7 +30,11 @@ const ArenaModSchema = ModSchema.extend({
       .min(MOD_RADIUS)
       .max(ARENA_HEIGHT - MOD_RADIUS),
   }),
-});
+};
+const ArenaModSchema = z.union([
+  NumericModSchema.extend(arenaFields),
+  LockModSchema.extend(arenaFields),
+]);
 
 export const PlayerNameSchema = z
   .string()
@@ -73,7 +86,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
         id: z.string().min(1),
         velocity: z.number().finite().nonnegative(),
         acceleration: z.number().finite().min(1),
-        mods: z.array(ModSchema),
+        mods: z.array(ActiveModSchema),
         position: z.object({
           x: z
             .number()
@@ -95,7 +108,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
         health: z.number().finite().nonnegative(),
         velocity: z.number().finite().nonnegative(),
         acceleration: z.number().finite().min(1),
-        mods: z.array(ModSchema),
+        mods: z.array(ActiveModSchema),
         respawnVersion: z.number().int().nonnegative(),
         position: z
           .object({

@@ -9,14 +9,15 @@ import {
 } from "../shared/player";
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
-import { MOD_RADIUS, type ArenaMod, type Mod, type ModType } from "../shared/mod";
+import { MOD_RADIUS, type ActiveMod, type ArenaMod } from "../shared/mod";
 
 const CANVAS_SCALE = 2;
-const MOD_APPEARANCE: Record<ModType, { color: string; textColor: string; symbol: string }> = {
-  velocity: { color: "#34d399", textColor: "#052e16", symbol: "S" },
-  acceleration: { color: "#60a5fa", textColor: "#172554", symbol: "A" },
-  health: { color: "#fb7185", textColor: "#4c0519", symbol: "+" },
+const MOD_APPEARANCE: Record<string, { color: string; textColor: string; symbol: string }> = {
+  haste: { color: "#34d399", textColor: "#052e16", symbol: "S" },
+  life: { color: "#fb7185", textColor: "#4c0519", symbol: "+" },
+  shield: { color: "#60a5fa", textColor: "#172554", symbol: "O" },
 };
+const UNKNOWN_MOD_APPEARANCE = { color: "#a1a1aa", textColor: "#18181b", symbol: "?" };
 
 interface GameCanvasProps {
   snapshot: RefObject<{
@@ -26,7 +27,7 @@ interface GameCanvasProps {
       health: number;
       velocity: number;
       acceleration: number;
-      mods: readonly Mod[];
+      mods: readonly ActiveMod[];
       respawnVersion: number;
       position: Position | null;
     }[];
@@ -207,7 +208,7 @@ export function GameCanvas({
       }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
       for (const mod of current?.arenaMods ?? []) {
-        const definition = MOD_APPEARANCE[mod.type];
+        const definition = MOD_APPEARANCE[mod.type] ?? UNKNOWN_MOD_APPEARANCE;
         context.beginPath();
         context.arc(mod.position.x, mod.position.y, MOD_RADIUS, 0, Math.PI * 2);
         context.fillStyle = definition.color;
@@ -228,6 +229,13 @@ export function GameCanvas({
         context.arc(position.x, position.y, PLAYER_RADIUS, 0, Math.PI * 2);
         context.fillStyle = player.id === currentPlayerId ? "#f87171" : "#7dd3fc";
         context.fill();
+        if (player.mods.some((mod) => mod.stat === "health" && mod.amount === null)) {
+          context.strokeStyle = "#60a5fa";
+          context.lineWidth = 2;
+          context.beginPath();
+          context.arc(position.x, position.y, PLAYER_RADIUS + 3, 0, Math.PI * 2);
+          context.stroke();
+        }
         if (player.isCursed) {
           context.strokeStyle = "#facc15";
           context.lineWidth = 2;
@@ -264,7 +272,7 @@ export function GameCanvas({
         ref={canvasRef}
         width={ARENA_WIDTH * CANVAS_SCALE}
         height={ARENA_HEIGHT * CANVAS_SCALE}
-        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, enemies are purple, speed pickups are green with an S, and health pickups are pink with a plus."
+        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, shielded players have a blue ring, enemies are purple, speed pickups are green with an S, health pickups are pink with a plus, and shield pickups are blue with an O."
         className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
       >
         Your browser does not support the game canvas.
@@ -278,7 +286,7 @@ export function GameCanvas({
             immune for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue. Avoid
             the purple enemy: it chases the cursed player but costs anyone it touches one health.
             Collect green S pickups for a temporary speed boost or pink plus pickups for extra
-            health.
+            health. Blue O pickups temporarily shield you from monster hits.
           </>
         )}
       </figcaption>

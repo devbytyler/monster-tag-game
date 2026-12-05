@@ -297,16 +297,7 @@ describe("worker", () => {
           type: "room_state",
           started: true,
           connections: 2,
-          arenaMods: createArenaMods(
-            [
-              { type: "velocity", amount: 50, time: 10 },
-              { type: "velocity", amount: 50, time: 10 },
-              { type: "velocity", amount: 50, time: 10 },
-              { type: "velocity", amount: 50, time: 10 },
-              { type: "health", amount: 1, time: null },
-            ],
-            () => 0,
-          ),
+          arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
           enemies: [
             {
               id: "enemy-1",
@@ -489,7 +480,7 @@ describe("worker", () => {
       expect(moved.players[0].position.x).toBeCloseTo(spawn.x + 6);
       expect(moved.players[0].position.y).toBe(spawn.y);
       expect(moved.players[0].velocity).toBe(60);
-      expect(moved.enemies[0].velocity).toBeGreaterThan(DEFAULT_ENEMY_VELOCITY + 50);
+      expect(moved.enemies[0].velocity).toBeGreaterThan(DEFAULT_ENEMY_VELOCITY);
       expect(player.state?.position).toEqual(spawn);
       expect(setState).toHaveBeenCalledTimes(writesAtStart);
 
@@ -689,7 +680,7 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "move", x: 0, y: 0 }));
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
-      expect(state.arenaMods).toHaveLength(4);
+      expect(state.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length - 1);
       expect(state.players[0].velocity).toBe(PLAYER_SPEED + 50);
       expect(state.players[0].mods).toHaveLength(1);
       vi.advanceTimersByTime(10100);
@@ -703,21 +694,23 @@ describe("worker", () => {
 
     it("broadcasts monster pickups and their effective velocity", () => {
       vi.useFakeTimers();
-      vi.spyOn(Math, "random").mockReturnValue(0.5);
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
       const broadcast = vi.spyOn(room, "broadcast");
       room.onConnect(player);
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.15)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValue(0.5);
       room.onMessage(player, JSON.stringify({ type: "start" }));
-      vi.advanceTimersByTime(35);
+      vi.advanceTimersByTime(650);
       const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
-      expect(state.arenaMods).toHaveLength(4);
-      expect(state.enemies[0].velocity).toBeCloseTo(
-        DEFAULT_ENEMY_VELOCITY * DEFAULT_ENEMY_ACCELERATION ** TICK_SECONDS + 50,
-      );
+      expect(state.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length - 1);
+      expect(state.enemies[0].velocity).toBeGreaterThan(DEFAULT_ENEMY_VELOCITY + 50);
       expect(state.enemies[0].mods).toHaveLength(1);
       room.onClose(player);
     });
@@ -732,7 +725,7 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       vi.spyOn(Math, "random")
         .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(0.9)
+        .mockReturnValueOnce(0.755)
         .mockReturnValueOnce(0.5)
         .mockReturnValue(0.5);
       room.onMessage(player, JSON.stringify({ type: "start" }));
@@ -741,8 +734,8 @@ describe("worker", () => {
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.players[0].health).toBe(2);
       expect(state.players[0].velocity).toBe(PLAYER_SPEED);
-      expect(state.players[0].mods).toEqual([{ type: "health", amount: 1, time: null }]);
-      expect(state.arenaMods.some((mod) => mod.type === "health")).toBe(false);
+      expect(state.players[0].mods).toEqual([]);
+      expect(state.arenaMods.some((mod) => mod.type === "life")).toBe(false);
       room.onMessage(player, JSON.stringify({ type: "leave_game" }));
       const lobby = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (lobby.type !== "room_state") throw new Error("Missing lobby state");

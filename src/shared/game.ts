@@ -1,5 +1,5 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
-import { addCharacterMod } from "./character";
+import { addCharacterMod, isStatLocked } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, type Enemy } from "./enemy";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
@@ -39,11 +39,12 @@ export interface GameConfig {
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [{ id: "enemy-1", velocity: 70, acceleration: 1.05 }],
   mods: [
-    { type: "velocity", amount: 50, time: 10 },
-    { type: "velocity", amount: 50, time: 10 },
-    { type: "velocity", amount: 50, time: 10 },
-    { type: "velocity", amount: 50, time: 10 },
-    { type: "health", amount: 1, time: null },
+    { type: "haste", stat: "velocity", amount: 50, time: 10 },
+    { type: "haste", stat: "velocity", amount: 50, time: 10 },
+    { type: "haste", stat: "velocity", amount: 50, time: 10 },
+    { type: "haste", stat: "velocity", amount: 50, time: 10 },
+    { type: "life", stat: "health", amount: 1, time: null },
+    { type: "shield", stat: "health", amount: null, time: 10 },
   ],
 };
 
@@ -286,14 +287,15 @@ export function advanceGame(
     if (remaining === undefined || remaining <= 0) {
       throw new Error(`Missing active health for ${id}`);
     }
+    const player = activePlayers.get(id);
+    if (!player) throw new Error(`Missing active player ${id}`);
+    if (isStatLocked(player, "health")) continue;
     health.set(id, Math.max(0, remaining - 1));
     if (remaining <= 1) {
       activePlayers.delete(id);
       eliminatedIds.push(id);
       if (id === state.curse.cursedPlayerId) cursedEliminated = true;
     } else {
-      const player = activePlayers.get(id);
-      if (!player) throw new Error(`Missing active player ${id}`);
       activePlayers.set(id, {
         ...player,
         position: respawnPosition(random, enemies),
@@ -318,8 +320,15 @@ export function advanceGame(
         { ...player, health: remaining },
         effect,
       );
-      health.set(id, updatedHealth);
-      activePlayers.set(id, updatedPlayer);
+      if (updatedHealth <= 0) {
+        health.set(id, 0);
+        activePlayers.delete(id);
+        eliminatedIds.push(id);
+        if (id === state.curse.cursedPlayerId) cursedEliminated = true;
+      } else {
+        health.set(id, updatedHealth);
+        activePlayers.set(id, updatedPlayer);
+      }
       changed = true;
       continue;
     }

@@ -53,10 +53,7 @@ describe("enemies", () => {
     const boosted = {
       ...enemy,
       velocity: enemy.velocity + 70,
-      mods: [
-        { type: "velocity" as const, amount: 50, time: 0.5 },
-        { type: "velocity" as const, amount: 20, time: null },
-      ],
+      mods: [{ type: "haste", stat: "velocity" as const, amount: 50, time: 0.5 }],
     };
     const result = advanceEnemies(
       [boosted],
@@ -65,8 +62,8 @@ describe("enemies", () => {
       1,
     );
     expect(result.enemies[0].position).toEqual({ x: 100 + enemy.velocity + 25 + 20, y: 100 });
-    expect(result.enemies[0].mods).toEqual([{ type: "velocity", amount: 20, time: null }]);
-    expect(boosted.mods).toHaveLength(2);
+    expect(result.enemies[0].mods).toEqual([]);
+    expect(boosted.mods).toHaveLength(1);
   });
 
   it("accelerates while pursuing and keeps its speed after reaching the target", () => {

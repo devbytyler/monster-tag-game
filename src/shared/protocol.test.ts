@@ -210,7 +210,7 @@ describe("protocol schemas", () => {
   });
 
   it("validates arena pickups and temporary or permanent player mods", () => {
-    const mod = { type: "velocity", amount: 50, time: 10 };
+    const mod = { type: "haste", stat: "velocity", amount: 50, time: 10 };
     const state = {
       type: "room_state",
       started: true,
@@ -227,7 +227,7 @@ describe("protocol schemas", () => {
           velocity: 200,
           acceleration: 1,
           position: { x: 50, y: 50 },
-          mods: [mod, { ...mod, time: null }],
+          mods: [mod],
           respawnVersion: 0,
         },
       ],
@@ -245,14 +245,14 @@ describe("protocol schemas", () => {
         arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, mod }],
       }).success,
     ).toBe(false);
-    const health = { type: "health", amount: 1, time: null };
+    const health = { type: "life", stat: "health", amount: 1, time: null };
     const healthState = {
       ...state,
       arenaMods: [{ id: "health", position: { x: 100, y: 100 }, ...health }],
-      players: [{ ...state.players[0], mods: [health] }],
+      players: [{ ...state.players[0], mods: [] }],
     };
     expect(ServerMessageSchema.parse(healthState)).toEqual(healthState);
-    const acceleration = { type: "acceleration", amount: 0.1, time: 10 };
+    const acceleration = { type: "focus", stat: "acceleration", amount: 0.1, time: 10 };
     expect(
       ServerMessageSchema.safeParse({
         ...state,
@@ -260,10 +260,30 @@ describe("protocol schemas", () => {
         players: [{ ...state.players[0], mods: [acceleration] }],
       }).success,
     ).toBe(true);
+    const shield = { type: "shield", stat: "health", amount: null, time: 10 };
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ id: "shield", position: { x: 100, y: 100 }, ...shield }],
+        players: [{ ...state.players[0], mods: [shield] }],
+      }).success,
+    ).toBe(true);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ id: "shield", position: { x: 100, y: 100 }, ...shield, time: null }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        players: [{ ...state.players[0], mods: [{ ...mod, time: null }] }],
+      }).success,
+    ).toBe(false);
     expect(
       ServerMessageSchema.safeParse({
         ...healthState,
-        arenaMods: [{ ...healthState.arenaMods[0], type: "lives" }],
+        arenaMods: [{ ...healthState.arenaMods[0], stat: "lives" }],
       }).success,
     ).toBe(false);
     for (const valid of [

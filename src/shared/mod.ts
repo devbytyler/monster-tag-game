@@ -3,30 +3,36 @@ import type { CharacterStats } from "./character";
 
 export const MOD_RADIUS = 7;
 
-export const MOD_TYPES = [
+export const MOD_STATS = [
   "velocity",
   "acceleration",
   "health",
 ] as const satisfies readonly (keyof CharacterStats)[];
-export type ModType = (typeof MOD_TYPES)[number];
-export interface Mod {
-  type: ModType;
-  amount: number;
-  time: number | null;
-}
+export type ModStat = (typeof MOD_STATS)[number];
+export type Mod = { type: string; stat: ModStat } & (
+  | { amount: number; time: number | null }
+  | { amount: null; time: number }
+);
+export type ActiveMod = Mod & { time: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
 
 export function createArenaMods(mods: readonly Mod[], random: () => number): ArenaMod[] {
+  const definitions = new Map<string, { stat: ModStat; locked: boolean }>();
   return mods.map((mod, index) => {
+    const definition = definitions.get(mod.type);
     if (
-      !MOD_TYPES.some((type) => type === mod.type) ||
-      !Number.isFinite(mod.amount) ||
-      mod.amount < 0 ||
-      (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0))
+      !mod.type.trim() ||
+      !MOD_STATS.some((stat) => stat === mod.stat) ||
+      (mod.amount !== null && !Number.isFinite(mod.amount)) ||
+      (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
+      (mod.amount === null && mod.time === null) ||
+      (definition !== undefined &&
+        (definition.stat !== mod.stat || definition.locked !== (mod.amount === null)))
     ) {
       throw new Error(`Invalid mod at index ${index}.`);
     }
+    definitions.set(mod.type, { stat: mod.stat, locked: mod.amount === null });
     return {
       ...mod,
       id: `mod-${index + 1}`,
