@@ -14,7 +14,7 @@ A real-time multiplayer arena tag & survival web game.
 - **UI & Lobby (`src/client/`):** React 19, TypeScript, Vite, Tailwind CSS
 - **Arena Renderer:** HTML5 Canvas 2D running outside React's render cycle
 - **Multiplayer Backend (`src/worker/`):** Cloudflare Workers, Hono, and SQLite-backed Durable Objects via `partyserver` (with `partysocket` on the client)
-- **Shared Code (`src/shared/`):** Arena constants, movement physics, spawn positions, and message schemas; monster definitions are planned
+- **Shared Code (`src/shared/`):** Arena geometry, player and enemy mechanics, deterministic match simulation, and message schemas
 - **Audio & Stats (planned):** Howler.js for SFX/music; Durable Object SQLite / Cloudflare D1 for team leaderboards
 
 ## Project Structure
@@ -23,7 +23,7 @@ A real-time multiplayer arena tag & survival web game.
 src/
 ├── client/   # React lobby and canvas renderer
 ├── worker/   # Cloudflare Worker and partyserver Durable Object game rooms
-└── shared/   # Arena geometry, player and enemy simulation, room codes, and WebSocket protocol
+└── shared/   # Match simulation, arena geometry, room codes, and WebSocket protocol
 ```
 
 ## Local Development
