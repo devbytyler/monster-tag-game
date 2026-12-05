@@ -2,17 +2,19 @@ import { useEffect, useRef, type RefObject } from "react";
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../shared/arena";
 import {
   clampPlayerPosition,
-  movePlayer,
+  advancePlayer,
   PLAYER_RADIUS,
   type MovementInput,
+  type Player,
 } from "../shared/player";
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
-import { MOD_RADIUS, type ArenaMod, type ModType } from "../shared/mod";
+import { MOD_RADIUS, type ArenaMod, type Mod, type ModType } from "../shared/mod";
 
 const CANVAS_SCALE = 2;
 const MOD_APPEARANCE: Record<ModType, { color: string; textColor: string; symbol: string }> = {
   velocity: { color: "#34d399", textColor: "#052e16", symbol: "S" },
+  acceleration: { color: "#60a5fa", textColor: "#172554", symbol: "A" },
   health: { color: "#fb7185", textColor: "#4c0519", symbol: "+" },
 };
 
@@ -23,6 +25,8 @@ interface GameCanvasProps {
       isCursed: boolean;
       health: number;
       velocity: number;
+      acceleration: number;
+      mods: readonly Mod[];
       respawnVersion: number;
       position: Position | null;
     }[];
@@ -125,6 +129,7 @@ export function GameCanvas({
     let lastSnapshot = snapshot.current;
     let localPosition =
       lastSnapshot?.players.find((player) => player.id === currentPlayerId)?.position ?? null;
+    let predicted: (Player & { health: number }) | null = null;
     let correction = { x: 0, y: 0 };
     for (const player of lastSnapshot?.players ?? []) {
       if (player.id !== currentPlayerId && player.position) {
@@ -148,6 +153,7 @@ export function GameCanvas({
         for (const player of current?.players ?? []) {
           if (player.id === currentPlayerId && player.health === 0) {
             localPosition = null;
+            predicted = null;
             continue;
           }
           if (!player.position) continue;
@@ -155,6 +161,7 @@ export function GameCanvas({
             previousPlayers.get(player.id)?.respawnVersion !== player.respawnVersion;
           if (player.id === currentPlayerId) {
             if (!localPosition || respawned) localPosition = player.position;
+            predicted = { ...player, position: localPosition };
             correction = {
               x: player.position.x - localPosition.x,
               y: player.position.y - localPosition.y,
@@ -188,7 +195,9 @@ export function GameCanvas({
       }
       const localPlayer = current?.players.find((player) => player.id === currentPlayerId);
       if (localPosition && localPlayer) {
-        localPosition = movePlayer(localPosition, input, localPlayer.velocity, dt);
+        predicted ??= { ...localPlayer, position: localPosition };
+        predicted = advancePlayer({ ...predicted, position: localPosition }, input, dt);
+        localPosition = predicted.position;
         const factor = 1 - Math.exp(-10 * dt);
         localPosition = clampPlayerPosition({
           x: localPosition.x + correction.x * factor,

@@ -44,6 +44,7 @@ describe("protocol schemas", () => {
           isCursed: false,
           health: 1,
           velocity: 150,
+          acceleration: 1,
           mods: [],
           respawnVersion: 0,
           position: null,
@@ -55,6 +56,7 @@ describe("protocol schemas", () => {
           isCursed: false,
           health: 1,
           velocity: 150,
+          acceleration: 1,
           mods: [],
           respawnVersion: 0,
           position: null,
@@ -79,6 +81,7 @@ describe("protocol schemas", () => {
             isCursed: false,
             health: 1,
             velocity: 150,
+            acceleration: 1,
             mods: [],
             respawnVersion: 0,
             position: null,
@@ -98,6 +101,7 @@ describe("protocol schemas", () => {
             isCursed: true,
             health: 1,
             velocity: 150,
+            acceleration: 1,
             mods: [],
             respawnVersion: 0,
             position: { x: -1, y: 20 },
@@ -115,11 +119,18 @@ describe("protocol schemas", () => {
       isCursed: true,
       health: 1,
       velocity: 0,
+      acceleration: 1,
       mods: [],
       respawnVersion: 0,
       position: { x: 50, y: 50 },
     };
-    const enemy = { id: "enemy", velocity: 80, position: { x: 100, y: 100 }, mods: [] };
+    const enemy = {
+      id: "enemy",
+      velocity: 80,
+      acceleration: 1.1,
+      position: { x: 100, y: 100 },
+      mods: [],
+    };
     const state = {
       type: "room_state",
       started: true,
@@ -135,6 +146,14 @@ describe("protocol schemas", () => {
       ).toBe(false);
       expect(
         ServerMessageSchema.safeParse({ ...state, enemies: [{ ...enemy, velocity }] }).success,
+      ).toBe(false);
+    }
+    for (const acceleration of [0, 0.9, Infinity, NaN, undefined]) {
+      expect(
+        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, acceleration }] }).success,
+      ).toBe(false);
+      expect(
+        ServerMessageSchema.safeParse({ ...state, enemies: [{ ...enemy, acceleration }] }).success,
       ).toBe(false);
     }
     expect(
@@ -153,6 +172,7 @@ describe("protocol schemas", () => {
       isCursed: false,
       health: 1,
       velocity: 150,
+      acceleration: 1,
       mods: [],
       respawnVersion: 0,
       position: { x: 50, y: 50 },
@@ -205,6 +225,7 @@ describe("protocol schemas", () => {
           isCursed: true,
           health: 1,
           velocity: 200,
+          acceleration: 1,
           position: { x: 50, y: 50 },
           mods: [mod, { ...mod, time: null }],
           respawnVersion: 0,
@@ -231,6 +252,14 @@ describe("protocol schemas", () => {
       players: [{ ...state.players[0], mods: [health] }],
     };
     expect(ServerMessageSchema.parse(healthState)).toEqual(healthState);
+    const acceleration = { type: "acceleration", amount: 0.1, time: 10 };
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ id: "acceleration", position: { x: 100, y: 100 }, ...acceleration }],
+        players: [{ ...state.players[0], mods: [acceleration] }],
+      }).success,
+    ).toBe(true);
     expect(
       ServerMessageSchema.safeParse({
         ...healthState,

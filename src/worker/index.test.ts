@@ -14,10 +14,14 @@ vi.mock("partyserver", () => ({
 import app from "./index";
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../shared/arena";
 import { PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
-import { ENEMY_RADIUS, ENEMY_SPAWN, ENEMY_SPEED } from "../shared/enemy";
+import { ENEMY_RADIUS, ENEMY_SPAWN } from "../shared/enemy";
+import * as enemySimulation from "../shared/enemy";
+import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods } from "../shared/mod";
 import { ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
+
+const DEFAULT_ENEMY_VELOCITY = DEFAULT_GAME_CONFIG.enemies[0].velocity;
 
 type State = {
   name: string;
@@ -49,7 +53,9 @@ function ticksUntilEnemyHit(enemy: Position, player: Position) {
   const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
   return Math.max(
     1,
-    Math.ceil((distance - (PLAYER_RADIUS + ENEMY_RADIUS - 2)) / (ENEMY_SPEED * TICK_SECONDS)),
+    Math.ceil(
+      (distance - (PLAYER_RADIUS + ENEMY_RADIUS - 2)) / (DEFAULT_ENEMY_VELOCITY * TICK_SECONDS),
+    ),
   );
 }
 
@@ -97,6 +103,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -124,6 +131,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -135,6 +143,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -175,6 +184,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -186,6 +196,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -217,6 +228,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -228,6 +240,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -293,7 +306,15 @@ describe("worker", () => {
             ],
             () => 0,
           ),
-          enemies: [{ id: "enemy-1", velocity: ENEMY_SPEED, position: ENEMY_SPAWN, mods: [] }],
+          enemies: [
+            {
+              id: "enemy-1",
+              velocity: DEFAULT_ENEMY_VELOCITY,
+              acceleration: 1.1,
+              position: ENEMY_SPAWN,
+              mods: [],
+            },
+          ],
           players: [
             {
               id: "one",
@@ -302,6 +323,7 @@ describe("worker", () => {
               isCursed: true,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: firstPosition,
@@ -313,6 +335,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: secondPosition,
@@ -386,6 +409,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -423,6 +447,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
+              acceleration: 1,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -463,7 +488,7 @@ describe("worker", () => {
       expect(moved.players[0].position.x).toBeCloseTo(spawn.x + 6);
       expect(moved.players[0].position.y).toBe(spawn.y);
       expect(moved.players[0].velocity).toBe(60);
-      expect(moved.enemies[0].velocity).toBe(ENEMY_SPEED + 50);
+      expect(moved.enemies[0].velocity).toBeGreaterThan(DEFAULT_ENEMY_VELOCITY + 50);
       expect(player.state?.position).toEqual(spawn);
       expect(setState).toHaveBeenCalledTimes(writesAtStart);
 
@@ -632,7 +657,7 @@ describe("worker", () => {
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.players.map((player) => player.health)).toEqual([1, 1]);
-      vi.advanceTimersByTime((ARENA_WIDTH / ENEMY_SPEED) * 1000);
+      vi.advanceTimersByTime((ARENA_WIDTH / DEFAULT_ENEMY_VELOCITY) * 1000);
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.started).toBe(false);
@@ -647,6 +672,10 @@ describe("worker", () => {
     it("broadcasts pickup collection and expiration even when the player stops", () => {
       vi.useFakeTimers();
       vi.spyOn(Math, "random").mockReturnValue(0);
+      const advanceEnemies = enemySimulation.advanceEnemies;
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation(
+        (enemies, players, _cursedPlayerId, dt) => advanceEnemies(enemies, players, null, dt),
+      );
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
@@ -685,7 +714,9 @@ describe("worker", () => {
       const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.arenaMods).toHaveLength(4);
-      expect(state.enemies[0].velocity).toBe(ENEMY_SPEED + 50);
+      expect(state.enemies[0].velocity).toBeCloseTo(
+        DEFAULT_ENEMY_VELOCITY * 1.1 ** TICK_SECONDS + 50,
+      );
       expect(state.enemies[0].mods).toHaveLength(1);
       room.onClose(player);
     });

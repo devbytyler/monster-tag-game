@@ -1,5 +1,5 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
-import type { Character } from "./character";
+import { advanceCharacterMotion, type Character } from "./character";
 
 export interface Player extends Character {
   respawnVersion: number;
@@ -7,6 +7,7 @@ export interface Player extends Character {
 
 export const PLAYER_RADIUS = 6.5;
 export const PLAYER_SPEED = 150;
+export const PLAYER_ACCELERATION = 1;
 export const PLAYER_DEFAULT_HEALTH = 1;
 
 export interface MovementInput {
@@ -34,6 +35,30 @@ export function movePlayer(
     x: position.x + (input.x / magnitude) * distance,
     y: position.y + (input.y / magnitude) * distance,
   });
+}
+
+export function advancePlayer<T extends Player>(player: T, input: MovementInput, dt: number): T {
+  const magnitude = Math.hypot(input.x, input.y);
+  const x = magnitude ? input.x / magnitude : 0;
+  const y = magnitude ? input.y / magnitude : 0;
+  const xDistance =
+    x > 0
+      ? (ARENA_WIDTH - PLAYER_RADIUS - player.position.x) / x
+      : x < 0
+        ? (PLAYER_RADIUS - player.position.x) / x
+        : 0;
+  const yDistance =
+    y > 0
+      ? (ARENA_HEIGHT - PLAYER_RADIUS - player.position.y) / y
+      : y < 0
+        ? (PLAYER_RADIUS - player.position.y) / y
+        : 0;
+  const maxDistance = Math.max(0, xDistance, yDistance);
+  const { character, distance } = advanceCharacterMotion(player, dt, maxDistance);
+  return {
+    ...character,
+    position: movePlayer(player.position, input, distance, 1),
+  };
 }
 
 export function randomPlayerPosition(random: () => number): Position {

@@ -1,7 +1,12 @@
 import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
-import { PLAYER_DEFAULT_HEALTH, PLAYER_SPEED, type MovementInput } from "../shared/player";
+import {
+  PLAYER_ACCELERATION,
+  PLAYER_DEFAULT_HEALTH,
+  PLAYER_SPEED,
+  type MovementInput,
+} from "../shared/player";
 import {
   advanceGame,
   createGame,
@@ -103,6 +108,7 @@ export class GameRoom extends Server<Env> {
             : connection.state.isCursed,
           health,
           velocity: active?.velocity ?? connection.state.velocity ?? PLAYER_SPEED,
+          acceleration: active?.acceleration ?? PLAYER_ACCELERATION,
           mods: active ? [...active.mods] : [],
           respawnVersion: active?.respawnVersion ?? 0,
           position:

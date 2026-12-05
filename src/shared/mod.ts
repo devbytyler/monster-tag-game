@@ -5,6 +5,7 @@ export const MOD_RADIUS = 7;
 
 export const MOD_TYPES = [
   "velocity",
+  "acceleration",
   "health",
 ] as const satisfies readonly (keyof CharacterStats)[];
 export type ModType = (typeof MOD_TYPES)[number];

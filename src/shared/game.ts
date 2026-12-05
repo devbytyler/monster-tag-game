@@ -1,11 +1,12 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
-import { addCharacterMod, advanceCharacterMods } from "./character";
+import { addCharacterMod } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
-import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, ENEMY_SPEED, type Enemy } from "./enemy";
+import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, type Enemy } from "./enemy";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
 import {
   clampPlayerPosition,
-  movePlayer,
+  advancePlayer,
+  PLAYER_ACCELERATION,
   PLAYER_RADIUS,
   randomPlayerPosition,
   type MovementInput,
@@ -21,15 +22,30 @@ export interface GameState {
   multiplayer: boolean;
 }
 
-type GamePlayer = { id: string; health: number; velocity: number };
+type GamePlayer = {
+  id: string;
+  health: number;
+  velocity: number;
+  acceleration?: number;
+};
 
-const DEFAULT_MODS: readonly Mod[] = [
-  { type: "velocity", amount: 50, time: 10 },
-  { type: "velocity", amount: 50, time: 10 },
-  { type: "velocity", amount: 50, time: 10 },
-  { type: "velocity", amount: 50, time: 10 },
-  { type: "health", amount: 1, time: null },
-];
+export interface GameConfig {
+  enemies: readonly (Pick<Enemy, "id" | "velocity"> & {
+    acceleration?: number;
+  })[];
+  mods: readonly Mod[];
+}
+
+export const DEFAULT_GAME_CONFIG: GameConfig = {
+  enemies: [{ id: "enemy-1", velocity: 80, acceleration: 1.05 }],
+  mods: [
+    { type: "velocity", amount: 50, time: 10 },
+    { type: "velocity", amount: 50, time: 10 },
+    { type: "velocity", amount: 50, time: 10 },
+    { type: "velocity", amount: 50, time: 10 },
+    { type: "health", amount: 1, time: null },
+  ],
+};
 
 function spawnPosition(random: () => number): Position {
   let position = randomPlayerPosition(random);
@@ -62,8 +78,28 @@ function respawnPosition(random: () => number, enemies: readonly Enemy[]): Posit
   throw new Error("Cannot find a safe player respawn position.");
 }
 
-function initialEnemies(): Enemy[] {
-  return [{ id: "enemy-1", velocity: ENEMY_SPEED, position: { ...ENEMY_SPAWN }, mods: [] }];
+function initialEnemies(definitions: GameConfig["enemies"]): Enemy[] {
+  const ids = new Set<string>();
+  return definitions.map(({ id, velocity, acceleration = 1.1 }) => {
+    if (
+      !id ||
+      ids.has(id) ||
+      !Number.isFinite(velocity) ||
+      velocity < 0 ||
+      !Number.isFinite(acceleration) ||
+      acceleration < 1
+    ) {
+      throw new Error(`Invalid enemy configuration for ${id}.`);
+    }
+    ids.add(id);
+    return {
+      id,
+      velocity,
+      acceleration,
+      position: { ...ENEMY_SPAWN },
+      mods: [],
+    };
+  });
 }
 
 function randomPlayerId(ids: readonly string[], random: () => number): string | null {
@@ -73,7 +109,7 @@ function randomPlayerId(ids: readonly string[], random: () => number): string | 
 export function createGame(
   players: readonly GamePlayer[],
   random: () => number,
-  mods: readonly Mod[] = DEFAULT_MODS,
+  config: GameConfig = DEFAULT_GAME_CONFIG,
 ): GameState {
   if (players.length === 0) throw new Error("Cannot start a game without players.");
   const cursedPlayerId = randomPlayerId(
@@ -83,10 +119,17 @@ export function createGame(
   const activePlayers = new Map<string, Player>();
   const health = new Map<string, number>();
   for (const player of players) {
+    if (
+      player.acceleration !== undefined &&
+      (!Number.isFinite(player.acceleration) || player.acceleration < 1)
+    ) {
+      throw new Error(`Invalid player acceleration for ${player.id}.`);
+    }
     health.set(player.id, player.health);
     activePlayers.set(player.id, {
       position: spawnPosition(random),
       velocity: player.velocity,
+      acceleration: player.acceleration ?? PLAYER_ACCELERATION,
       mods: [],
       respawnVersion: 0,
     });
@@ -94,27 +137,37 @@ export function createGame(
   return {
     activePlayers,
     health,
-    enemies: initialEnemies(),
-    arenaMods: createArenaMods(mods, random),
+    enemies: initialEnemies(config.enemies),
+    arenaMods: createArenaMods(config.mods, random),
     curse: { cursedPlayerId, immunity: new Map() },
     multiplayer: players.length > 1,
   };
 }
 
 export function restoreGame(
-  players: readonly (GamePlayer & { position: Position | null; isCursed: boolean })[],
+  players: readonly (GamePlayer & {
+    position: Position | null;
+    isCursed: boolean;
+  })[],
   multiplayer: boolean,
   random: () => number,
-  mods: readonly Mod[] = DEFAULT_MODS,
+  config: GameConfig = DEFAULT_GAME_CONFIG,
 ): GameState {
   const activePlayers = new Map<string, Player>();
   const health = new Map<string, number>();
   for (const player of players) {
+    if (
+      player.acceleration !== undefined &&
+      (!Number.isFinite(player.acceleration) || player.acceleration < 1)
+    ) {
+      throw new Error(`Invalid player acceleration for ${player.id}.`);
+    }
     health.set(player.id, player.health);
     if (player.health > 0 && player.position) {
       activePlayers.set(player.id, {
         position: player.position,
         velocity: player.velocity,
+        acceleration: player.acceleration ?? PLAYER_ACCELERATION,
         mods: [],
         respawnVersion: 0,
       });
@@ -124,8 +177,8 @@ export function restoreGame(
   return {
     activePlayers,
     health,
-    enemies: initialEnemies(),
-    arenaMods: createArenaMods(mods, random),
+    enemies: initialEnemies(config.enemies),
+    arenaMods: createArenaMods(config.mods, random),
     curse: {
       cursedPlayerId:
         survivors.find((player) => player.isCursed)?.id ??
@@ -164,7 +217,12 @@ export function removeGamePlayer(
     state.curse.cursedPlayerId === id
       ? randomPlayerId([...activePlayers.keys()], random)
       : state.curse.cursedPlayerId;
-  return { ...state, activePlayers, health, curse: { cursedPlayerId, immunity } };
+  return {
+    ...state,
+    activePlayers,
+    health,
+    curse: { cursedPlayerId, immunity },
+  };
 }
 
 export function advanceGame(
@@ -184,7 +242,7 @@ export function advanceGame(
     if (remaining === undefined || remaining <= 0) {
       throw new Error(`Missing active health for ${id}`);
     }
-    const { character, velocity } = advanceCharacterMods({ ...player, health: remaining }, dt);
+    const character = advancePlayer({ ...player, health: remaining }, input ?? { x: 0, y: 0 }, dt);
     const { health: updatedHealth, ...updatedPlayer } = character;
     if (updatedHealth <= 0) {
       health.set(id, 0);
@@ -195,16 +253,20 @@ export function advanceGame(
       continue;
     }
     health.set(id, updatedHealth);
-    const next = input ? movePlayer(player.position, input, velocity, dt) : player.position;
+    const next = character.position;
     if (next.x !== player.position.x || next.y !== player.position.y) {
       changed = true;
     }
-    if (character.mods.length !== player.mods.length) changed = true;
+    if (character.mods.length !== player.mods.length || character.velocity !== player.velocity)
+      changed = true;
     activePlayers.set(id, { ...updatedPlayer, position: next });
   }
   const enemyResult = advanceEnemies(
     state.enemies,
-    [...activePlayers].map(([id, player]) => ({ id, position: player.position })),
+    [...activePlayers].map(([id, player]) => ({
+      id,
+      position: player.position,
+    })),
     state.curse.cursedPlayerId,
     dt,
   );
@@ -213,6 +275,7 @@ export function advanceGame(
       (enemy, index) =>
         enemy.position.x !== state.enemies[index].position.x ||
         enemy.position.y !== state.enemies[index].position.y ||
+        enemy.velocity !== state.enemies[index].velocity ||
         enemy.mods.length !== state.enemies[index].mods.length,
     )
   )
@@ -271,11 +334,17 @@ export function advanceGame(
     }
   }
   const previousCurse = cursedEliminated
-    ? { cursedPlayerId: randomPlayerId([...activePlayers.keys()], random), immunity: new Map() }
+    ? {
+        cursedPlayerId: randomPlayerId([...activePlayers.keys()], random),
+        immunity: new Map(),
+      }
     : state.curse;
   const curse = advanceCurse(
     previousCurse,
-    [...activePlayers].map(([id, player]) => ({ id, position: player.position })),
+    [...activePlayers].map(([id, player]) => ({
+      id,
+      position: player.position,
+    })),
     dt,
   );
   if (curse.cursedPlayerId !== state.curse.cursedPlayerId) changed = true;

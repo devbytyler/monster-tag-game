@@ -72,6 +72,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
       z.object({
         id: z.string().min(1),
         velocity: z.number().finite().nonnegative(),
+        acceleration: z.number().finite().min(1),
         mods: z.array(ModSchema),
         position: z.object({
           x: z
@@ -93,6 +94,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
         isCursed: z.boolean(),
         health: z.number().finite().nonnegative(),
         velocity: z.number().finite().nonnegative(),
+        acceleration: z.number().finite().min(1),
         mods: z.array(ModSchema),
         respawnVersion: z.number().int().nonnegative(),
         position: z
