@@ -25,11 +25,12 @@ export function clampPlayerPosition(position: PlayerPosition): PlayerPosition {
 export function movePlayer(
   position: PlayerPosition,
   input: MovementInput,
+  velocity: number,
   dt: number,
 ): PlayerPosition {
   const magnitude = Math.hypot(input.x, input.y);
   if (magnitude === 0) return position;
-  const distance = PLAYER_SPEED * dt;
+  const distance = velocity * dt;
   return clampPlayerPosition({
     x: position.x + (input.x / magnitude) * distance,
     y: position.y + (input.y / magnitude) * distance,

@@ -7,6 +7,7 @@ export const ENEMY_SPAWN = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
 export interface Enemy {
   id: string;
   position: PlayerPosition;
+  velocity: number;
 }
 
 export function advanceEnemies(
@@ -14,7 +15,7 @@ export function advanceEnemies(
   players: readonly { id: string; position: PlayerPosition }[],
   cursedPlayerId: string | null,
   dt: number,
-): { enemies: Enemy[]; eliminatedIds: string[] } {
+): { enemies: Enemy[]; hitIds: string[] } {
   const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
     if (!target) return enemy;
@@ -22,7 +23,7 @@ export function advanceEnemies(
     const dy = target.position.y - enemy.position.y;
     const distance = Math.hypot(dx, dy);
     if (distance === 0) return enemy;
-    const step = Math.min(distance, ENEMY_SPEED * dt);
+    const step = Math.min(distance, enemy.velocity * dt);
     return {
       ...enemy,
       position: {
@@ -31,7 +32,7 @@ export function advanceEnemies(
       },
     };
   });
-  const eliminatedIds = players
+  const hitIds = players
     .filter((player) =>
       moved.some((enemy) => {
         const dx = player.position.x - enemy.position.x;
@@ -40,5 +41,5 @@ export function advanceEnemies(
       }),
     )
     .map((player) => player.id);
-  return { enemies: moved, eliminatedIds };
+  return { enemies: moved, hitIds };
 }

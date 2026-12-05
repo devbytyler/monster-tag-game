@@ -28,7 +28,7 @@ function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
         player.name === other.name &&
         player.ready === other.ready &&
         player.isCursed === other.isCursed &&
-        player.isEliminated === other.isEliminated
+        player.lives === other.lives
       );
     })
   );
@@ -163,7 +163,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const sendInput = useCallback(
     (input: MovementInput) => {
       const player = snapshot.current?.players.find((item) => item.id === socket.id);
-      if (socket.readyState === WebSocket.OPEN && !player?.isEliminated) {
+      if (socket.readyState === WebSocket.OPEN && player && player.lives > 0) {
         socket.send(JSON.stringify({ type: "move", ...input } satisfies ClientMessage));
       }
     },
@@ -205,7 +205,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
       {roomState?.started && (
         <>
-          {currentPlayer?.isEliminated && (
+          {currentPlayer?.lives === 0 && (
             <p role="status" className="text-center text-sm font-semibold text-rose-400">
               You were eliminated. You are now spectating.
             </p>
@@ -220,7 +220,9 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           <GameCanvas
             snapshot={snapshot}
             currentPlayerId={socket.id}
-            enabled={status === "connected" && !currentPlayer?.isEliminated}
+            enabled={
+              status === "connected" && currentPlayer !== undefined && currentPlayer.lives > 0
+            }
             onInputChange={sendInput}
           />
         </>

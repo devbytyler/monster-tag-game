@@ -38,6 +38,7 @@ describe("protocol schemas", () => {
     const state = {
       type: "room_state",
       started: false,
+      resetVersion: 0,
       connections: 2,
       enemies: [],
       players: [
@@ -46,7 +47,8 @@ describe("protocol schemas", () => {
           name: "brave-otter",
           ready: false,
           isCursed: false,
-          isEliminated: false,
+          lives: 1,
+          velocity: 150,
           position: null,
         },
         {
@@ -54,7 +56,8 @@ describe("protocol schemas", () => {
           name: "calm-fox",
           ready: true,
           isCursed: false,
-          isEliminated: false,
+          lives: 1,
+          velocity: 150,
           position: null,
         },
       ],
@@ -75,7 +78,8 @@ describe("protocol schemas", () => {
             name: "",
             ready: false,
             isCursed: false,
-            isEliminated: false,
+            lives: 1,
+            velocity: 150,
             position: null,
           },
         ],
@@ -91,12 +95,79 @@ describe("protocol schemas", () => {
             name: "Alice",
             ready: true,
             isCursed: true,
-            isEliminated: false,
+            lives: 1,
+            velocity: 150,
             position: { x: -1, y: 20 },
           },
         ],
       }).success,
     ).toBe(false);
+  });
+
+  it("requires nonnegative finite velocity for players and enemies", () => {
+    const player = {
+      id: "one",
+      name: "Alice",
+      ready: true,
+      isCursed: true,
+      lives: 1,
+      velocity: 0,
+      position: { x: 50, y: 50 },
+    };
+    const enemy = { id: "enemy", velocity: 80, position: { x: 100, y: 100 } };
+    const state = {
+      type: "room_state",
+      started: true,
+      resetVersion: 0,
+      connections: 1,
+      players: [player],
+      enemies: [enemy],
+    };
+    expect(ServerMessageSchema.safeParse(state).success).toBe(true);
+    for (const velocity of [-1, Infinity, NaN]) {
+      expect(
+        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, velocity }] }).success,
+      ).toBe(false);
+      expect(
+        ServerMessageSchema.safeParse({ ...state, enemies: [{ ...enemy, velocity }] }).success,
+      ).toBe(false);
+    }
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        enemies: [{ id: "enemy", position: enemy.position }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("requires a nonnegative integer life count", () => {
+    const player = {
+      id: "one",
+      name: "Alice",
+      ready: true,
+      isCursed: false,
+      lives: 1,
+      velocity: 150,
+      position: { x: 50, y: 50 },
+    };
+    const state = {
+      type: "room_state",
+      started: true,
+      resetVersion: 0,
+      connections: 1,
+      players: [player],
+      enemies: [],
+    };
+    for (const lives of [0, 1, 2]) {
+      expect(
+        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, lives }] }).success,
+      ).toBe(true);
+    }
+    for (const lives of [-1, 0.5, Infinity, NaN, undefined]) {
+      expect(
+        ServerMessageSchema.safeParse({ ...state, players: [{ ...player, lives }] }).success,
+      ).toBe(false);
+    }
   });
 
   it("allows starting only with at least one player and everyone ready", () => {

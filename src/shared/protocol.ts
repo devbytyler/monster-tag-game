@@ -41,10 +41,12 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("room_state"),
     started: z.boolean(),
+    resetVersion: z.number().int().nonnegative(),
     connections: z.number().int().nonnegative(),
     enemies: z.array(
       z.object({
         id: z.string().min(1),
+        velocity: z.number().finite().nonnegative(),
         position: z.object({
           x: z
             .number()
@@ -63,7 +65,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
         name: PlayerNameSchema,
         ready: z.boolean(),
         isCursed: z.boolean(),
-        isEliminated: z.boolean(),
+        lives: z.number().int().nonnegative(),
+        velocity: z.number().finite().nonnegative(),
         position: z
           .object({
             x: z

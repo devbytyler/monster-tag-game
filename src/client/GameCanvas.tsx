@@ -14,10 +14,12 @@ import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
 
 interface GameCanvasProps {
   snapshot: RefObject<{
+    resetVersion: number;
     players: readonly {
       id: string;
       isCursed: boolean;
-      isEliminated: boolean;
+      lives: number;
+      velocity: number;
       position: PlayerPosition | null;
     }[];
     enemies: readonly Enemy[];
@@ -127,16 +129,17 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
       lastFrame = now;
       const current = snapshot.current;
       if (current !== lastSnapshot) {
+        const reset = current?.resetVersion !== lastSnapshot?.resetVersion;
         lastSnapshot = current;
         const ids = new Set<string>();
         for (const player of current?.players ?? []) {
-          if (player.id === currentPlayerId && player.isEliminated) {
+          if (player.id === currentPlayerId && player.lives === 0) {
             localPosition = null;
             continue;
           }
           if (!player.position) continue;
           if (player.id === currentPlayerId) {
-            if (!localPosition) localPosition = player.position;
+            if (!localPosition || reset) localPosition = player.position;
             correction = {
               x: player.position.x - localPosition.x,
               y: player.position.y - localPosition.y,
@@ -145,7 +148,7 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
             ids.add(player.id);
             const previous = remotes.get(player.id);
             remotes.set(player.id, {
-              from: previous ? interpolate(previous, now) : player.position,
+              from: previous && !reset ? interpolate(previous, now) : player.position,
               to: player.position,
               receivedAt: now,
             });
@@ -159,7 +162,7 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
           enemyIds.add(enemy.id);
           const previous = enemies.get(enemy.id);
           enemies.set(enemy.id, {
-            from: previous ? interpolate(previous, now) : enemy.position,
+            from: previous && !reset ? interpolate(previous, now) : enemy.position,
             to: enemy.position,
             receivedAt: now,
           });
@@ -168,8 +171,9 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
           if (!enemyIds.has(id)) enemies.delete(id);
         }
       }
-      if (localPosition) {
-        localPosition = movePlayer(localPosition, input, dt);
+      const localPlayer = current?.players.find((player) => player.id === currentPlayerId);
+      if (localPosition && localPlayer) {
+        localPosition = movePlayer(localPosition, input, localPlayer.velocity, dt);
         const factor = 1 - Math.exp(-10 * dt);
         localPosition = clampPlayerPosition({
           x: localPosition.x + correction.x * factor,
@@ -179,7 +183,7 @@ export function GameCanvas({ snapshot, currentPlayerId, enabled, onInputChange }
       }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
       for (const player of current?.players ?? []) {
-        if (player.isEliminated) continue;
+        if (player.lives === 0) continue;
         const remote = remotes.get(player.id);
         const position =
           player.id === currentPlayerId ? localPosition : remote && interpolate(remote, now);

@@ -3,7 +3,7 @@ import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPEED } from "./enemy";
 import { PLAYER_RADIUS } from "./arena";
 
 describe("enemies", () => {
-  const enemy = { id: "enemy", position: { x: 100, y: 100 } };
+  const enemy = { id: "enemy", velocity: ENEMY_SPEED, position: { x: 100, y: 100 } };
 
   it("chases the cursed player at a fixed speed and does not overshoot", () => {
     const players = [
@@ -19,6 +19,12 @@ describe("enemies", () => {
       y: 100,
     });
     expect(advanceEnemies([enemy], players, null, 1).enemies[0]).toEqual(enemy);
+    expect(
+      advanceEnemies([{ ...enemy, velocity: 20 }], players, "cursed", 0.5).enemies[0].position,
+    ).toEqual({ x: 110, y: 100 });
+    expect(
+      advanceEnemies([{ ...enemy, velocity: 0 }], players, "cursed", 1).enemies[0].position,
+    ).toEqual(enemy.position);
   });
 
   it("eliminates every player touching any enemy, regardless of curse", () => {
@@ -28,11 +34,8 @@ describe("enemies", () => {
       { id: "other", position: { x: 100, y: 100 - radius } },
       { id: "safe", position: { x: 100 + radius + 1, y: 100 } },
     ];
-    expect(advanceEnemies([enemy], players, "cursed", 0).eliminatedIds).toEqual([
-      "cursed",
-      "other",
-    ]);
-    expect(advanceEnemies([enemy, enemy], players, "cursed", 0).eliminatedIds).toEqual([
+    expect(advanceEnemies([enemy], players, "cursed", 0).hitIds).toEqual(["cursed", "other"]);
+    expect(advanceEnemies([enemy, enemy], players, "cursed", 0).hitIds).toEqual([
       "cursed",
       "other",
     ]);
