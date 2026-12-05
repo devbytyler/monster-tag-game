@@ -37,7 +37,7 @@ export interface GameConfig {
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: [{ id: "enemy-1", velocity: 80, acceleration: 1.05 }],
+  enemies: [{ id: "enemy-1", velocity: 70, acceleration: 1.05 }],
   mods: [
     { type: "velocity", amount: 50, time: 10 },
     { type: "velocity", amount: 50, time: 10 },

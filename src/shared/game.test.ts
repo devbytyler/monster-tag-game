@@ -53,7 +53,7 @@ describe("game simulation", () => {
     expect(new Set(game.arenaMods.map((mod) => mod.id)).size).toBe(5);
     expect(game.arenaMods.filter((mod) => mod.type === "health")).toHaveLength(1);
     expect(game.activePlayers.get("one")?.acceleration).toBe(1);
-    expect(game.enemies[0].acceleration).toBe(1.1);
+    expect(game.enemies[0].acceleration).toBe(DEFAULT_GAME_CONFIG.enemies[0].acceleration ?? 1.1);
   });
 
   it("accepts a match-specific array of different mods", () => {

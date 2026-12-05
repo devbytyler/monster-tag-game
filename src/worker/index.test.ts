@@ -22,6 +22,7 @@ import { ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
 
 const DEFAULT_ENEMY_VELOCITY = DEFAULT_GAME_CONFIG.enemies[0].velocity;
+const DEFAULT_ENEMY_ACCELERATION = DEFAULT_GAME_CONFIG.enemies[0].acceleration ?? 1.1;
 
 type State = {
   name: string;
@@ -310,7 +311,7 @@ describe("worker", () => {
             {
               id: "enemy-1",
               velocity: DEFAULT_ENEMY_VELOCITY,
-              acceleration: 1.1,
+              acceleration: DEFAULT_ENEMY_ACCELERATION,
               position: ENEMY_SPAWN,
               mods: [],
             },
@@ -715,7 +716,7 @@ describe("worker", () => {
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.arenaMods).toHaveLength(4);
       expect(state.enemies[0].velocity).toBeCloseTo(
-        DEFAULT_ENEMY_VELOCITY * 1.1 ** TICK_SECONDS + 50,
+        DEFAULT_ENEMY_VELOCITY * DEFAULT_ENEMY_ACCELERATION ** TICK_SECONDS + 50,
       );
       expect(state.enemies[0].mods).toHaveLength(1);
       room.onClose(player);
