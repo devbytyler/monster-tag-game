@@ -1,4 +1,5 @@
-import { circlesCollide, PLAYER_RADIUS, type PlayerPosition } from "./arena";
+import { circlesCollide, type Position } from "./arena";
+import { PLAYER_RADIUS } from "./player";
 
 export const CURSE_IMMUNITY_SECONDS = 1.5;
 
@@ -9,7 +10,7 @@ export interface CurseState {
 
 export function advanceCurse(
   state: CurseState,
-  players: readonly { id: string; position: PlayerPosition }[],
+  players: readonly { id: string; position: Position }[],
   dt: number,
 ): CurseState {
   const immunity = new Map<string, number>();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PLAYER_RADIUS } from "./arena";
+import { PLAYER_RADIUS } from "./player";
 import { advanceCurse, CURSE_IMMUNITY_SECONDS, type CurseState } from "./curse";
 
 describe("curse transfer", () => {

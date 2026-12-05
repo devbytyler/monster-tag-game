@@ -1,16 +1,15 @@
 import { Server, type Connection } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
+import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
 import {
   movePlayer,
   clampPlayerPosition,
+  PLAYER_DEFAULT_LIVES,
   PLAYER_RADIUS,
   PLAYER_SPEED,
   randomPlayerPosition,
-  TICK_RATE,
-  TICK_SECONDS,
   type MovementInput,
-  type PlayerPosition,
-} from "../shared/arena";
+} from "../shared/player";
 import { advanceCurse, type CurseState } from "../shared/curse";
 import {
   advanceEnemies,
@@ -25,15 +24,13 @@ type PlayerState = {
   name: string;
   ready: boolean;
   isCursed: boolean;
-  position: PlayerPosition | null;
+  position: Position | null;
   // Older hibernated connections may not have a velocity yet.
   velocity?: number;
   lives: number;
 };
 
-const DEFAULT_LIVES = 1;
-
-function spawnPosition(): PlayerPosition {
+function spawnPosition(): Position {
   let position = randomPlayerPosition(Math.random);
   if (
     Math.hypot(position.x - ENEMY_SPAWN.x, position.y - ENEMY_SPAWN.y) <
@@ -51,7 +48,7 @@ export class GameRoom extends Server<Env> {
   static options = { hibernate: true };
 
   private started = false;
-  private activePlayers = new Map<string, { position: PlayerPosition; velocity: number }>();
+  private activePlayers = new Map<string, { position: Position; velocity: number }>();
   private lives = new Map<string, number>();
   private resetVersion = 0;
   private enemies: Enemy[] = [];
@@ -193,7 +190,7 @@ export class GameRoom extends Server<Env> {
         ready: false,
         isCursed: false,
         position: null,
-        lives: DEFAULT_LIVES,
+        lives: PLAYER_DEFAULT_LIVES,
       });
     }
     this.broadcastRoomState(this.getPlayers(excludeId));
@@ -250,7 +247,7 @@ export class GameRoom extends Server<Env> {
   }
 
   onConnect(connection: Connection<PlayerState>) {
-    const lives = this.started ? 0 : DEFAULT_LIVES;
+    const lives = this.started ? 0 : PLAYER_DEFAULT_LIVES;
     connection.setState({
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       ready: false,

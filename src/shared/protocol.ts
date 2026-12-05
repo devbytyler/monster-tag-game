@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { ARENA_HEIGHT, ARENA_WIDTH, PLAYER_RADIUS } from "./arena";
+import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
+import { PLAYER_RADIUS } from "./player";
 
 export const PlayerNameSchema = z
   .string()

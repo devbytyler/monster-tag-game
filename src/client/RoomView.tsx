@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import usePartySocket from "partysocket/react";
-import type { MovementInput } from "../shared/arena";
+import type { MovementInput } from "../shared/player";
 import {
   PlayerNameSchema,
   ServerMessageSchema,

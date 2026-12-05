@@ -12,14 +12,8 @@ vi.mock("partyserver", () => ({
 }));
 
 import app from "./index";
-import {
-  ARENA_HEIGHT,
-  ARENA_WIDTH,
-  PLAYER_RADIUS,
-  PLAYER_SPEED,
-  TICK_SECONDS,
-  type PlayerPosition,
-} from "../shared/arena";
+import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../shared/arena";
+import { PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
 import { ENEMY_RADIUS, ENEMY_SPAWN, ENEMY_SPEED } from "../shared/enemy";
 import { ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
@@ -28,7 +22,7 @@ type State = {
   name: string;
   ready: boolean;
   isCursed: boolean;
-  position: PlayerPosition | null;
+  position: Position | null;
   velocity?: number;
   lives: number;
 };
@@ -50,7 +44,7 @@ function makeConnection(id: string) {
   return connection;
 }
 
-function ticksUntilEnemyHit(enemy: PlayerPosition, player: PlayerPosition) {
+function ticksUntilEnemyHit(enemy: Position, player: Position) {
   const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
   return Math.max(
     1,
@@ -58,7 +52,7 @@ function ticksUntilEnemyHit(enemy: PlayerPosition, player: PlayerPosition) {
   );
 }
 
-function advanceEnemyToHit(enemy: PlayerPosition, player: PlayerPosition) {
+function advanceEnemyToHit(enemy: Position, player: Position) {
   const ticks = ticksUntilEnemyHit(enemy, player);
   for (let tick = 0; tick < ticks; tick++) vi.advanceTimersToNextTimer();
 }

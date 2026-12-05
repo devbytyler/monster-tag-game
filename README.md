@@ -23,7 +23,7 @@ A real-time multiplayer arena tag & survival web game.
 src/
 ├── client/   # React lobby and canvas renderer
 ├── worker/   # Cloudflare Worker and partyserver Durable Object game rooms
-└── shared/   # Arena constants, room codes, and WebSocket protocol
+└── shared/   # Arena geometry, player and enemy simulation, room codes, and WebSocket protocol
 ```
 
 ## Local Development

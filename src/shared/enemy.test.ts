@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPEED } from "./enemy";
-import { PLAYER_RADIUS } from "./arena";
+import { PLAYER_RADIUS } from "./player";
 
 describe("enemies", () => {
   const enemy = { id: "enemy", velocity: ENEMY_SPEED, position: { x: 100, y: 100 } };

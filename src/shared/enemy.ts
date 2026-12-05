@@ -1,10 +1,5 @@
-import {
-  ARENA_HEIGHT,
-  ARENA_WIDTH,
-  circlesCollide,
-  PLAYER_RADIUS,
-  type PlayerPosition,
-} from "./arena";
+import { ARENA_HEIGHT, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
+import { PLAYER_RADIUS } from "./player";
 
 export const ENEMY_RADIUS = 8;
 export const ENEMY_SPEED = 8;
@@ -12,13 +7,13 @@ export const ENEMY_SPAWN = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
 
 export interface Enemy {
   id: string;
-  position: PlayerPosition;
+  position: Position;
   velocity: number;
 }
 
 export function advanceEnemies(
   enemies: readonly Enemy[],
-  players: readonly { id: string; position: PlayerPosition }[],
+  players: readonly { id: string; position: Position }[],
   cursedPlayerId: string | null,
   dt: number,
 ): { enemies: Enemy[]; hitIds: string[] } {

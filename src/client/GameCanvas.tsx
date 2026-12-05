@@ -1,14 +1,11 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../shared/arena";
 import {
-  ARENA_HEIGHT,
-  ARENA_WIDTH,
   clampPlayerPosition,
   movePlayer,
   PLAYER_RADIUS,
-  TICK_SECONDS,
   type MovementInput,
-  type PlayerPosition,
-} from "../shared/arena";
+} from "../shared/player";
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
 
@@ -22,7 +19,7 @@ interface GameCanvasProps {
       isCursed: boolean;
       lives: number;
       velocity: number;
-      position: PlayerPosition | null;
+      position: Position | null;
     }[];
     enemies: readonly Enemy[];
   } | null>;
@@ -109,10 +106,10 @@ export function GameCanvas({
     window.addEventListener("blur", releaseKeys);
     document.addEventListener("visibilitychange", onVisibilityChange);
 
-    type Remote = { from: PlayerPosition; to: PlayerPosition; receivedAt: number };
+    type Remote = { from: Position; to: Position; receivedAt: number };
     const remotes = new Map<string, Remote>();
     const enemies = new Map<string, Remote>();
-    const interpolate = (remote: Remote, now: number): PlayerPosition => {
+    const interpolate = (remote: Remote, now: number): Position => {
       const t = Math.min(1, (now - remote.receivedAt) / (TICK_SECONDS * 1000));
       return {
         x: remote.from.x + (remote.to.x - remote.from.x) * t,
