@@ -1,3 +1,4 @@
+import { PartySocket } from "partysocket";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import usePartySocket from "partysocket/react";
 import { ARENA_HEIGHT, ARENA_WIDTH } from "../shared/arena";
@@ -17,6 +18,7 @@ import {
   type RoomState,
 } from "../shared/protocol";
 import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
+import { getModAppearance } from "./modAppearance";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 const roomQuery = {
@@ -46,7 +48,11 @@ function formatMatchEvent(entry: MatchFeedEntry): string {
   }
 }
 
-function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
+function sameRoomSummary(
+  previous: RoomState | null,
+  next: RoomState,
+  localPlayerId: string,
+): boolean {
   return (
     previous !== null &&
     previous.started === next.started &&
@@ -57,7 +63,10 @@ function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
         player.id === other.id &&
         player.name === other.name &&
         player.ready === other.ready &&
-        player.health === other.health
+        player.health === other.health &&
+        (player.id !== localPlayerId ||
+          (player.mods.length === other.mods.length &&
+            player.mods.every((mod, modIndex) => mod.name === other.mods[modIndex].name)))
       );
     })
   );
@@ -178,7 +187,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       updateDebug("Disconnected.");
     },
     onMessage(event) {
-      if (typeof event.data !== "string") return;
+      if (!(event.currentTarget instanceof PartySocket) || typeof event.data !== "string") return;
       let raw: unknown;
       try {
         raw = JSON.parse(event.data);
@@ -241,7 +250,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             updateDebug("Waiting for room state...");
           }, DEBUG_REFRESH_MS);
         }
-        if (!sameRoomSummary(previous, next)) setRoomState(next);
+        if (!sameRoomSummary(previous, next, event.currentTarget.id)) setRoomState(next);
         if (!previous) setStatus("connected");
       } else if (parsed.data.type === "match_feed") {
         const { entries } = parsed.data;
@@ -341,7 +350,27 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             {started &&
               currentPlayer &&
               (currentPlayer.health > 0 ? (
-                <p className="text-sm text-zinc-300">Health: {currentPlayer.health}</p>
+                <div className="space-y-2 text-sm text-zinc-300">
+                  <p>Health: {currentPlayer.health}</p>
+                  {currentPlayer.mods.length > 0 && (
+                    <ul aria-label="Active mods" className="flex flex-wrap gap-2">
+                      {currentPlayer.mods.map(({ name }) => {
+                        const { color, textColor, symbol } = getModAppearance(name);
+                        return (
+                          <li
+                            key={name}
+                            title={name}
+                            className="grid size-5 place-items-center rounded-full font-sans text-xs font-bold"
+                            style={{ backgroundColor: color, color: textColor }}
+                          >
+                            <span aria-hidden="true">{symbol}</span>
+                            <span className="sr-only">{name}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               ) : (
                 <p role="status" className="text-sm font-semibold text-rose-400">
                   You are spectating.

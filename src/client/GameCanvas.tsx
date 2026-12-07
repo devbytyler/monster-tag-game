@@ -8,17 +8,11 @@ import {
 } from "../shared/player";
 import type { Enemy, EnemyImpact } from "../shared/enemy";
 import type { ActiveMod, ArenaMod } from "../shared/mod";
+import { getModAppearance } from "./modAppearance";
 
 const CANVAS_SCALE = 2;
 const MARKER_RADIUS = 7;
 const IMPACT_RADIUS = 5;
-const MOD_APPEARANCE: Record<string, { color: string; textColor: string; symbol: string }> = {
-  haste: { color: "#34d399", textColor: "#052e16", symbol: "S" },
-  drag: { color: "#fb923c", textColor: "#431407", symbol: "D" },
-  life: { color: "#fb7185", textColor: "#4c0519", symbol: "+" },
-  shield: { color: "#60a5fa", textColor: "#172554", symbol: "O" },
-};
-const UNKNOWN_MOD_APPEARANCE = { color: "#a1a1aa", textColor: "#18181b", symbol: "?" };
 
 export interface ImpactCueBatch {
   impacts: readonly EnemyImpact[];
@@ -226,7 +220,7 @@ export function GameCanvas({
       }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
       for (const mod of current?.arenaMods ?? []) {
-        const definition = MOD_APPEARANCE[mod.name] ?? UNKNOWN_MOD_APPEARANCE;
+        const definition = getModAppearance(mod.name);
         context.beginPath();
         context.arc(mod.position.x, mod.position.y, MARKER_RADIUS, 0, Math.PI * 2);
         context.fillStyle = definition.color;
