@@ -4,8 +4,9 @@ import { ENEMY_RADIUS } from "./enemy";
 import { MOD_RADIUS, MOD_STATS } from "./mod";
 import { PLAYER_RADIUS } from "./player";
 
+const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
 const NumericModSchema = z.object({
-  type: z.string().refine((value) => value.trim().length > 0),
+  name: ModNameSchema,
   stat: z.enum(MOD_STATS),
   amount: z.number().finite(),
   time: z.number().finite().positive().nullable(),
@@ -96,6 +97,22 @@ const RoomTickSchema = z.object({
 
 export const SNAPSHOT_VERSION_PARAM = "snapshot";
 export const COMPACT_SNAPSHOT_VERSION = "2";
+export const MATCH_FEED_PARAM = "feed";
+export const MATCH_FEED_VERSION = "1";
+export const MATCH_FEED_LIMIT = 8;
+
+const feedEntryFields = { id: z.number().int().positive(), name: z.string().min(1) };
+const MatchFeedEntrySchema = z.discriminatedUnion("type", [
+  z.object({
+    ...feedEntryFields,
+    type: z.literal("pickup_collected"),
+    collector: z.enum(["player", "enemy"]),
+    pickup: ModNameSchema,
+  }),
+  z.object({ ...feedEntryFields, type: z.literal("player_cursed") }),
+  z.object({ ...feedEntryFields, type: z.literal("player_eliminated") }),
+  z.object({ ...feedEntryFields, type: z.literal("player_respawned") }),
+]);
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
@@ -133,6 +150,10 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   RoomStateSchema,
   RoomTickSchema,
   z.object({
+    type: z.literal("match_feed"),
+    entries: z.array(MatchFeedEntrySchema).min(1).max(MATCH_FEED_LIMIT),
+  }),
+  z.object({
     type: z.literal("error"),
     message: z.string(),
   }),
@@ -141,6 +162,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 export type RoomState = z.infer<typeof RoomStateSchema>;
+export type MatchFeedEntry = z.infer<typeof MatchFeedEntrySchema>;
 type RoomTick = z.infer<typeof RoomTickSchema>;
 
 export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState | null {

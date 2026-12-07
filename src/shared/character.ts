@@ -46,18 +46,18 @@ export function addCharacterMod<T extends Character>(character: T, mod: Mod): T 
   if (value === undefined) return character;
   const updated = mod.amount === null ? character : addToStat(character, mod.stat, mod.amount);
   if (mod.time === null) return updated;
-  const existing = character.mods.find((active) => active.type === mod.type);
+  const existing = character.mods.find((active) => active.name === mod.name);
   if (!existing) return { ...updated, mods: [...character.mods, { ...mod }] };
   if (existing.stat !== mod.stat || (existing.amount === null) !== (mod.amount === null)) {
-    throw new Error(`Conflicting mod type ${mod.type}.`);
+    throw new Error(`Conflicting mod name ${mod.name}.`);
   }
   const time = existing.time + mod.time;
   const amount =
     existing.amount === null || mod.amount === null ? null : existing.amount + mod.amount;
   if (!Number.isFinite(time) || (amount !== null && !Number.isFinite(amount))) {
-    throw new Error(`Mod ${mod.type} exceeded numeric limits.`);
+    throw new Error(`Mod ${mod.name} exceeded numeric limits.`);
   }
-  const merged: ActiveMod = { type: mod.type, stat: mod.stat, amount, time };
+  const merged: ActiveMod = { name: mod.name, stat: mod.stat, amount, time };
   return {
     ...updated,
     mods: character.mods.map((active) => (active === existing ? merged : active)),

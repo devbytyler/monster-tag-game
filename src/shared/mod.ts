@@ -9,7 +9,7 @@ export const MOD_STATS = [
   "health",
 ] as const satisfies readonly (keyof CharacterStats)[];
 export type ModStat = (typeof MOD_STATS)[number];
-export type Mod = { type: string; stat: ModStat } & (
+export type Mod = { name: string; stat: ModStat } & (
   | { amount: number; time: number | null }
   | { amount: null; time: number }
 );
@@ -20,9 +20,9 @@ export type ArenaMod = Mod & { id: string; position: Position };
 export function createArenaMods(mods: readonly Mod[], random: () => number): ArenaMod[] {
   const definitions = new Map<string, { stat: ModStat; locked: boolean }>();
   return mods.map((mod, index) => {
-    const definition = definitions.get(mod.type);
+    const definition = definitions.get(mod.name);
     if (
-      !mod.type.trim() ||
+      !mod.name.trim() ||
       !MOD_STATS.some((stat) => stat === mod.stat) ||
       (mod.amount !== null && !Number.isFinite(mod.amount)) ||
       (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
@@ -32,7 +32,7 @@ export function createArenaMods(mods: readonly Mod[], random: () => number): Are
     ) {
       throw new Error(`Invalid mod at index ${index}.`);
     }
-    definitions.set(mod.type, { stat: mod.stat, locked: mod.amount === null });
+    definitions.set(mod.name, { stat: mod.stat, locked: mod.amount === null });
     return {
       ...mod,
       id: `mod-${index + 1}`,

@@ -13,13 +13,18 @@ import {
   gameOutcome,
   removeGamePlayer,
   restoreGame,
+  type GameEvent,
   type GameState,
 } from "../shared/game";
 import {
   COMPACT_SNAPSHOT_VERSION,
   ClientMessageSchema,
+  MATCH_FEED_LIMIT,
+  MATCH_FEED_PARAM,
+  MATCH_FEED_VERSION,
   SNAPSHOT_VERSION_PARAM,
   canStartRoom,
+  type MatchFeedEntry,
   type RoomState,
   type ServerMessage,
 } from "../shared/protocol";
@@ -28,6 +33,7 @@ const FULL_SNAPSHOT_INTERVAL = TICK_RATE;
 
 type PlayerState = {
   compactSnapshots?: boolean;
+  matchFeed?: boolean;
   name: string;
   ready: boolean;
   isCursed: boolean;
@@ -45,6 +51,7 @@ export class GameRoom extends Server<Env> {
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private inputChanged = false;
   private compactFrames = FULL_SNAPSHOT_INTERVAL - 1;
+  private matchFeed: MatchFeedEntry[] = [];
 
   onStart() {
     // Positions exist only after starting and survive hibernation on each socket.
@@ -66,7 +73,10 @@ export class GameRoom extends Server<Env> {
       const pickupCount = this.game.arenaMods.length;
       const result = advanceGame(this.game, this.inputs, TICK_SECONDS, Math.random);
       this.game = result.state;
-      for (const id of result.eliminatedIds) this.inputs.delete(id);
+      for (const event of result.events) {
+        if (event.type === "player_eliminated") this.inputs.delete(event.id);
+      }
+      this.publishEvents(result.events);
       const changed = this.inputChanged || result.changed;
       this.inputChanged = false;
       if (gameOutcome(this.game)) this.finishGame();
@@ -111,6 +121,70 @@ export class GameRoom extends Server<Env> {
     this.game = null;
     this.inputs.clear();
     this.inputChanged = false;
+    this.matchFeed = [];
+  }
+
+  private publishEvents(events: readonly GameEvent[], departing?: { id: string; name: string }) {
+    if (events.length === 0) return;
+    const names = new Map<string, string>();
+    const subscribers: Connection<PlayerState>[] = [];
+    for (const connection of this.getConnections<PlayerState>()) {
+      if (!connection.state || connection.id === departing?.id) continue;
+      names.set(connection.id, connection.state.name);
+      if (connection.state.matchFeed) subscribers.push(connection);
+    }
+    if (departing) names.set(departing.id, departing.name);
+
+    let id = this.matchFeed.at(-1)?.id ?? 0;
+    const entries: MatchFeedEntry[] = [];
+    for (const event of events) {
+      const name =
+        event.type === "pickup_collected" && event.collector === "enemy"
+          ? event.id
+          : names.get(event.id);
+      if (name === undefined) {
+        console.warn(`Missing player name for match event: ${event.type} (${event.id})`);
+        continue;
+      }
+      id++;
+      if (event.type === "pickup_collected") {
+        entries.push({
+          id,
+          name,
+          type: event.type,
+          collector: event.collector,
+          pickup: event.pickup,
+        });
+      } else {
+        entries.push({ id, name, type: event.type });
+      }
+    }
+    if (entries.length === 0) return;
+    this.matchFeed = [...this.matchFeed, ...entries].slice(-MATCH_FEED_LIMIT);
+    if (subscribers.length > 0) {
+      this.sendToConnections(
+        subscribers,
+        JSON.stringify({
+          type: "match_feed",
+          entries: entries.slice(-MATCH_FEED_LIMIT),
+        } satisfies ServerMessage),
+      );
+    }
+  }
+
+  private removeMatchPlayer(id: string, name: string, reason: "forfeit" | "disconnect") {
+    if (!this.game) return;
+    const wasPlaying = this.game.activePlayers.has(id);
+    const previousCurse = this.game.curse.cursedPlayerId;
+    this.game = removeGamePlayer(this.game, id, reason, Math.random);
+    if (wasPlaying) {
+      const events: GameEvent[] = [{ type: "player_eliminated", id }];
+      const cursedId = this.game.curse.cursedPlayerId;
+      if (cursedId && cursedId !== previousCurse) {
+        events.push({ type: "player_cursed", id: cursedId });
+      }
+      this.publishEvents(events, reason === "disconnect" ? { id, name } : undefined);
+    }
   }
 
   private getPlayers(excludeId?: string): RoomState["players"] {
@@ -180,12 +254,12 @@ export class GameRoom extends Server<Env> {
       enemies,
     };
     if (legacy.length > 0)
-      this.sendSnapshot(legacy, JSON.stringify(this.roomState(players, enemies)));
-    this.sendSnapshot(compact, JSON.stringify(tick));
+      this.sendToConnections(legacy, JSON.stringify(this.roomState(players, enemies)));
+    this.sendToConnections(compact, JSON.stringify(tick));
     this.compactFrames++;
   }
 
-  private sendSnapshot(connections: Connection<PlayerState>[], message: string) {
+  private sendToConnections(connections: Connection<PlayerState>[], message: string) {
     for (const connection of connections) {
       try {
         connection.send(message);
@@ -197,12 +271,12 @@ export class GameRoom extends Server<Env> {
 
   onConnect(connection: Connection<PlayerState>, context?: ConnectionContext) {
     const health = this.game ? 0 : PLAYER_DEFAULT_HEALTH;
-    const compactSnapshots =
-      context !== undefined &&
-      new URL(context.request.url).searchParams.get(SNAPSHOT_VERSION_PARAM) ===
-        COMPACT_SNAPSHOT_VERSION;
+    const params = context && new URL(context.request.url).searchParams;
+    const compactSnapshots = params?.get(SNAPSHOT_VERSION_PARAM) === COMPACT_SNAPSHOT_VERSION;
+    const matchFeed = params?.get(MATCH_FEED_PARAM) === MATCH_FEED_VERSION;
     connection.setState({
       ...(compactSnapshots ? { compactSnapshots } : {}),
+      ...(matchFeed ? { matchFeed } : {}),
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       ready: false,
       isCursed: false,
@@ -211,13 +285,18 @@ export class GameRoom extends Server<Env> {
       health,
     });
     this.broadcastRoomState();
+    if (matchFeed && this.matchFeed.length > 0) {
+      this.sendToConnections(
+        [connection],
+        JSON.stringify({ type: "match_feed", entries: this.matchFeed } satisfies ServerMessage),
+      );
+    }
   }
 
   onClose(connection: Connection<PlayerState>) {
     if (!connection.state) return;
     this.inputs.delete(connection.id);
-    if (this.game)
-      this.game = removeGamePlayer(this.game, connection.id, "disconnect", Math.random);
+    this.removeMatchPlayer(connection.id, connection.state.name, "disconnect");
     const players = this.getPlayers(connection.id);
     if (players.length === 0) {
       this.stopLoop();
@@ -281,9 +360,9 @@ export class GameRoom extends Server<Env> {
         return;
       }
       this.inputs.delete(connection.id);
-      this.game = removeGamePlayer(this.game, connection.id, "forfeit", Math.random);
+      this.removeMatchPlayer(connection.id, connection.state.name, "forfeit");
       connection.setState({ ...connection.state, health: 0 });
-      if (gameOutcome(this.game)) this.finishGame();
+      if (this.game && gameOutcome(this.game)) this.finishGame();
       else this.broadcastRoomState();
     } else {
       if (this.game && parsed.data.type !== "start") {
@@ -329,6 +408,10 @@ export class GameRoom extends Server<Env> {
           }
         }
         this.startLoop();
+        this.broadcastRoomState();
+        const cursedId = this.game.curse.cursedPlayerId;
+        if (cursedId) this.publishEvents([{ type: "player_cursed", id: cursedId }]);
+        return;
       } else if (parsed.data.type === "set_name") {
         connection.setState({ ...connection.state, name: parsed.data.name });
       } else {

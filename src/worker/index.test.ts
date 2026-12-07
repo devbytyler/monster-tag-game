@@ -18,7 +18,7 @@ import { ENEMY_RADIUS, ENEMY_SPAWN } from "../shared/enemy";
 import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods } from "../shared/mod";
-import { applyRoomTick, ServerMessageSchema } from "../shared/protocol";
+import { applyRoomTick, MATCH_FEED_LIMIT, ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
 
 const DEFAULT_ENEMY_VELOCITY = DEFAULT_GAME_CONFIG.enemies[0].velocity;
@@ -615,8 +615,9 @@ describe("worker", () => {
       const second = makeConnection("two");
       const connections = vi.spyOn(room, "getConnections").mockReturnValue([first, second]);
       const broadcast = vi.spyOn(room, "broadcast");
+      const context = { request: new Request("https://example.test/room?feed=1") };
       for (const player of [first, second]) {
-        room.onConnect(player);
+        room.onConnect(player, context);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
       if (!first.state) throw new Error("Missing player state");
@@ -645,6 +646,15 @@ describe("worker", () => {
       expect(state.players[0].isCursed).toBe(true);
       expect(firstState).not.toHaveBeenCalled();
       expect(secondState).not.toHaveBeenCalled();
+      const respawn = {
+        type: "match_feed",
+        entries: [{ id: 2, type: "player_respawned", name: first.state.name }],
+      };
+      for (const player of [first, second]) {
+        expect(
+          ServerMessageSchema.parse(JSON.parse(String(vi.mocked(player.send).mock.lastCall?.[0]))),
+        ).toEqual(respawn);
+      }
       vi.advanceTimersByTime(100);
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
@@ -672,7 +682,7 @@ describe("worker", () => {
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
       const broadcast = vi.spyOn(room, "broadcast");
-      room.onConnect(player);
+      room.onConnect(player, { request: new Request("https://example.test/room?feed=1") });
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(player, JSON.stringify({ type: "start" }));
       room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0 }));
@@ -689,7 +699,63 @@ describe("worker", () => {
       expect(state.started).toBe(true);
       expect(state.players[0].velocity).toBe(PLAYER_SPEED);
       expect(state.players[0].mods).toEqual([]);
+      expect(
+        vi
+          .mocked(player.send)
+          .mock.calls.map(([message]) => ServerMessageSchema.parse(JSON.parse(String(message)))),
+      ).toEqual([
+        {
+          type: "match_feed",
+          entries: [{ id: 1, type: "player_cursed", name: player.state?.name }],
+        },
+        {
+          type: "match_feed",
+          entries: [
+            {
+              id: 2,
+              type: "pickup_collected",
+              name: player.state?.name,
+              collector: "player",
+              pickup: "haste",
+            },
+          ],
+        },
+      ]);
       room.onClose(player);
+    });
+
+    it("replays only the most recent match events to a late spectator", () => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      const advanceEnemies = enemySimulation.advanceEnemies;
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation(
+        (enemies, players, _cursedPlayerId, dt) => advanceEnemies(enemies, players, null, dt),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const first = makeConnection("one");
+      const second = makeConnection("two");
+      const late = makeConnection("late");
+      const connections = vi.spyOn(room, "getConnections").mockReturnValue([first, second]);
+      const context = { request: new Request("https://example.test/room?feed=1") };
+      room.onConnect(first, context);
+      room.onConnect(second);
+      room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(first, JSON.stringify({ type: "start" }));
+      vi.advanceTimersByTime(18000);
+
+      const liveEntries = vi.mocked(first.send).mock.calls.flatMap(([message]) => {
+        const parsed = ServerMessageSchema.parse(JSON.parse(String(message)));
+        return parsed.type === "match_feed" ? parsed.entries : [];
+      });
+      expect(liveEntries.length).toBeGreaterThan(MATCH_FEED_LIMIT);
+      expect(second.send).not.toHaveBeenCalled();
+
+      connections.mockReturnValue([first, second, late]);
+      room.onConnect(late, context);
+      expect(
+        vi.mocked(late.send).mock.calls.map(([message]) => JSON.parse(String(message))),
+      ).toEqual([{ type: "match_feed", entries: liveEntries.slice(-MATCH_FEED_LIMIT) }]);
     });
 
     it("refreshes compact clients on pickup collection and after 29 compact updates", () => {
@@ -711,7 +777,7 @@ describe("worker", () => {
       const pickup = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (pickup.type !== "room_state") throw new Error("Missing pickup refresh");
       expect(pickup.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length - 1);
-      expect(pickup.players[0].mods[0].type).toBe("haste");
+      expect(pickup.players[0].mods[0].name).toBe("haste");
       const sent = vi.mocked(player.send);
       sent.mockClear();
       broadcast.mockClear();
@@ -778,7 +844,7 @@ describe("worker", () => {
       expect(state.players[0].health).toBe(2);
       expect(state.players[0].velocity).toBe(PLAYER_SPEED);
       expect(state.players[0].mods).toEqual([]);
-      expect(state.arenaMods.some((mod) => mod.type === "life")).toBe(false);
+      expect(state.arenaMods.some((mod) => mod.name === "life")).toBe(false);
       room.onMessage(player, JSON.stringify({ type: "leave_game" }));
       const lobby = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (lobby.type !== "room_state") throw new Error("Missing lobby state");
@@ -799,7 +865,7 @@ describe("worker", () => {
       if (!player.state) throw new Error("Missing player state");
       player.setState({ ...player.state, velocity: 30 });
       const drag = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5).find(
-        (mod) => mod.type === "drag",
+        (mod) => mod.name === "drag",
       );
       if (!drag) throw new Error("Missing drag pickup");
       const spawnRandom = (drag.position.x - PLAYER_RADIUS) / (ARENA_WIDTH - 2 * PLAYER_RADIUS);

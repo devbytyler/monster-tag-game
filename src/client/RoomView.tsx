@@ -3,21 +3,41 @@ import usePartySocket from "partysocket/react";
 import type { MovementInput } from "../shared/player";
 import {
   COMPACT_SNAPSHOT_VERSION,
+  MATCH_FEED_LIMIT,
+  MATCH_FEED_PARAM,
+  MATCH_FEED_VERSION,
   PlayerNameSchema,
   SNAPSHOT_VERSION_PARAM,
   ServerMessageSchema,
   applyRoomTick,
   canStartRoom,
   type ClientMessage,
+  type MatchFeedEntry,
   type RoomState,
 } from "../shared/protocol";
 import { GameCanvas } from "./GameCanvas";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
-const snapshotQuery = { [SNAPSHOT_VERSION_PARAM]: COMPACT_SNAPSHOT_VERSION };
+const roomQuery = {
+  [SNAPSHOT_VERSION_PARAM]: COMPACT_SNAPSHOT_VERSION,
+  [MATCH_FEED_PARAM]: MATCH_FEED_VERSION,
+};
 const DEBUG_REFRESH_MS = 100;
 const INVALID_ROOM_MESSAGE = "Received an invalid room message.";
 const MISSING_SNAPSHOT = "Received a room update without a matching room snapshot.";
+
+function formatMatchEvent(entry: MatchFeedEntry): string {
+  switch (entry.type) {
+    case "pickup_collected":
+      return `${entry.name} collected ${entry.pickup}`;
+    case "player_cursed":
+      return `${entry.name} is cursed!`;
+    case "player_eliminated":
+      return `${entry.name} is eliminated`;
+    case "player_respawned":
+      return `${entry.name} respawned`;
+  }
+}
 
 function sameRoomSummary(previous: RoomState | null, next: RoomState): boolean {
   return (
@@ -102,6 +122,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [roomError, setRoomError] = useState<string | null>(null);
   const [view, setView] = useState<"room" | "game">("room");
   const [gameResult, setGameResult] = useState<string | null>(null);
+  const [matchFeed, setMatchFeed] = useState<MatchFeedEntry[]>([]);
   const snapshot = useRef<RoomState | null>(null);
   const gameSnapshot = useRef<RoomState | null>(null);
   const hasTickBaseline = useRef(false);
@@ -132,13 +153,14 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const socket = usePartySocket({
     party: "game-room",
     room: roomCode,
-    query: snapshotQuery,
+    query: roomQuery,
     onOpen() {
       setStatus("connecting");
       setRoomState(null);
       setRoomError(null);
       setView("room");
       setGameResult(null);
+      setMatchFeed([]);
       inputAllowed.current = false;
       hasTickBaseline.current = false;
       snapshot.current = null;
@@ -188,6 +210,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         hasTickBaseline.current = next.started;
         snapshot.current = next;
         if (next.started) gameSnapshot.current = next;
+        if (next.started && !previous?.started) setMatchFeed([]);
         if (next.started && previous && !previous.started) {
           inputAllowed.current = true;
           setView("game");
@@ -205,6 +228,9 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         }
         if (!sameRoomSummary(previous, next)) setRoomState(next);
         if (!previous) setStatus("connected");
+      } else if (parsed.data.type === "match_feed") {
+        const { entries } = parsed.data;
+        setMatchFeed((previous) => [...previous, ...entries].slice(-MATCH_FEED_LIMIT));
       } else if (parsed.data.type === "game_over") {
         setGameResult(parsed.data.winner ? `${parsed.data.winner} wins!` : "Game over.");
       } else if (parsed.data.type === "error") {
@@ -443,6 +469,23 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           )}
         </div>
       </section>
+
+      {(showingGame || roomState?.started) && (
+        <section aria-labelledby="message-board-heading" className="space-y-2 break-words text-sm">
+          <h2 id="message-board-heading">Message Board</h2>
+          <div role="log" aria-labelledby="message-board-heading">
+            {matchFeed.length === 0 ? (
+              <p>No events yet.</p>
+            ) : (
+              <ol>
+                {matchFeed.map((entry) => (
+                  <li key={entry.id}>{formatMatchEvent(entry)}</li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </section>
+      )}
 
       <details
         ref={detailsRef}

@@ -29,6 +29,10 @@ Architecture decisions, gameplay specs, performance patterns, and Cloudflare cos
 
 ## 3. Architecture & Separation of Concerns
 
+Prioritize working gameplay and features first; leave visual design and graphics polish until last.
+
+Cursed! is unreleased. Breaking changes are acceptable for now; backwards compatibility is not required.
+
 Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.json`).
 
 ### Directory Responsibilities

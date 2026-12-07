@@ -221,7 +221,7 @@ export function GameCanvas({
       }
       context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
       for (const mod of current?.arenaMods ?? []) {
-        const definition = MOD_APPEARANCE[mod.type] ?? UNKNOWN_MOD_APPEARANCE;
+        const definition = MOD_APPEARANCE[mod.name] ?? UNKNOWN_MOD_APPEARANCE;
         context.beginPath();
         context.arc(mod.position.x, mod.position.y, MOD_RADIUS, 0, Math.PI * 2);
         context.fillStyle = definition.color;

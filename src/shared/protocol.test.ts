@@ -41,7 +41,7 @@ describe("protocol schemas", () => {
       arenaMods: [
         {
           id: "pickup",
-          type: "haste",
+          name: "haste",
           stat: "velocity",
           amount: 50,
           time: 10,
@@ -60,17 +60,21 @@ describe("protocol schemas", () => {
       velocity: -20,
       position: { x: 51.123456789, y: 50 },
     };
+    const activeMod = { name: "drag", stat: "velocity", amount: -50, time: 10 } as const;
     const tick = ServerMessageSchema.parse({
       type: "room_tick",
       enemies: [],
-      players: [moved, { ...player, id: "two", position: null, health: 0 }],
+      players: [
+        { ...moved, mods: [activeMod] },
+        { ...player, id: "two", position: null, health: 0 },
+      ],
     });
     if (tick.type !== "room_tick") throw new Error("Missing compact snapshot");
     const merged = applyRoomTick(base, tick);
     expect(merged).toEqual({
       ...base,
       players: [
-        { ...moved, name: "One", ready: true },
+        { ...moved, name: "One", ready: true, mods: [activeMod] },
         { ...player, id: "two", name: "Two", ready: false, position: null, health: 0 },
       ],
     });
@@ -287,13 +291,16 @@ describe("protocol schemas", () => {
   });
 
   it("validates arena pickups and temporary or permanent player mods", () => {
-    const mod = { type: "haste", stat: "velocity", amount: 50, time: 10 };
+    const stats = { stat: "velocity", amount: 50, time: 10 };
+    const mod = { name: "haste", ...stats };
+    const position = { x: 100, y: 100 };
+    const enemy = { id: "enemy", velocity: 100, acceleration: 1.1, position, mods: [mod] };
     const state = {
       type: "room_state",
       started: true,
       connections: 1,
-      arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, ...mod }],
-      enemies: [],
+      arenaMods: [{ id: "mod-1", position, ...mod }],
+      enemies: [enemy],
       players: [
         {
           id: "one",
@@ -313,6 +320,12 @@ describe("protocol schemas", () => {
     expect(
       ServerMessageSchema.safeParse({
         ...state,
+        arenaMods: [{ id: "mod-1", position, type: "haste", ...stats }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
         arenaMods: [{ ...state.arenaMods[0], time: -1 }],
       }).success,
     ).toBe(false);
@@ -322,14 +335,14 @@ describe("protocol schemas", () => {
         arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, mod }],
       }).success,
     ).toBe(false);
-    const health = { type: "life", stat: "health", amount: 1, time: null };
+    const health = { name: "life", stat: "health", amount: 1, time: null };
     const healthState = {
       ...state,
-      arenaMods: [{ id: "health", position: { x: 100, y: 100 }, ...health }],
+      arenaMods: [{ id: "health", position, ...health }],
       players: [{ ...state.players[0], mods: [] }],
     };
     expect(ServerMessageSchema.parse(healthState)).toEqual(healthState);
-    const acceleration = { type: "focus", stat: "acceleration", amount: 0.1, time: 10 };
+    const acceleration = { name: "focus", stat: "acceleration", amount: 0.1, time: 10 };
     expect(
       ServerMessageSchema.safeParse({
         ...state,
@@ -337,7 +350,7 @@ describe("protocol schemas", () => {
         players: [{ ...state.players[0], mods: [acceleration] }],
       }).success,
     ).toBe(true);
-    const shield = { type: "shield", stat: "health", amount: null, time: 10 };
+    const shield = { name: "shield", stat: "health", amount: null, time: 10 };
     expect(
       ServerMessageSchema.safeParse({
         ...state,

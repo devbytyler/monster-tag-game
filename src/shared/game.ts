@@ -22,6 +22,10 @@ export interface GameState {
   multiplayer: boolean;
 }
 
+export type GameEvent =
+  | { type: "pickup_collected"; collector: "player" | "enemy"; id: string; pickup: string }
+  | { type: "player_cursed" | "player_eliminated" | "player_respawned"; id: string };
+
 type GamePlayer = {
   id: string;
   health: number;
@@ -39,17 +43,18 @@ export interface GameConfig {
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [{ id: "enemy-1", velocity: 50, acceleration: 1.025 }],
   mods: [
-    { type: "haste", stat: "velocity", amount: 50, time: 10 },
-    { type: "haste", stat: "velocity", amount: 50, time: 10 },
-    { type: "haste", stat: "velocity", amount: 50, time: 10 },
-    { type: "haste", stat: "velocity", amount: 50, time: 10 },
-    { type: "life", stat: "health", amount: 1, time: null },
-    { type: "shield", stat: "health", amount: null, time: 10 },
-    { type: "drag", stat: "velocity", amount: -50, time: 10 },
+    { name: "haste", stat: "velocity", amount: 50, time: 10 },
+    { name: "haste", stat: "velocity", amount: 50, time: 10 },
+    { name: "haste", stat: "velocity", amount: 50, time: 10 },
+    { name: "haste", stat: "velocity", amount: 50, time: 10 },
+    { name: "life", stat: "health", amount: 1, time: null },
+    { name: "shield", stat: "health", amount: null, time: 10 },
+    { name: "drag", stat: "velocity", amount: -50, time: 10 },
   ],
 };
 
 const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
+const NO_EVENTS: readonly GameEvent[] = [];
 
 function spawnPosition(random: () => number): Position {
   let position = randomPlayerPosition(random);
@@ -234,12 +239,12 @@ export function advanceGame(
   inputs: ReadonlyMap<string, MovementInput>,
   dt: number,
   random: () => number,
-): { state: GameState; changed: boolean; eliminatedIds: string[] } {
+): { state: GameState; changed: boolean; events: readonly GameEvent[] } {
   const activePlayers = new Map(state.activePlayers);
   const health = new Map(state.health);
   let changed = false;
   let cursedEliminated = false;
-  const eliminatedIds: string[] = [];
+  let events: GameEvent[] | undefined;
   for (const [id, player] of activePlayers) {
     const input = inputs.get(id);
     const remaining = health.get(id);
@@ -251,7 +256,7 @@ export function advanceGame(
     if (updatedHealth <= 0) {
       health.set(id, 0);
       activePlayers.delete(id);
-      eliminatedIds.push(id);
+      (events ??= []).push({ type: "player_eliminated", id });
       if (id === state.curse.cursedPlayerId) cursedEliminated = true;
       changed = true;
       continue;
@@ -296,7 +301,7 @@ export function advanceGame(
     health.set(id, Math.max(0, remaining - 1));
     if (remaining <= 1) {
       activePlayers.delete(id);
-      eliminatedIds.push(id);
+      (events ??= []).push({ type: "player_eliminated", id });
       if (id === state.curse.cursedPlayerId) cursedEliminated = true;
     } else {
       activePlayers.set(id, {
@@ -304,6 +309,7 @@ export function advanceGame(
         position: respawnPosition(random, enemies),
         respawnVersion: player.respawnVersion + 1,
       });
+      (events ??= []).push({ type: "player_respawned", id });
     }
     changed = true;
   }
@@ -328,6 +334,7 @@ export function advanceGame(
     const { id: _id, position: _position, ...effect } = mod;
     if (collector) {
       const [id, player] = collector;
+      (events ??= []).push({ type: "pickup_collected", collector: "player", id, pickup: mod.name });
       const remaining = health.get(id);
       if (remaining === undefined || remaining <= 0) {
         throw new Error(`Missing active health for ${id}`);
@@ -339,13 +346,19 @@ export function advanceGame(
       if (updatedHealth <= 0) {
         health.set(id, 0);
         activePlayers.delete(id);
-        eliminatedIds.push(id);
+        events.push({ type: "player_eliminated", id });
         if (id === state.curse.cursedPlayerId) cursedEliminated = true;
       } else {
         health.set(id, updatedHealth);
         activePlayers.set(id, updatedPlayer);
       }
     } else {
+      (events ??= []).push({
+        type: "pickup_collected",
+        collector: "enemy",
+        id: enemies[enemyIndex].id,
+        pickup: mod.name,
+      });
       enemies = enemies.map((enemy, index) =>
         index === enemyIndex ? addCharacterMod(enemy, effect) : enemy,
       );
@@ -366,7 +379,11 @@ export function advanceGame(
     })),
     dt,
   );
-  if (curse.cursedPlayerId !== state.curse.cursedPlayerId) changed = true;
+  if (curse.cursedPlayerId !== state.curse.cursedPlayerId) {
+    changed = true;
+    if (curse.cursedPlayerId)
+      (events ??= []).push({ type: "player_cursed", id: curse.cursedPlayerId });
+  }
   return {
     state: {
       ...state,
@@ -377,6 +394,6 @@ export function advanceGame(
       curse,
     },
     changed,
-    eliminatedIds,
+    events: events ?? NO_EVENTS,
   };
 }

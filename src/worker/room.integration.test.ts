@@ -74,8 +74,8 @@ describe("room WebSocket integration", () => {
   });
 
   it("accepts late spectators and includes them in the next match", async () => {
-    const connect = (id: string) => {
-      const client = new TestClient(`${url}?_pk=${id}`);
+    const connect = (id: string, feed = false) => {
+      const client = new TestClient(`${url}?_pk=${id}${feed ? "&feed=1" : ""}`);
       clients.push(client);
       return client;
     };
@@ -86,8 +86,10 @@ describe("room WebSocket integration", () => {
 
     const first = connect("one");
     await first.next(stateWith(1, false));
-    const second = connect("two");
+    const second = connect("two", true);
     await Promise.all([first.next(stateWith(2, false)), second.next(stateWith(2, false))]);
+    first.send({ type: "set_name", name: "Alice" });
+    second.send({ type: "set_name", name: "Blake" });
     first.send({ type: "toggle_ready" });
     second.send({ type: "toggle_ready" });
     await first.next(
@@ -100,16 +102,28 @@ describe("room WebSocket integration", () => {
     ).toBe(true);
     if (started.type !== "room_state") throw new Error("Missing started state");
     expect(started.players.filter((player) => player.isCursed)).toHaveLength(1);
+    const feed = (message: ServerMessage) => message.type === "match_feed";
+    const opening = {
+      id: 1,
+      type: "player_cursed",
+      name: started.players.find((player) => player.isCursed)?.name,
+    };
+    expect(await second.next(feed)).toEqual({ type: "match_feed", entries: [opening] });
+    first.send({ type: "ping" });
+    expect(await first.next((message) => feed(message) || message.type === "pong")).toEqual({
+      type: "pong",
+      connections: 2,
+    });
     expect(started.arenaMods).toHaveLength(7);
     expect(started.arenaMods[0]).toEqual({
       id: expect.any(String),
       position: { x: expect.any(Number), y: expect.any(Number) },
-      type: "haste",
+      name: "haste",
       stat: "velocity",
       amount: 50,
       time: 10,
     });
-    expect(started.arenaMods.filter((mod) => mod.type === "life")).toHaveLength(1);
+    expect(started.arenaMods.filter((mod) => mod.name === "life")).toHaveLength(1);
     expect(started.players.every((player) => player.mods.length === 0)).toBe(true);
     const firstSpawn = started.players.find((player) => player.id === "one")?.position;
     const secondSpawn = started.players.find((player) => player.id === "two")?.position;
@@ -126,13 +140,17 @@ describe("room WebSocket integration", () => {
 
     second.send({ type: "toggle_ready" });
     await second.next((message) => message.type === "error");
-    const late = connect("late");
+    const late = connect("late", true);
     const joined = await late.next(stateWith(3, true));
     if (joined.type !== "room_state") throw new Error("Missing spectator state");
     expect(joined.players.find((player) => player.id === "late")).toMatchObject({
       health: 0,
       position: null,
       isCursed: false,
+    });
+    expect(await late.next(feed)).toMatchObject({
+      type: "match_feed",
+      entries: expect.arrayContaining([opening]),
     });
     late.send({ type: "move", x: 1, y: 0 });
     expect(await late.next((message) => message.type === "error")).toEqual({
@@ -141,6 +159,12 @@ describe("room WebSocket integration", () => {
     });
 
     await first.close();
+    const firstName = started.players.find((player) => player.id === "one")?.name;
+    const eliminated = (name: string | undefined) => (message: ServerMessage) =>
+      message.type === "match_feed" &&
+      message.entries.some((entry) => entry.type === "player_eliminated" && entry.name === name);
+    const departure = await second.next(eliminated(firstName));
+    expect(await late.next(eliminated(firstName))).toEqual(departure);
     const result = await second.next((message) => message.type === "game_over");
     expect(result.type === "game_over" && result.winner).toBe(
       started.players.find((player) => player.id === "two")?.name,
@@ -175,7 +199,22 @@ describe("room WebSocket integration", () => {
     expect(
       rematch.type === "room_state" && rematch.players.every((player) => player.health === 1),
     ).toBe(true);
+    if (rematch.type !== "room_state") throw new Error("Missing rematch state");
+    expect(
+      await late.next((message) => message.type === "match_feed" && message.entries[0].id === 1),
+    ).toEqual({
+      type: "match_feed",
+      entries: [
+        {
+          id: 1,
+          type: "player_cursed",
+          name: rematch.players.find((player) => player.isCursed)?.name,
+        },
+      ],
+    });
     second.send({ type: "leave_game" });
+    const forfeit = await late.next(eliminated("Blake"));
+    expect(await second.next(eliminated("Blake"))).toEqual(forfeit);
     await second.next(
       (message) =>
         message.type === "game_over" &&
