@@ -1,1 +1,34 @@
 @import "tailwindcss";
+
+.arena-frame {
+  display: grid;
+  gap: 1rem;
+  margin-block: 1.5rem;
+}
+
+.arena-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@media (min-width: 64rem) {
+  .arena-frame {
+    --arena-sidebar-width: clamp(14rem, 16vw, 20rem);
+    /* Leave room for the margins, debug summary and canvas border. */
+    --arena-play-height: max(12rem, 100dvh - 5.25rem - 1px);
+    max-width: min(
+      104rem,
+      calc(var(--arena-play-height) * var(--arena-ratio) + var(--arena-sidebar-width) + 1rem)
+    );
+  }
+
+  .arena-layout {
+    grid-template-columns: minmax(0, 1fr) var(--arena-sidebar-width);
+  }
+
+  .arena-sidebar {
+    /* Let the canvas set the row height; long feeds scroll within it. */
+    contain: size;
+  }
+}

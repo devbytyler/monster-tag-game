@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import usePartySocket from "partysocket/react";
+import { ARENA_HEIGHT, ARENA_WIDTH } from "../shared/arena";
 import type { MovementInput } from "../shared/player";
 import {
   COMPACT_SNAPSHOT_VERSION,
@@ -26,6 +27,9 @@ const DEBUG_REFRESH_MS = 100;
 const IMPACT_CUE_MS = 250;
 const INVALID_ROOM_MESSAGE = "Received an invalid room message.";
 const MISSING_SNAPSHOT = "Received a room update without a matching room snapshot.";
+const arenaSizing: CSSProperties & { "--arena-ratio": number } = {
+  "--arena-ratio": ARENA_WIDTH / ARENA_HEIGHT,
+};
 
 function formatMatchEvent(entry: MatchFeedEntry): string {
   switch (entry.type) {
@@ -298,7 +302,10 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     </p>
   );
   const messageBoard = (
-    <section aria-labelledby="message-board-heading" className="space-y-2 break-words text-sm">
+    <section
+      aria-labelledby="message-board-heading"
+      className="min-h-0 space-y-2 overflow-y-auto break-words text-sm"
+    >
       <h2 id="message-board-heading">Message Board</h2>
       {connectionNotice}
       {errorNotice}
@@ -318,10 +325,11 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
   return (
     <div
-      className={`w-full ${showingGame ? "max-w-[87.5rem]" : "max-w-md"} space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl`}
+      className={`w-full ${showingGame ? "arena-frame" : "max-w-md space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl"}`}
+      style={showingGame ? arenaSizing : undefined}
     >
       {showingGame ? (
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_14rem]">
+        <div className="arena-layout">
           <GameCanvas
             impactCues={impactCues}
             snapshot={gameSnapshot}
@@ -329,7 +337,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             enabled={playingGame}
             onInputChange={sendInput}
           />
-          <div className="flex flex-col gap-4 lg:self-stretch">
+          <div className="arena-sidebar flex min-h-0 flex-col gap-4">
             {started &&
               currentPlayer &&
               (currentPlayer.health > 0 ? (
@@ -350,7 +358,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
                 }
                 setView("room");
               }}
-              className="mt-auto w-full cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700"
+              className="mt-auto w-full shrink-0 cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700"
             >
               {playingGame ? "Leave Game (Forfeit)" : "Exit"}
             </button>
@@ -485,7 +493,11 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         onToggle={() =>
           updateDebug(status === "disconnected" ? "Disconnected." : "Waiting for room state...")
         }
-        className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4"
+        className={
+          showingGame
+            ? "open:space-y-2"
+            : "space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4"
+        }
       >
         <summary className="cursor-pointer text-sm font-semibold text-zinc-200">
           Room state (debug)
@@ -493,7 +505,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         <p className="text-xs text-zinc-400">Latest server broadcast of connected players.</p>
         <pre
           ref={debugRef}
-          className="overflow-x-auto rounded-lg bg-zinc-900 p-3 font-mono text-xs text-zinc-300"
+          className={`font-mono text-xs text-zinc-300 ${showingGame ? "max-h-[25dvh] overflow-auto" : "overflow-x-auto rounded-lg bg-zinc-900 p-3"}`}
         >
           Waiting for room state...
         </pre>

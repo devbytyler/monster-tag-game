@@ -58,7 +58,7 @@ function App() {
   };
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center bg-zinc-950 px-6 text-zinc-100">
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-zinc-950 px-6 text-zinc-100">
       {roomCode ? (
         <RoomView key={roomCode} roomCode={roomCode} onLeave={leaveRoom} />
       ) : (
