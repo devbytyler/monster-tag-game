@@ -8,10 +8,11 @@ import {
   type Player,
 } from "../shared/player";
 import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
-import { ENEMY_RADIUS, type Enemy } from "../shared/enemy";
+import { ENEMY_RADIUS, type Enemy, type EnemyImpact } from "../shared/enemy";
 import { MOD_RADIUS, type ActiveMod, type ArenaMod } from "../shared/mod";
 
 const CANVAS_SCALE = 2;
+const IMPACT_RADIUS = 5;
 const MOD_APPEARANCE: Record<string, { color: string; textColor: string; symbol: string }> = {
   haste: { color: "#34d399", textColor: "#052e16", symbol: "S" },
   drag: { color: "#fb923c", textColor: "#431407", symbol: "D" },
@@ -20,7 +21,13 @@ const MOD_APPEARANCE: Record<string, { color: string; textColor: string; symbol:
 };
 const UNKNOWN_MOD_APPEARANCE = { color: "#a1a1aa", textColor: "#18181b", symbol: "?" };
 
+export interface ImpactCueBatch {
+  impacts: readonly EnemyImpact[];
+  expiresAt: number;
+}
+
 interface GameCanvasProps {
+  impactCues: RefObject<ImpactCueBatch[]>;
   snapshot: RefObject<{
     players: readonly {
       id: string;
@@ -53,6 +60,7 @@ const movementKeys = new Set([
 ]);
 
 export function GameCanvas({
+  impactCues,
   snapshot,
   currentPlayerId,
   enabled,
@@ -262,6 +270,23 @@ export function GameCanvas({
         context.fillStyle = "#c084fc";
         context.fill();
       }
+      const cues = impactCues.current;
+      while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
+      for (const { impacts } of cues) {
+        context.lineWidth = 2;
+        context.strokeStyle = "#fef08a";
+        for (const { playerPosition, enemyPosition } of impacts) {
+          context.beginPath();
+          context.arc(
+            (playerPosition.x + enemyPosition.x) / 2,
+            (playerPosition.y + enemyPosition.y) / 2,
+            IMPACT_RADIUS,
+            0,
+            Math.PI * 2,
+          );
+          context.stroke();
+        }
+      }
       frame = requestAnimationFrame(render);
     };
     frame = requestAnimationFrame(render);
@@ -273,7 +298,7 @@ export function GameCanvas({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       releaseKeys();
     };
-  }, [snapshot, currentPlayerId, enabled, onInputChange]);
+  }, [impactCues, snapshot, currentPlayerId, enabled, onInputChange]);
 
   return (
     <figure className="space-y-2">

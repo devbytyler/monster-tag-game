@@ -15,7 +15,7 @@ import {
   type MatchFeedEntry,
   type RoomState,
 } from "../shared/protocol";
-import { GameCanvas } from "./GameCanvas";
+import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 const roomQuery = {
@@ -23,6 +23,7 @@ const roomQuery = {
   [MATCH_FEED_PARAM]: MATCH_FEED_VERSION,
 };
 const DEBUG_REFRESH_MS = 100;
+const IMPACT_CUE_MS = 250;
 const INVALID_ROOM_MESSAGE = "Received an invalid room message.";
 const MISSING_SNAPSHOT = "Received a room update without a matching room snapshot.";
 
@@ -125,6 +126,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [matchFeed, setMatchFeed] = useState<MatchFeedEntry[]>([]);
   const snapshot = useRef<RoomState | null>(null);
   const gameSnapshot = useRef<RoomState | null>(null);
+  const impactCues = useRef<ImpactCueBatch[]>([]);
   const hasTickBaseline = useRef(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const debugRef = useRef<HTMLPreElement>(null);
@@ -165,6 +167,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       hasTickBaseline.current = false;
       snapshot.current = null;
       gameSnapshot.current = null;
+      impactCues.current = [];
       updateDebug("Waiting for room state...");
     },
     onClose() {
@@ -209,8 +212,19 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         }
         hasTickBaseline.current = next.started;
         snapshot.current = next;
-        if (next.started) gameSnapshot.current = next;
-        if (next.started && !previous?.started) setMatchFeed([]);
+        if (next.started) {
+          gameSnapshot.current = next;
+          if (!previous?.started) {
+            impactCues.current = [];
+            setMatchFeed([]);
+          }
+          if (next.impacts) {
+            const now = performance.now();
+            const cues = impactCues.current.filter(({ expiresAt }) => expiresAt > now);
+            cues.push({ impacts: next.impacts, expiresAt: now + IMPACT_CUE_MS });
+            impactCues.current = cues;
+          }
+        }
         if (next.started && previous && !previous.started) {
           inputAllowed.current = true;
           setView("game");
@@ -309,6 +323,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
                   : "No player is cursed."}
           </p>
           <GameCanvas
+            impactCues={impactCues}
             snapshot={gameSnapshot}
             currentPlayerId={socket.id}
             finished={!roomState?.started}

@@ -3,7 +3,7 @@ export const ARENA_HEIGHT = 400;
 export const TICK_RATE = 30;
 export const TICK_SECONDS = 1 / TICK_RATE;
 
-const COLLISION_GRACE = 2;
+export const COLLISION_OVERLAP = 5;
 
 export interface Position {
   x: number;
@@ -18,6 +18,6 @@ export function circlesCollide(
 ): boolean {
   const dx = first.x - second.x;
   const dy = first.y - second.y;
-  const distance = Math.max(0, firstRadius + secondRadius - COLLISION_GRACE);
+  const distance = Math.max(0, firstRadius + secondRadius - COLLISION_OVERLAP);
   return dx * dx + dy * dy <= distance * distance;
 }

@@ -44,21 +44,37 @@ export const PlayerNameSchema = z
   .max(32)
   .regex(/^[^\p{C}]+$/u);
 
+const EnemyPositionSchema = z.object({
+  x: z
+    .number()
+    .min(ENEMY_RADIUS)
+    .max(ARENA_WIDTH - ENEMY_RADIUS),
+  y: z
+    .number()
+    .min(ENEMY_RADIUS)
+    .max(ARENA_HEIGHT - ENEMY_RADIUS),
+});
+const PlayerPositionSchema = z.object({
+  x: z
+    .number()
+    .min(PLAYER_RADIUS)
+    .max(ARENA_WIDTH - PLAYER_RADIUS),
+  y: z
+    .number()
+    .min(PLAYER_RADIUS)
+    .max(ARENA_HEIGHT - PLAYER_RADIUS),
+});
+const SnapshotImpactsSchema = z
+  .array(z.object({ playerPosition: PlayerPositionSchema, enemyPosition: EnemyPositionSchema }))
+  .min(1)
+  .readonly()
+  .optional();
 const EnemySchema = z.object({
   id: z.string().min(1),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(1),
   mods: z.array(ActiveModSchema),
-  position: z.object({
-    x: z
-      .number()
-      .min(ENEMY_RADIUS)
-      .max(ARENA_WIDTH - ENEMY_RADIUS),
-    y: z
-      .number()
-      .min(ENEMY_RADIUS)
-      .max(ARENA_HEIGHT - ENEMY_RADIUS),
-  }),
+  position: EnemyPositionSchema,
 });
 const PlayerTickSchema = z.object({
   id: z.string().min(1),
@@ -68,18 +84,7 @@ const PlayerTickSchema = z.object({
   acceleration: z.number().finite().min(1),
   mods: z.array(ActiveModSchema),
   respawnVersion: z.number().int().nonnegative(),
-  position: z
-    .object({
-      x: z
-        .number()
-        .min(PLAYER_RADIUS)
-        .max(ARENA_WIDTH - PLAYER_RADIUS),
-      y: z
-        .number()
-        .min(PLAYER_RADIUS)
-        .max(ARENA_HEIGHT - PLAYER_RADIUS),
-    })
-    .nullable(),
+  position: PlayerPositionSchema.nullable(),
 });
 const RoomStateSchema = z.object({
   type: z.literal("room_state"),
@@ -88,11 +93,13 @@ const RoomStateSchema = z.object({
   arenaMods: z.array(ArenaModSchema),
   enemies: z.array(EnemySchema),
   players: z.array(PlayerTickSchema.extend({ name: PlayerNameSchema, ready: z.boolean() })),
+  impacts: SnapshotImpactsSchema,
 });
 const RoomTickSchema = z.object({
   type: z.literal("room_tick"),
   enemies: z.array(EnemySchema),
   players: z.array(PlayerTickSchema),
+  impacts: SnapshotImpactsSchema,
 });
 
 export const SNAPSHOT_VERSION_PARAM = "snapshot";
@@ -174,7 +181,7 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
     if (player.id !== previous.id) return null;
     players.push({ ...player, name: previous.name, ready: previous.ready });
   }
-  return { ...base, enemies: tick.enemies, players };
+  return { ...base, enemies: tick.enemies, players, impacts: tick.impacts };
 }
 
 export function canStartRoom(players: readonly { ready: boolean }[]): boolean {

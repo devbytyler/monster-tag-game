@@ -1,6 +1,7 @@
 import { Server, type Connection, type ConnectionContext } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
+import type { EnemyImpact } from "../shared/enemy";
 import {
   PLAYER_ACCELERATION,
   PLAYER_DEFAULT_HEALTH,
@@ -78,28 +79,29 @@ export class GameRoom extends Server<Env> {
       }
       this.publishEvents(result.events);
       const changed = this.inputChanged || result.changed;
+      const impacts = result.impacts.length > 0 ? result.impacts : undefined;
       this.inputChanged = false;
-      if (gameOutcome(this.game)) this.finishGame();
+      if (gameOutcome(this.game)) this.finishGame(undefined, impacts);
       else if (changed) {
         if (
           this.game.arenaMods.length !== pickupCount ||
           this.compactFrames >= FULL_SNAPSHOT_INTERVAL - 1
         ) {
-          this.broadcastRoomState();
+          this.broadcastRoomState(undefined, impacts);
         } else {
-          this.broadcastGameTick();
+          this.broadcastGameTick(impacts);
         }
       }
     }, 1000 / TICK_RATE);
   }
 
-  private finishGame(excludeId?: string) {
+  private finishGame(excludeId?: string, impacts?: readonly EnemyImpact[]) {
     if (!this.game) throw new Error("Cannot finish a game that has not started.");
     const outcome = gameOutcome(this.game);
     if (!outcome) throw new Error("Cannot finish a game that is still in progress.");
     const players = this.getPlayers(excludeId);
     const winner = players.find((player) => player.id === outcome.winnerId)?.name ?? null;
-    this.broadcastRoomState(players);
+    this.broadcastRoomState(players, impacts);
     this.broadcast(JSON.stringify({ type: "game_over", winner } satisfies ServerMessage));
     this.stopLoop();
     for (const connection of this.getConnections<PlayerState>()) {
@@ -218,7 +220,11 @@ export class GameRoom extends Server<Env> {
     return this.game?.enemies.map((enemy) => ({ ...enemy, mods: [...enemy.mods] })) ?? [];
   }
 
-  private roomState(players: RoomState["players"], enemies = this.getEnemies()): RoomState {
+  private roomState(
+    players: RoomState["players"],
+    enemies = this.getEnemies(),
+    impacts?: readonly EnemyImpact[],
+  ): RoomState {
     return {
       type: "room_state",
       started: this.game !== null,
@@ -226,15 +232,16 @@ export class GameRoom extends Server<Env> {
       arenaMods: this.game ? [...this.game.arenaMods] : [],
       enemies,
       players,
+      impacts,
     };
   }
 
-  private broadcastRoomState(players = this.getPlayers()) {
+  private broadcastRoomState(players = this.getPlayers(), impacts?: readonly EnemyImpact[]) {
     this.compactFrames = 0;
-    this.broadcast(JSON.stringify(this.roomState(players)));
+    this.broadcast(JSON.stringify(this.roomState(players, undefined, impacts)));
   }
 
-  private broadcastGameTick() {
+  private broadcastGameTick(impacts?: readonly EnemyImpact[]) {
     const players: RoomState["players"] = [];
     const compact: Connection<PlayerState>[] = [];
     const legacy: Connection<PlayerState>[] = [];
@@ -244,7 +251,7 @@ export class GameRoom extends Server<Env> {
       (state?.compactSnapshots ? compact : legacy).push(connection);
     }
     if (compact.length === 0) {
-      this.broadcastRoomState(players);
+      this.broadcastRoomState(players, impacts);
       return;
     }
     const enemies = this.getEnemies();
@@ -252,9 +259,10 @@ export class GameRoom extends Server<Env> {
       type: "room_tick",
       players: players.map(({ name: _name, ready: _ready, ...player }) => player),
       enemies,
+      impacts,
     };
     if (legacy.length > 0)
-      this.sendToConnections(legacy, JSON.stringify(this.roomState(players, enemies)));
+      this.sendToConnections(legacy, JSON.stringify(this.roomState(players, enemies, impacts)));
     this.sendToConnections(compact, JSON.stringify(tick));
     this.compactFrames++;
   }

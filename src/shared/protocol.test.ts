@@ -69,6 +69,7 @@ describe("protocol schemas", () => {
         { ...player, id: "two", position: null, health: 0 },
       ],
     });
+
     if (tick.type !== "room_tick") throw new Error("Missing compact snapshot");
     const merged = applyRoomTick(base, tick);
     expect(merged).toEqual({
@@ -88,6 +89,31 @@ describe("protocol schemas", () => {
       ServerMessageSchema.safeParse({
         ...tick,
         players: [{ ...moved, position: { x: 0, y: 50 } }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates impact positions and does not carry them forward to a later tick", () => {
+    const impacts = [{ playerPosition: { x: 6.5, y: 50 }, enemyPosition: { x: 8, y: 51 } }];
+    const base: RoomState = {
+      type: "room_state",
+      started: true,
+      connections: 0,
+      players: [],
+      enemies: [],
+      arenaMods: [],
+    };
+    expect(ServerMessageSchema.parse({ ...base, impacts })).toEqual({ ...base, impacts });
+    const tick = { type: "room_tick" as const, players: [], enemies: [] };
+    const hit = ServerMessageSchema.parse({ ...tick, impacts });
+    if (hit.type !== "room_tick") throw new Error("Missing impact tick");
+    const merged = applyRoomTick(base, hit);
+    expect(merged?.impacts).toEqual(impacts);
+    expect(applyRoomTick(merged, tick)?.impacts).toBeUndefined();
+    expect(
+      ServerMessageSchema.safeParse({
+        ...tick,
+        impacts: [{ ...impacts[0], enemyPosition: { x: 6.5, y: 51 } }],
       }).success,
     ).toBe(false);
   });

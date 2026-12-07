@@ -240,7 +240,7 @@ describe("game simulation", () => {
     const initial = playersAt([["one", 400, 100]]);
     const mod = {
       id: "pickup",
-      position: { x: 120, y: 100 },
+      position: { x: 118, y: 100 },
       name: "haste",
       stat: "velocity" as const,
       amount: 50,
@@ -288,13 +288,13 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       enemies: [
-        { id: "enemy-1", position: { x: 122, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
-        { id: "enemy-2", position: { x: 122, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 118, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-2", position: { x: 118, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
       ],
       arenaMods: [
         {
           id: "pickup",
-          position: { x: 111, y: 100 },
+          position: { x: 108, y: 100 },
           name: "haste",
           stat: "velocity" as const,
           amount: 50,
@@ -342,6 +342,7 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "player", id: "two", pickup: "life" },
       { type: "player_cursed", id: "two" },
     ]);
+    expect(result.impacts).toEqual([]);
     expect(result.state.activePlayers.has("one")).toBe(false);
     expect(result.state.health.get("two")).toBe(2);
     expect(result.state.curse.cursedPlayerId).toBe("two");
@@ -399,6 +400,9 @@ describe("game simulation", () => {
       random,
     );
     expect(finalHit.state.health.get("one")).toBe(0);
+    expect(finalHit.impacts).toEqual([
+      { playerPosition: survivor.position, enemyPosition: finalHit.state.enemies[0].position },
+    ]);
     expect(gameOutcome(finalHit.state)).toEqual({ winnerId: null });
   });
 
@@ -455,6 +459,7 @@ describe("game simulation", () => {
     expect(protectedState.activePlayers.get("one")?.mods).toEqual([{ ...shield, time: 20 }]);
     const stillProtected = advanceGame(protectedState, new Map(), 19, random);
     expect(stillProtected.events).toEqual([]);
+    expect(stillProtected.impacts).toEqual([]);
     expect(stillProtected.state.health.get("one")).toBe(2);
     const hit = advanceGame(stillProtected.state, new Map(), 1, random).state;
     expect(hit.health.get("one")).toBe(1);
@@ -582,7 +587,7 @@ describe("game simulation", () => {
   it("moves, passes the curse, eliminates a player, and ends with a survivor", () => {
     const initial = playersAt([
       ["one", 100, 100],
-      ["two", 120, 100],
+      ["two", 118, 100],
       ["three", 400, 300],
     ]);
     const moved = advanceGame(initial, new Map([["one", { x: 1, y: 0 }]]), 1, random);
@@ -613,7 +618,7 @@ describe("game simulation", () => {
     expect(hit.state.activePlayers.has("one")).toBe(true);
   });
 
-  it("respawns only the player who survived a hit", () => {
+  it("ignores a graze and respawns only the player who survives a direct hit", () => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 400, 300],
@@ -625,15 +630,25 @@ describe("game simulation", () => {
         ["two", 1],
       ]),
       enemies: [
-        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 123, y: 100 }, velocity: 2, acceleration: 1, mods: [] },
       ],
     };
-    const result = advanceGame(state, new Map(), 0, random);
+    const inputs = new Map([["one", { x: 1, y: 0 }]]);
+    const graze = advanceGame(state, inputs, 1, random);
+    expect(graze.state.health.get("one")).toBe(2);
+    expect(graze.state.activePlayers.get("one")?.respawnVersion).toBe(0);
+    expect(graze.events).toEqual([]);
+    expect(graze.impacts).toEqual([]);
+
+    const result = advanceGame(graze.state, inputs, 0.25, random);
     expect(result.events).toEqual([{ type: "player_respawned", id: "one" }]);
+    expect(result.impacts).toEqual([
+      { playerPosition: { x: 112.5, y: 100 }, enemyPosition: { x: 120.5, y: 100 } },
+    ]);
     expect(result.state.health.get("one")).toBe(1);
     expect(result.state.activePlayers.get("one")?.respawnVersion).toBe(1);
     expect(result.state.activePlayers.get("two")?.respawnVersion).toBe(0);
-    expect(result.state.enemies[0].position).toEqual({ x: 100, y: 100 });
+    expect(result.state.enemies[0].position).toEqual({ x: 120.5, y: 100 });
     expect(result.state.activePlayers.get("one")?.position).not.toEqual({ x: 100, y: 100 });
     expect(result.state.activePlayers.get("two")?.position).toEqual({ x: 400, y: 300 });
     expect(state.health.get("one")).toBe(2);

@@ -1,7 +1,7 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
 import { addCharacterMod, isStatLocked } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
-import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, type Enemy } from "./enemy";
+import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, type Enemy, type EnemyImpact } from "./enemy";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
 import {
   clampPlayerPosition,
@@ -55,6 +55,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
 
 const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 const NO_EVENTS: readonly GameEvent[] = [];
+const NO_IMPACTS: readonly EnemyImpact[] = [];
 
 function spawnPosition(random: () => number): Position {
   let position = randomPlayerPosition(random);
@@ -239,12 +240,18 @@ export function advanceGame(
   inputs: ReadonlyMap<string, MovementInput>,
   dt: number,
   random: () => number,
-): { state: GameState; changed: boolean; events: readonly GameEvent[] } {
+): {
+  state: GameState;
+  changed: boolean;
+  events: readonly GameEvent[];
+  impacts: readonly EnemyImpact[];
+} {
   const activePlayers = new Map(state.activePlayers);
   const health = new Map(state.health);
   let changed = false;
   let cursedEliminated = false;
   let events: GameEvent[] | undefined;
+  let impacts: EnemyImpact[] | undefined;
   for (const [id, player] of activePlayers) {
     const input = inputs.get(id);
     const remaining = health.get(id);
@@ -290,7 +297,7 @@ export function advanceGame(
   )
     changed = true;
   let enemies = enemyResult.enemies;
-  for (const id of enemyResult.hitIds) {
+  for (const { id, enemyPosition } of enemyResult.hits) {
     const remaining = health.get(id);
     if (remaining === undefined || remaining <= 0) {
       throw new Error(`Missing active health for ${id}`);
@@ -298,6 +305,7 @@ export function advanceGame(
     const player = activePlayers.get(id);
     if (!player) throw new Error(`Missing active player ${id}`);
     if (isStatLocked(player, "health")) continue;
+    (impacts ??= []).push({ playerPosition: player.position, enemyPosition });
     health.set(id, Math.max(0, remaining - 1));
     if (remaining <= 1) {
       activePlayers.delete(id);
@@ -395,5 +403,6 @@ export function advanceGame(
     },
     changed,
     events: events ?? NO_EVENTS,
+    impacts: impacts ?? NO_IMPACTS,
   };
 }

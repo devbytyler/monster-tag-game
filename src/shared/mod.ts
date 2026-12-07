@@ -1,7 +1,7 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
 import type { CharacterStats } from "./character";
 
-export const MOD_RADIUS = 7;
+export const MOD_RADIUS = 9;
 
 export const MOD_STATS = [
   "velocity",
@@ -33,11 +33,12 @@ export function createArenaMods(mods: readonly Mod[], random: () => number): Are
       throw new Error(`Invalid mod at index ${index}.`);
     }
     definitions.set(mod.name, { stat: mod.stat, locked: mod.amount === null });
+    const x = (ARENA_WIDTH * (index + 0.25 + random() * 0.5)) / mods.length;
     return {
       ...mod,
       id: `mod-${index + 1}`,
       position: {
-        x: (ARENA_WIDTH * (index + 0.25 + random() * 0.5)) / mods.length,
+        x: Math.max(MOD_RADIUS, Math.min(ARENA_WIDTH - MOD_RADIUS, x)),
         y: MOD_RADIUS + random() * (ARENA_HEIGHT - MOD_RADIUS * 2),
       },
     };

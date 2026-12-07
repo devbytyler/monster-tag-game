@@ -1,13 +1,32 @@
 import { describe, expect, it } from "vitest";
+import { ARENA_WIDTH } from "./arena";
 import {
   addCharacterMod,
   advanceCharacterMods,
   advanceCharacterMotion,
   isStatLocked,
 } from "./character";
-import { createArenaMods, type Mod } from "./mod";
+import { ENEMY_RADIUS } from "./enemy";
+import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
+import { PLAYER_RADIUS } from "./player";
 
 describe("mods", () => {
+  it.each([
+    ["players", PLAYER_RADIUS, 10.5],
+    ["enemies", ENEMY_RADIUS, 12],
+  ])("requires five pixels of overlap for %s to collect a pickup", (_, radius, reach) => {
+    const pickup: ArenaMod = {
+      id: "life",
+      name: "life",
+      stat: "health",
+      amount: 1,
+      time: null,
+      position: { x: 100, y: 100 },
+    };
+    expect(touchesMod({ x: 100 + reach + 0.01, y: 100 }, radius, pickup)).toBe(false);
+    expect(touchesMod({ x: 100 + reach, y: 100 }, radius, pickup)).toBe(true);
+  });
+
   it("scatters the match's exact mod configurations", () => {
     const mods: Mod[] = [
       { name: "haste", stat: "velocity", amount: 10, time: 10 },
@@ -23,6 +42,14 @@ describe("mods", () => {
     expect(() => createArenaMods([{ ...mods[0], time: 0 }], () => 0.5)).toThrow(
       "Invalid mod at index 0.",
     );
+  });
+
+  it("keeps the larger pickups inside both side walls in dense configurations", () => {
+    const life: Mod = { name: "life", stat: "health", amount: 1, time: null };
+    const mods = Array.from({ length: 20 }, () => life);
+    expect(createArenaMods(mods, () => 0)[0].position.x).toBe(9);
+    const right = createArenaMods(mods, () => 1 - Number.EPSILON);
+    expect(right[right.length - 1].position.x).toBe(ARENA_WIDTH - 9);
   });
 
   it("applies and expires each stat independently without affecting missing stats", () => {

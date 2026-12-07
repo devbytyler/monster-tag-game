@@ -37,18 +37,21 @@ describe("enemies", () => {
     ).toEqual(enemy.position);
   });
 
-  it("hits players only after two pixels of overlap, regardless of curse", () => {
-    const radius = PLAYER_RADIUS + ENEMY_RADIUS - 2;
+  it("requires five pixels of overlap to hit a player, regardless of curse", () => {
+    const radius = PLAYER_RADIUS + ENEMY_RADIUS - 5;
     const players = [
       { id: "cursed", position: { x: 100 + radius, y: 100 } },
       { id: "other", position: { x: 100, y: 100 - radius } },
       { id: "safe", position: { x: 100 + radius + 0.01, y: 100 } },
+      { id: "graze", position: { x: 111, y: 100 } },
     ];
-    expect(advanceEnemies([enemy], players, "cursed", 0).hitIds).toEqual(["cursed", "other"]);
-    expect(advanceEnemies([enemy, enemy], players, "cursed", 0).hitIds).toEqual([
-      "cursed",
-      "other",
-    ]);
+    const hits = [
+      { id: "cursed", enemyPosition: enemy.position },
+      { id: "other", enemyPosition: enemy.position },
+    ];
+    expect(advanceEnemies([enemy], players, "cursed", 0).hits).toEqual(hits);
+    const overlapping = { ...enemy, id: "second", position: { x: 100, y: 101 } };
+    expect(advanceEnemies([enemy, overlapping], players, "cursed", 0).hits).toEqual(hits);
   });
 
   it("uses each mod only for its remaining duration without changing the pursuit target", () => {
@@ -107,7 +110,7 @@ describe("enemies", () => {
       };
       expect(arrived.enemies[0].position.x).toBeCloseTo(bounded.x);
       expect(arrived.enemies[0].position.y).toBeCloseTo(bounded.y);
-      expect(arrived.hitIds).toEqual(["cursed"]);
+      expect(arrived.hits).toEqual([{ id: "cursed", enemyPosition: arrived.enemies[0].position }]);
       const stopped = advanceEnemies(arrived.enemies, target, "cursed", 1);
       expect(stopped.enemies[0].velocity).toBeCloseTo(arrived.enemies[0].velocity);
       expect(

@@ -9,12 +9,17 @@ export interface Enemy extends Character {
   id: string;
 }
 
+export interface EnemyImpact {
+  playerPosition: Position;
+  enemyPosition: Position;
+}
+
 export function advanceEnemies(
   enemies: readonly Enemy[],
   players: readonly { id: string; position: Position }[],
   cursedPlayerId: string | null,
   dt: number,
-): { enemies: Enemy[]; hitIds: string[] } {
+): { enemies: Enemy[]; hits: { id: string; enemyPosition: Position }[] } {
   const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
     const targetX = target
@@ -43,12 +48,12 @@ export function advanceEnemies(
       },
     };
   });
-  const hitIds = players
-    .filter((player) =>
-      moved.some((enemy) =>
-        circlesCollide(player.position, PLAYER_RADIUS, enemy.position, ENEMY_RADIUS),
-      ),
-    )
-    .map((player) => player.id);
-  return { enemies: moved, hitIds };
+  const hits = [];
+  for (const player of players) {
+    const enemy = moved.find((enemy) =>
+      circlesCollide(player.position, PLAYER_RADIUS, enemy.position, ENEMY_RADIUS),
+    );
+    if (enemy) hits.push({ id: player.id, enemyPosition: enemy.position });
+  }
+  return { enemies: moved, hits };
 }
