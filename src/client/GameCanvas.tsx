@@ -3,14 +3,14 @@ import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../share
 import {
   clampPlayerPosition,
   advancePlayer,
-  PLAYER_RADIUS,
   type MovementInput,
   type Player,
 } from "../shared/player";
-import { ENEMY_RADIUS, type Enemy, type EnemyImpact } from "../shared/enemy";
-import { MOD_RADIUS, type ActiveMod, type ArenaMod } from "../shared/mod";
+import type { Enemy, EnemyImpact } from "../shared/enemy";
+import type { ActiveMod, ArenaMod } from "../shared/mod";
 
 const CANVAS_SCALE = 2;
+const MARKER_RADIUS = 7;
 const IMPACT_RADIUS = 5;
 const MOD_APPEARANCE: Record<string, { color: string; textColor: string; symbol: string }> = {
   haste: { color: "#34d399", textColor: "#052e16", symbol: "S" },
@@ -228,7 +228,7 @@ export function GameCanvas({
       for (const mod of current?.arenaMods ?? []) {
         const definition = MOD_APPEARANCE[mod.name] ?? UNKNOWN_MOD_APPEARANCE;
         context.beginPath();
-        context.arc(mod.position.x, mod.position.y, MOD_RADIUS, 0, Math.PI * 2);
+        context.arc(mod.position.x, mod.position.y, MARKER_RADIUS, 0, Math.PI * 2);
         context.fillStyle = definition.color;
         context.fill();
         context.fillStyle = definition.textColor;
@@ -240,21 +240,21 @@ export function GameCanvas({
         const position = isLocal ? localPosition : remote && interpolate(remote, now);
         if (!position) continue;
         context.beginPath();
-        context.arc(position.x, position.y, PLAYER_RADIUS, 0, Math.PI * 2);
+        context.arc(position.x, position.y, MARKER_RADIUS, 0, Math.PI * 2);
         context.fillStyle = isLocal ? "#f87171" : "#7dd3fc";
         context.fill();
         if (shielded) {
           context.strokeStyle = "#60a5fa";
-          context.lineWidth = 2;
+          context.lineWidth = 1.5;
           context.beginPath();
-          context.arc(position.x, position.y, PLAYER_RADIUS + 3, 0, Math.PI * 2);
+          context.arc(position.x, position.y, MARKER_RADIUS + 2, 0, Math.PI * 2);
           context.stroke();
         }
         if (player.isCursed) {
           context.strokeStyle = "#facc15";
-          context.lineWidth = 2;
+          context.lineWidth = 1.5;
           context.beginPath();
-          context.arc(position.x, position.y, PLAYER_RADIUS - 1, 0, Math.PI * 2);
+          context.arc(position.x, position.y, MARKER_RADIUS - 0.75, 0, Math.PI * 2);
           context.stroke();
         }
       }
@@ -263,7 +263,7 @@ export function GameCanvas({
         if (!remote) continue;
         const position = interpolate(remote, now);
         context.beginPath();
-        context.arc(position.x, position.y, ENEMY_RADIUS, 0, Math.PI * 2);
+        context.arc(position.x, position.y, MARKER_RADIUS, 0, Math.PI * 2);
         context.fillStyle = "#c084fc";
         context.fill();
       }
