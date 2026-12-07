@@ -42,12 +42,14 @@ type PlayerState = {
   // Older hibernated connections may not have a velocity yet.
   velocity?: number;
   health: number;
+  matchStartedAt?: number;
 };
 
 export class GameRoom extends Server<Env> {
   static options = { hibernate: true };
 
   private game: GameState | null = null;
+  private matchStartedAt: number | null = null;
   private inputs = new Map<string, MovementInput>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private inputChanged = false;
@@ -62,6 +64,9 @@ export class GameRoom extends Server<Env> {
     );
     if (participants.length > 0) {
       this.game = restoreGame(players, participants.length > 1, Math.random);
+      this.matchStartedAt =
+        participants.find((connection) => connection.state?.matchStartedAt !== undefined)?.state
+          ?.matchStartedAt ?? Date.now();
       if (this.game.activePlayers.size > 0) this.startLoop();
       else this.finishGame();
     }
@@ -74,8 +79,12 @@ export class GameRoom extends Server<Env> {
       const pickupCount = this.game.arenaMods.length;
       const result = advanceGame(this.game, this.inputs, TICK_SECONDS, Math.random);
       this.game = result.state;
+      let eliminated = false;
       for (const event of result.events) {
-        if (event.type === "player_eliminated") this.inputs.delete(event.id);
+        if (event.type === "player_eliminated") {
+          this.inputs.delete(event.id);
+          eliminated = true;
+        }
       }
       this.publishEvents(result.events);
       const changed = this.inputChanged || result.changed;
@@ -84,6 +93,7 @@ export class GameRoom extends Server<Env> {
       if (gameOutcome(this.game)) this.finishGame(undefined, impacts);
       else if (changed) {
         if (
+          eliminated ||
           this.game.arenaMods.length !== pickupCount ||
           this.compactFrames >= FULL_SNAPSHOT_INTERVAL - 1
         ) {
@@ -112,8 +122,9 @@ export class GameRoom extends Server<Env> {
     this.stopLoop();
     for (const connection of this.getConnections<PlayerState>()) {
       if (connection.id === excludeId || !connection.state) continue;
+      const { matchStartedAt: _matchStartedAt, ...player } = connection.state;
       connection.setState({
-        ...connection.state,
+        ...player,
         ready: false,
         isCursed: false,
         position: null,
@@ -127,6 +138,7 @@ export class GameRoom extends Server<Env> {
     if (this.tickTimer !== null) clearInterval(this.tickTimer);
     this.tickTimer = null;
     this.game = null;
+    this.matchStartedAt = null;
     this.inputs.clear();
     this.inputChanged = false;
     this.matchFeed = [];
@@ -238,6 +250,8 @@ export class GameRoom extends Server<Env> {
     return {
       type: "room_state",
       started: this.game !== null,
+      matchElapsedMs:
+        this.matchStartedAt === null ? undefined : Math.max(0, Date.now() - this.matchStartedAt),
       connections: players.length,
       arenaMods: this.game ? [...this.game.arenaMods] : [],
       enemies,
@@ -410,6 +424,7 @@ export class GameRoom extends Server<Env> {
           }),
           Math.random,
         );
+        this.matchStartedAt = Date.now();
         for (const player of players) {
           if (player.state) {
             const active = this.game.activePlayers.get(player.id);
@@ -418,6 +433,7 @@ export class GameRoom extends Server<Env> {
               ...player.state,
               isCursed: player.id === this.game.curse.cursedPlayerId,
               position: active.position,
+              matchStartedAt: this.matchStartedAt,
             });
           }
         }

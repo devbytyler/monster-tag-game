@@ -321,19 +321,24 @@ describe("room WebSocket integration", () => {
       expect(unknown).toEqual(legacy);
       expect(otherCompact).toEqual(compact);
       if (compact.type === "room_tick") {
-        expect(applyRoomTick(previous, compact)).toEqual(legacy);
+        expect(compact).not.toHaveProperty("matchElapsedMs");
+        expect(applyRoomTick(previous, compact)).toEqual({
+          ...legacy,
+          matchElapsedMs: previous.matchElapsedMs,
+        });
         compactCount++;
       } else {
         expect(compact).toEqual(legacy);
+        if (legacy.type !== "room_state") throw new Error("Missing legacy update");
+        previous = legacy;
       }
-      if (legacy.type !== "room_state") throw new Error("Missing legacy update");
-      previous = legacy;
     }
     expect(compactCount).toBeGreaterThan(0);
     const late = connect("mixed-late", "2");
     const joined = await late.next(live);
     if (joined.type !== "room_state") throw new Error("Late spectator did not receive a baseline");
     expect(joined.connections).toBe(5);
+    expect(joined.matchElapsedMs).toBeGreaterThan(first.matchElapsedMs ?? 0);
     expect(joined.players.find((player) => player.id === "mixed-late")).toMatchObject({
       health: 0,
       position: null,

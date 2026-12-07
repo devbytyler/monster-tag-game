@@ -21,6 +21,7 @@ import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
 import { getModAppearance } from "./modAppearance";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
+type SurvivalTime = { elapsedMs: number; receivedAt: number | null };
 const roomQuery = {
   [SNAPSHOT_VERSION_PARAM]: COMPACT_SNAPSHOT_VERSION,
   [MATCH_FEED_PARAM]: MATCH_FEED_VERSION,
@@ -129,6 +130,38 @@ function PlayerNameInput({
   );
 }
 
+function formatSurvivalTime(elapsedMs: number): string {
+  const total = Math.floor(elapsedMs);
+  const minutes = Math.floor(total / 60_000);
+  const seconds = String(Math.floor(total / 1000) % 60).padStart(2, "0");
+  const milliseconds = String(total % 1000).padStart(3, "0");
+  return `${minutes}:${seconds}.${milliseconds}`;
+}
+
+function SurvivalClock({ elapsedMs, receivedAt }: SurvivalTime) {
+  const timeRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const time = timeRef.current;
+    if (!time || receivedAt === null) return;
+    const update = (now: number) => {
+      time.textContent = formatSurvivalTime(elapsedMs + Math.max(0, now - receivedAt));
+      frame = requestAnimationFrame(update);
+    };
+    let frame = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(frame);
+  }, [elapsedMs, receivedAt]);
+
+  return (
+    <p role="timer" className="text-sm text-zinc-300">
+      Time survived:{" "}
+      <span ref={timeRef} className="font-semibold tabular-nums">
+        {formatSurvivalTime(elapsedMs)}
+      </span>
+    </p>
+  );
+}
+
 export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [roomState, setRoomState] = useState<RoomState | null>(null);
@@ -136,6 +169,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [roomError, setRoomError] = useState<string | null>(null);
   const [view, setView] = useState<"room" | "game">("room");
   const [matchFeed, setMatchFeed] = useState<MatchFeedEntry[]>([]);
+  const [survivalTime, setSurvivalTime] = useState<SurvivalTime | null>(null);
   const snapshot = useRef<RoomState | null>(null);
   const gameSnapshot = useRef<RoomState | null>(null);
   const impactCues = useRef<ImpactCueBatch[]>([]);
@@ -174,6 +208,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       setRoomError(null);
       setView("room");
       setMatchFeed([]);
+      setSurvivalTime(null);
       inputAllowed.current = false;
       hasTickBaseline.current = false;
       snapshot.current = null;
@@ -184,6 +219,12 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     onClose() {
       setStatus("disconnected");
       setRoomError(null);
+      const now = performance.now();
+      setSurvivalTime((time) =>
+        time && time.receivedAt !== null
+          ? { elapsedMs: time.elapsedMs + now - time.receivedAt, receivedAt: null }
+          : time,
+      );
       updateDebug("Disconnected.");
     },
     onMessage(event) {
@@ -223,6 +264,20 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         }
         hasTickBaseline.current = next.started;
         snapshot.current = next;
+        const localPlayerId = event.currentTarget.id;
+        if (parsed.data.type === "room_state") {
+          const alive = (state: RoomState | null) =>
+            state?.started &&
+            state.players.some((player) => player.id === localPlayerId && player.health > 0);
+          const isAlive = alive(next);
+          const wasAlive = alive(previous);
+          if (isAlive && !wasAlive && next.matchElapsedMs !== undefined) {
+            setSurvivalTime({ elapsedMs: next.matchElapsedMs, receivedAt: performance.now() });
+          } else if (!isAlive && wasAlive) {
+            const elapsedMs = next.started ? next.matchElapsedMs : previous?.matchElapsedMs;
+            if (elapsedMs !== undefined) setSurvivalTime({ elapsedMs, receivedAt: null });
+          }
+        }
         if (next.started) {
           gameSnapshot.current = next;
           if (!previous?.started) {
@@ -250,7 +305,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             updateDebug("Waiting for room state...");
           }, DEBUG_REFRESH_MS);
         }
-        if (!sameRoomSummary(previous, next, event.currentTarget.id)) setRoomState(next);
+        if (!sameRoomSummary(previous, next, localPlayerId)) setRoomState(next);
         if (!previous) setStatus("connected");
       } else if (parsed.data.type === "match_feed") {
         const { entries } = parsed.data;
@@ -347,6 +402,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             onInputChange={sendInput}
           />
           <div className="arena-sidebar flex min-h-0 flex-col gap-4">
+            {survivalTime && <SurvivalClock key={survivalTime.receivedAt} {...survivalTime} />}
             {started &&
               currentPlayer &&
               (currentPlayer.health > 0 ? (

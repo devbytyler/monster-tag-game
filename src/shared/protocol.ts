@@ -89,6 +89,7 @@ const PlayerTickSchema = z.object({
 const RoomStateSchema = z.object({
   type: z.literal("room_state"),
   started: z.boolean(),
+  matchElapsedMs: z.number().int().nonnegative().optional(),
   connections: z.number().int().nonnegative(),
   arenaMods: z.array(ArenaModSchema),
   enemies: z.array(EnemySchema),

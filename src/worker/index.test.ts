@@ -38,6 +38,7 @@ type State = {
   position: Position | null;
   velocity?: number;
   health: number;
+  matchStartedAt?: number;
 };
 
 function makeConnection(id: string) {
@@ -310,6 +311,7 @@ describe("worker", () => {
         JSON.stringify({
           type: "room_state",
           started: true,
+          matchElapsedMs: 0,
           connections: 2,
           arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
           enemies: [
@@ -511,6 +513,7 @@ describe("worker", () => {
 
     it("restores the initially cursed survivor after a room restart", () => {
       vi.useFakeTimers();
+      const restoredAt = Date.now();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const first = makeConnection("one");
       const second = makeConnection("two");
@@ -528,6 +531,7 @@ describe("worker", () => {
         health: 1,
         velocity: 60,
         position: { x: 600, y: 300 },
+        matchStartedAt: restoredAt - 5000,
       });
       const connections = vi.spyOn(room, "getConnections").mockReturnValue([first, second]);
       const broadcast = vi.spyOn(room, "broadcast");
@@ -537,6 +541,7 @@ describe("worker", () => {
       vi.advanceTimersByTime(100);
       const moved = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (moved.type !== "room_state") throw new Error("Missing restored movement state");
+      expect(moved.matchElapsedMs).toBeGreaterThan(5000);
       expect(moved.players[0].velocity).toBe(PLAYER_SPEED);
       expect(moved.players[1].velocity).toBe(60);
       expect(moved.players[1].position?.x).toBeCloseTo(594);
@@ -1006,6 +1011,7 @@ describe("worker", () => {
 
     it("forfeits immediately, keeps spectators connected, and requires everyone to ready for a rematch", () => {
       vi.useFakeTimers();
+      const startedAt = Date.now();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const players = [makeConnection("one"), makeConnection("two"), makeConnection("three")];
       vi.spyOn(room, "getConnections").mockReturnValue(players);
@@ -1016,11 +1022,13 @@ describe("worker", () => {
       }
       vi.spyOn(Math, "random").mockReturnValue(0);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
+      vi.setSystemTime(startedAt + 1250);
       room.onMessage(players[0], JSON.stringify({ type: "move", x: 1, y: 0 }));
       room.onMessage(players[0], JSON.stringify({ type: "leave_game" }));
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.started).toBe(true);
+      expect(state.matchElapsedMs).toBe(1250);
       expect(state.players[0].health).toBe(0);
       expect(state.players[0].position).toBeNull();
       expect(state.players[1].isCursed).toBe(true);
@@ -1032,6 +1040,7 @@ describe("worker", () => {
       expect(players[0].send).toHaveBeenLastCalledWith(
         JSON.stringify({ type: "error", message: "You are not playing a game." }),
       );
+      vi.setSystemTime(startedAt + 2800);
       room.onMessage(players[1], JSON.stringify({ type: "leave_game" }));
       const finalMessages = broadcast.mock.calls
         .slice(-2)
@@ -1039,6 +1048,7 @@ describe("worker", () => {
       expect(finalMessages[0].type).toBe("room_state");
       if (finalMessages[0].type !== "room_state") throw new Error("Missing final game state");
       expect(finalMessages[0].started).toBe(true);
+      expect(finalMessages[0].matchElapsedMs).toBe(2800);
       expect(finalMessages[0].players.map((player) => player.health)).toEqual([0, 0, 1]);
       expect(finalMessages[0].impacts).toBeUndefined();
       expectGameOverFeed(players[2], players[2].state?.name);
@@ -1050,6 +1060,7 @@ describe("worker", () => {
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing lobby state");
       expect(state.started).toBe(false);
+      expect(state.matchElapsedMs).toBeUndefined();
       expect(
         state.players.every(
           (player) => !player.ready && player.health === 1 && player.position === null,
@@ -1067,6 +1078,7 @@ describe("worker", () => {
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing rematch state");
       expect(state.started).toBe(true);
+      expect(state.matchElapsedMs).toBe(0);
       expect(state.players.every((player) => player.health === 1 && player.position !== null)).toBe(
         true,
       );
@@ -1115,8 +1127,9 @@ describe("worker", () => {
       const players = [makeConnection("one"), makeConnection("two"), makeConnection("three")];
       vi.spyOn(room, "getConnections").mockReturnValue(players);
       const broadcast = vi.spyOn(room, "broadcast");
+      const request = new Request("https://example.test/room?feed=1&snapshot=2");
       for (const player of players) {
-        room.onConnect(player, player === players[2] ? FEED_CONTEXT : undefined);
+        room.onConnect(player, player === players[2] ? { request } : undefined);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
       vi.spyOn(Math, "random")
@@ -1130,10 +1143,12 @@ describe("worker", () => {
         .mockReturnValue(0);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
       const setStates = players.map((player) => vi.spyOn(player, "setState"));
+      const start = Date.now();
       if (!players[1].state?.position) throw new Error("Missing spawn position");
       advanceEnemyToHit(ENEMY_SPAWN, players[1].state.position);
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
+      expect(state.matchElapsedMs).toBe(Date.now() - start);
       expect(state.enemies[0].position.y).toBeLessThan(168);
       expect(state.players.map((player) => [player.id, player.health, player.isCursed])).toEqual([
         ["one", 1, true],
