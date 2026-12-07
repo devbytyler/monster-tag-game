@@ -119,6 +119,11 @@ const MatchFeedEntrySchema = z.discriminatedUnion("type", [
   z.object({ ...feedEntryFields, type: z.literal("player_cursed") }),
   z.object({ ...feedEntryFields, type: z.literal("player_eliminated") }),
   z.object({ ...feedEntryFields, type: z.literal("player_respawned") }),
+  z.object({
+    id: feedEntryFields.id,
+    type: z.literal("game_over"),
+    winner: PlayerNameSchema.nullable(),
+  }),
 ]);
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
@@ -146,10 +151,6 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
 ]);
 
 export const ServerMessageSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("game_over"),
-    winner: PlayerNameSchema.nullable(),
-  }),
   z.object({
     type: z.literal("pong"),
     connections: z.number().int().nonnegative(),

@@ -102,7 +102,13 @@ export class GameRoom extends Server<Env> {
     const players = this.getPlayers(excludeId);
     const winner = players.find((player) => player.id === outcome.winnerId)?.name ?? null;
     this.broadcastRoomState(players, impacts);
-    this.broadcast(JSON.stringify({ type: "game_over", winner } satisfies ServerMessage));
+    const subscribers = [...this.getConnections<PlayerState>()].filter(
+      (connection) => connection.id !== excludeId && connection.state?.matchFeed,
+    );
+    this.publishFeed(
+      [{ id: (this.matchFeed.at(-1)?.id ?? 0) + 1, type: "game_over", winner }],
+      subscribers,
+    );
     this.stopLoop();
     for (const connection of this.getConnections<PlayerState>()) {
       if (connection.id === excludeId || !connection.state) continue;
@@ -161,6 +167,10 @@ export class GameRoom extends Server<Env> {
         entries.push({ id, name, type: event.type });
       }
     }
+    this.publishFeed(entries, subscribers);
+  }
+
+  private publishFeed(entries: MatchFeedEntry[], subscribers: Connection<PlayerState>[]) {
     if (entries.length === 0) return;
     this.matchFeed = [...this.matchFeed, ...entries].slice(-MATCH_FEED_LIMIT);
     if (subscribers.length > 0) {
@@ -344,14 +354,10 @@ export class GameRoom extends Server<Env> {
       const reply: ServerMessage = { type: "pong", connections };
       connection.send(JSON.stringify(reply));
     } else if (parsed.data.type === "move") {
-      if (!this.game || !this.game.activePlayers.has(connection.id)) {
-        const reply: ServerMessage = {
-          type: "error",
-          message:
-            this.game && (this.game.health.get(connection.id) ?? connection.state.health) === 0
-              ? "Spectators cannot move."
-              : "The game has not started.",
-        };
+      // Input already in flight can arrive after the match ends.
+      if (!this.game) return;
+      if (!this.game.activePlayers.has(connection.id)) {
+        const reply: ServerMessage = { type: "error", message: "Spectators cannot move." };
         connection.send(JSON.stringify(reply));
         return;
       }

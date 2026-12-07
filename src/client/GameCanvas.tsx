@@ -7,7 +7,6 @@ import {
   type MovementInput,
   type Player,
 } from "../shared/player";
-import { CURSE_IMMUNITY_SECONDS } from "../shared/curse";
 import { ENEMY_RADIUS, type Enemy, type EnemyImpact } from "../shared/enemy";
 import { MOD_RADIUS, type ActiveMod, type ArenaMod } from "../shared/mod";
 
@@ -44,7 +43,6 @@ interface GameCanvasProps {
   } | null>;
   currentPlayerId: string;
   enabled: boolean;
-  finished: boolean;
   onInputChange: (input: MovementInput) => void;
 }
 
@@ -64,7 +62,6 @@ export function GameCanvas({
   snapshot,
   currentPlayerId,
   enabled,
-  finished,
   onInputChange,
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -301,30 +298,14 @@ export function GameCanvas({
   }, [impactCues, snapshot, currentPlayerId, enabled, onInputChange]);
 
   return (
-    <figure className="space-y-2">
-      <canvas
-        ref={canvasRef}
-        width={ARENA_WIDTH * CANVAS_SCALE}
-        height={ARENA_HEIGHT * CANVAS_SCALE}
-        aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, shielded players have a blue ring, enemies are purple, speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O."
-        className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
-      >
-        Your browser does not support the game canvas.
-      </canvas>
-      <figcaption className="text-xs text-zinc-400">
-        {finished ? (
-          "The game has ended. Return to the room when you are ready."
-        ) : (
-          <>
-            Move with WASD or the arrow keys. Gold ring means cursed. After passing it, you are
-            immune for {CURSE_IMMUNITY_SECONDS} seconds. You are red; other players are blue. Avoid
-            the purple enemy: it chases the cursed player but costs anyone it touches one health.
-            Collect green S pickups for a temporary speed boost or pink plus pickups for extra
-            health. Blue O pickups temporarily shield you from monster hits; orange D pickups slow
-            you down.
-          </>
-        )}
-      </figcaption>
-    </figure>
+    <canvas
+      ref={canvasRef}
+      width={ARENA_WIDTH * CANVAS_SCALE}
+      height={ARENA_HEIGHT * CANVAS_SCALE}
+      aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, shielded players have a blue ring, enemies are purple, speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O."
+      className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
+    >
+      Your browser does not support the game canvas.
+    </canvas>
   );
 }
