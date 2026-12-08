@@ -1,5 +1,5 @@
-import { useEffect, useRef, type RefObject } from "react";
-import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "../shared/arena";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { TICK_SECONDS, type Position } from "../shared/arena";
 import {
   clampPlayerPosition,
   advancePlayer,
@@ -8,11 +8,10 @@ import {
 } from "../shared/player";
 import type { Enemy, EnemyImpact } from "../shared/enemy";
 import type { ActiveMod, ArenaMod } from "../shared/mod";
-import { getModAppearance } from "./modAppearance";
+import type { createArenaRenderer } from "./arenaRenderer";
 
-const CANVAS_SCALE = 2;
-const MARKER_RADIUS = 7;
-const IMPACT_RADIUS = 5;
+const ARENA_LABEL =
+  "Game arena. Your sprite is labeled YOU. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O.";
 
 export interface ImpactCueBatch {
   impacts: readonly EnemyImpact[];
@@ -58,21 +57,40 @@ export function GameCanvas({
   enabled,
   onInputChange,
 }: GameCanvasProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<Awaited<ReturnType<typeof createArenaRenderer>>>(null);
+  const [renderFailed, setRenderFailed] = useState(false);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      console.error("Could not initialize the game canvas.");
-      return;
-    }
-    context.setTransform(CANVAS_SCALE, 0, 0, CANVAS_SCALE, 0, 0);
-    context.font = "bold 9px sans-serif";
-    context.textAlign = "center";
-    context.textBaseline = "middle";
+    const host = hostRef.current;
+    if (!host) return;
+    let disposed = false;
+    void import("./arenaRenderer")
+      .then(async ({ createArenaRenderer }) => {
+        if (disposed) return;
+        const renderer = await createArenaRenderer();
+        if (disposed) {
+          renderer.destroy();
+          return;
+        }
+        renderer.canvas.className = "block h-auto w-full";
+        renderer.canvas.setAttribute("aria-label", ARENA_LABEL);
+        host.append(renderer.canvas);
+        rendererRef.current = renderer;
+      })
+      .catch((error: unknown) => {
+        if (disposed) return;
+        console.error("Could not initialize the game canvas.", error);
+        setRenderFailed(true);
+      });
+    return () => {
+      disposed = true;
+      rendererRef.current?.destroy();
+      rendererRef.current = null;
+    };
+  }, []);
 
+  useEffect(() => {
     const keys = new Set<string>();
     let input: MovementInput = { x: 0, y: 0 };
     const updateInput = () => {
@@ -218,65 +236,23 @@ export function GameCanvas({
         });
         correction = { x: correction.x * (1 - factor), y: correction.y * (1 - factor) };
       }
-      context.clearRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
-      for (const mod of current?.arenaMods ?? []) {
-        const definition = getModAppearance(mod.name);
-        context.beginPath();
-        context.arc(mod.position.x, mod.position.y, MARKER_RADIUS, 0, Math.PI * 2);
-        context.fillStyle = definition.color;
-        context.fill();
-        context.fillStyle = definition.textColor;
-        context.fillText(definition.symbol, mod.position.x, mod.position.y);
-      }
-      for (const { player, isLocal, shielded } of renderPlayers) {
-        if (player.health === 0) continue;
-        const remote = remotes.get(player.id);
-        const position = isLocal ? localPosition : remote && interpolate(remote, now);
-        if (!position) continue;
-        context.beginPath();
-        context.arc(position.x, position.y, MARKER_RADIUS, 0, Math.PI * 2);
-        context.fillStyle = isLocal ? "#f87171" : "#7dd3fc";
-        context.fill();
-        if (shielded) {
-          context.strokeStyle = "#60a5fa";
-          context.lineWidth = 1.5;
-          context.beginPath();
-          context.arc(position.x, position.y, MARKER_RADIUS + 2, 0, Math.PI * 2);
-          context.stroke();
-        }
-        if (player.isCursed) {
-          context.strokeStyle = "#facc15";
-          context.lineWidth = 1.5;
-          context.beginPath();
-          context.arc(position.x, position.y, MARKER_RADIUS - 0.75, 0, Math.PI * 2);
-          context.stroke();
-        }
-      }
-      for (const enemy of current?.enemies ?? []) {
-        const remote = enemies.get(enemy.id);
-        if (!remote) continue;
-        const position = interpolate(remote, now);
-        context.beginPath();
-        context.arc(position.x, position.y, MARKER_RADIUS, 0, Math.PI * 2);
-        context.fillStyle = "#c084fc";
-        context.fill();
-      }
       const cues = impactCues.current;
       while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
-      for (const { impacts } of cues) {
-        context.lineWidth = 2;
-        context.strokeStyle = "#fef08a";
-        for (const { playerPosition, enemyPosition } of impacts) {
-          context.beginPath();
-          context.arc(
-            (playerPosition.x + enemyPosition.x) / 2,
-            (playerPosition.y + enemyPosition.y) / 2,
-            IMPACT_RADIUS,
-            0,
-            Math.PI * 2,
-          );
-          context.stroke();
-        }
+      const renderer = rendererRef.current;
+      if (renderer) {
+        const visiblePlayers = renderPlayers.flatMap(({ player, isLocal, shielded }) => {
+          if (player.health === 0) return [];
+          const remote = remotes.get(player.id);
+          const position = isLocal ? localPosition : remote && interpolate(remote, now);
+          return position
+            ? [{ id: player.id, position, isLocal, shielded, isCursed: player.isCursed }]
+            : [];
+        });
+        const visibleEnemies = Array.from(enemies, ([id, remote]) => ({
+          id,
+          position: interpolate(remote, now),
+        }));
+        renderer.draw(now, visiblePlayers, visibleEnemies, current?.arenaMods ?? [], cues);
       }
       frame = requestAnimationFrame(render);
     };
@@ -292,14 +268,13 @@ export function GameCanvas({
   }, [impactCues, snapshot, currentPlayerId, enabled, onInputChange]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      width={ARENA_WIDTH * CANVAS_SCALE}
-      height={ARENA_HEIGHT * CANVAS_SCALE}
-      aria-label="Game arena. Your player is red, other players are blue, the cursed player has a gold ring, shielded players have a blue ring, enemies are purple, speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O."
-      className="block h-auto w-full rounded-xl border border-zinc-700 bg-zinc-950"
-    >
-      Your browser does not support the game canvas.
-    </canvas>
+    <div className="relative w-full overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950">
+      <div ref={hostRef} className="aspect-(--arena-ratio)" />
+      {renderFailed && (
+        <p role="alert" className="absolute inset-0 grid place-items-center p-4 text-zinc-200">
+          The game canvas could not load.
+        </p>
+      )}
+    </div>
   );
 }

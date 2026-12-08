@@ -41,8 +41,8 @@ Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.j
   - Lobby, shareable room codes/URLs, monster picker/voting, live HUD, kill feed, scoreboard, spectator mode, settings.
   - Controls displayed side by side should have matching, appropriate heights and align even when validation messages are shown.
   - **CRITICAL:** Never render 60fps gameplay with React DOM elements or `useState` per frame.
-- **Gameplay Canvas Layer (mounted inside a single `<canvas>` ref in React):**
-  - Use **PixiJS (v8)** (preferred for glow, particles, trails, screen shake, crisp pixel scaling) or **HTML5 Canvas 2D** for v1.
+- **Gameplay Canvas Layer (one canvas hosted by React):**
+  - Use **PixiJS (v8)** for arena visuals, with its Canvas 2D renderer as a fallback when WebGL is unavailable.
   - Run a standalone `requestAnimationFrame` loop completely outside React.
   - Communicate back to React **only via coarse events** (`roundStarted`, `cursedChanged`, `playerEliminated`, `matchEnded`, `rosterUpdated`).
 - `src/worker/` — **Authoritative Multiplayer Backend**:

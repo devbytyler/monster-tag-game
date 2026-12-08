@@ -23,8 +23,16 @@ export interface GameState {
 }
 
 export type GameEvent =
-  | { type: "pickup_collected"; collector: "player" | "enemy"; id: string; pickup: string }
-  | { type: "player_cursed" | "player_eliminated" | "player_respawned"; id: string };
+  | {
+      type: "pickup_collected";
+      collector: "player" | "enemy";
+      id: string;
+      pickup: string;
+    }
+  | {
+      type: "player_cursed" | "player_eliminated" | "player_respawned";
+      id: string;
+    };
 
 type GamePlayer = {
   id: string;
@@ -342,7 +350,12 @@ export function advanceGame(
     const { id: _id, position: _position, ...effect } = mod;
     if (collector) {
       const [id, player] = collector;
-      (events ??= []).push({ type: "pickup_collected", collector: "player", id, pickup: mod.name });
+      (events ??= []).push({
+        type: "pickup_collected",
+        collector: "player",
+        id,
+        pickup: mod.name,
+      });
       const remaining = health.get(id);
       if (remaining === undefined || remaining <= 0) {
         throw new Error(`Missing active health for ${id}`);

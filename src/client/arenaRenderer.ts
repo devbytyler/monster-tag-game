@@ -1,0 +1,230 @@
+import { autoDetectRenderer, Container, FillGradient, Graphics, Text } from "pixi.js";
+import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
+import type { EnemyImpact } from "../shared/enemy";
+import type { ArenaMod } from "../shared/mod";
+import { getModAppearance } from "./modAppearance";
+import type { loadCharacterPreview } from "./characterPreview";
+
+const MARKER_RADIUS = 7;
+const IMPACT_RADIUS = 5;
+const SHIELD_RADIUS = 13;
+const LABEL_OFFSET = SHIELD_RADIUS + 2;
+const CURSE_PULSE_MS = 2000;
+
+interface PositionedMarker {
+  id: string;
+  position: Position;
+}
+
+interface PlayerMarker extends PositionedMarker {
+  isLocal: boolean;
+  isCursed: boolean;
+  shielded: boolean;
+}
+
+type CharacterPreview = Awaited<ReturnType<typeof loadCharacterPreview>>;
+
+async function loadPreview(name: Parameters<typeof loadCharacterPreview>[0]) {
+  return import("./characterPreview")
+    .then(({ loadCharacterPreview }) => loadCharacterPreview(name))
+    .catch((error: unknown) => {
+      console.warn(`Could not load the ${name} preview; using the original markers.`, error);
+      return null;
+    });
+}
+
+function createCurse(gradient: FillGradient) {
+  const glow = new Graphics().circle(0, 0, 16).fill(gradient);
+  const sparks = [
+    new Graphics().circle(0, 0, 0.9).fill(0xffc267),
+    new Graphics().circle(0, 0, 0.75).fill(0xffa753),
+  ];
+  const container = new Container();
+  container.addChild(glow, ...sparks);
+
+  return {
+    container,
+    update(now: number, reducedMotion: boolean) {
+      const phase = (now % CURSE_PULSE_MS) / CURSE_PULSE_MS;
+      glow.alpha = reducedMotion ? 0.7 : 0.7 - 0.2 * Math.cos(phase * 2 * Math.PI);
+      for (const [index, spark] of sparks.entries()) {
+        spark.visible = !reducedMotion;
+        if (reducedMotion) continue;
+
+        const progress = (phase + index / 2) % 1;
+        const side = index === 0 ? -1 : 1;
+        spark.position.set(side * (10 + 3 * progress), 5 - 24 * progress);
+        spark.alpha = 0.9 * Math.sin(progress * Math.PI);
+      }
+    },
+  };
+}
+
+function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient) {
+  const preview = soldier?.create();
+  const body = preview ? null : new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xffffff);
+  const shield = new Graphics()
+    .circle(0, 0, SHIELD_RADIUS)
+    .fill({ color: 0x60a5fa, alpha: 0.09 })
+    .stroke({ color: 0x60a5fa, width: 1, alpha: 0.64 });
+  const curse = createCurse(curseGlow);
+  const you = preview
+    ? new Text({
+        text: "YOU",
+        style: {
+          fill: 0xffffff,
+          stroke: { color: 0x09090b, width: 2 },
+          fontFamily: "sans-serif",
+          fontSize: 7,
+          fontWeight: "bold",
+        },
+        resolution: 2,
+        anchor: { x: 0.5, y: 0 },
+      })
+    : null;
+  const container = new Container();
+  container.addChild(curse.container);
+  if (body) container.addChild(body);
+  if (preview) container.addChild(preview.sprite);
+  container.addChild(shield);
+  if (you) container.addChild(you);
+  return Object.assign(container, { body, shield, curse, preview, you });
+}
+
+function createEnemyMarker(monster: CharacterPreview) {
+  const preview = monster?.create();
+  const container = new Container();
+  container.addChild(preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc));
+  return Object.assign(container, { preview });
+}
+
+function createPickupMarker(mod: ArenaMod) {
+  const { color, textColor, symbol } = getModAppearance(mod.name);
+  const badge = new Graphics().circle(0, 0, MARKER_RADIUS).fill(color);
+  const label = new Text({
+    text: symbol,
+    style: { fill: textColor, fontFamily: "sans-serif", fontSize: 9, fontWeight: "bold" },
+    resolution: 2,
+    anchor: 0.5,
+  });
+  const container = new Container();
+  container.addChild(badge, label);
+  return container;
+}
+
+function markerLayer<Marker extends PositionedMarker, View extends Container>(
+  create: (marker: Marker) => View,
+) {
+  const container = new Container();
+  const views = new Map<string, View>();
+  const visible = new Set<string>();
+  return {
+    container,
+    sync(markers: readonly Marker[], update?: (view: View, marker: Marker) => void) {
+      visible.clear();
+      for (const marker of markers) {
+        visible.add(marker.id);
+        let view = views.get(marker.id);
+        if (!view) {
+          view = create(marker);
+          views.set(marker.id, view);
+          container.addChild(view);
+        }
+        view.position.set(marker.position.x, marker.position.y);
+        update?.(view, marker);
+      }
+      for (const [id, view] of views) {
+        if (!visible.has(id)) {
+          view.destroy({ children: true });
+          views.delete(id);
+        }
+      }
+    },
+  };
+}
+
+export async function createArenaRenderer() {
+  const renderer = await autoDetectRenderer({
+    width: ARENA_WIDTH,
+    height: ARENA_HEIGHT,
+    resolution: 2,
+    antialias: true,
+    backgroundAlpha: 0,
+    preference: ["webgl", "canvas"],
+  });
+  const [soldier, monster] = await Promise.all([
+    loadPreview("Soldier"),
+    loadPreview("Blood Monster_A"),
+  ]);
+  const curseGlow = new FillGradient({
+    type: "radial",
+    center: { x: 0.5, y: 0.5 },
+    innerRadius: 0,
+    outerCenter: { x: 0.5, y: 0.5 },
+    outerRadius: 0.5,
+    colorStops: [
+      { offset: 0, color: "rgba(255,204,92,0.82)" },
+      { offset: 0.45, color: "rgba(255,180,51,0.56)" },
+      { offset: 0.75, color: "rgba(250,156,37,0.2)" },
+      { offset: 1, color: "rgba(250,156,37,0)" },
+    ],
+  });
+  const stage = new Container({ eventMode: "none" });
+  const pickups = markerLayer(createPickupMarker);
+  const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>(() =>
+    createPlayerMarker(soldier, curseGlow),
+  );
+  const enemies = markerLayer<PositionedMarker, ReturnType<typeof createEnemyMarker>>(() =>
+    createEnemyMarker(monster),
+  );
+  const impacts = new Graphics();
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  stage.addChild(pickups.container, players.container, enemies.container, impacts);
+
+  return {
+    canvas: renderer.canvas,
+    draw(
+      now: number,
+      visiblePlayers: readonly PlayerMarker[],
+      visibleEnemies: readonly PositionedMarker[],
+      arenaMods: readonly ArenaMod[],
+      cues: readonly { impacts: readonly EnemyImpact[] }[],
+    ) {
+      pickups.sync(arenaMods);
+      players.sync(visiblePlayers, (view, player) => {
+        if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
+        if (view.you) {
+          view.you.visible = player.isLocal;
+          const labelAbove = player.position.y + LABEL_OFFSET + view.you.height > ARENA_HEIGHT;
+          view.you.anchor.y = labelAbove ? 1 : 0;
+          view.you.y = labelAbove ? -LABEL_OFFSET : LABEL_OFFSET;
+        }
+        view.shield.visible = player.shielded;
+        view.curse.container.visible = player.isCursed;
+        if (player.isCursed) view.curse.update(now, reducedMotion.matches);
+        view.preview?.update(player.position, now);
+      });
+      enemies.sync(visibleEnemies, (view, enemy) => view.preview?.update(enemy.position, now));
+
+      if (cues.length || impacts.visible) {
+        impacts.clear();
+        impacts.visible = cues.length > 0;
+        for (const cue of cues) {
+          for (const { playerPosition, enemyPosition } of cue.impacts) {
+            const x = (playerPosition.x + enemyPosition.x) / 2;
+            const y = (playerPosition.y + enemyPosition.y) / 2;
+            impacts.circle(x, y, IMPACT_RADIUS).stroke({ color: 0xfef08a, width: 2 });
+          }
+        }
+      }
+      renderer.render(stage);
+    },
+    destroy() {
+      stage.destroy({ children: true });
+      curseGlow.destroy();
+      soldier?.destroy();
+      monster?.destroy();
+      renderer.destroy({ removeView: true });
+    },
+  };
+}
