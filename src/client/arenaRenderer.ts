@@ -8,7 +8,8 @@ import type { loadCharacterPreview } from "./characterPreview";
 const MARKER_RADIUS = 7;
 const IMPACT_RADIUS = 5;
 const SHIELD_RADIUS = 13;
-const LABEL_OFFSET = SHIELD_RADIUS + 2;
+// The soldier's feet end 10 pixels below the center of the sprite frame.
+const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 
 interface PositionedMarker {
@@ -17,6 +18,7 @@ interface PositionedMarker {
 }
 
 interface PlayerMarker extends PositionedMarker {
+  name: string;
   isLocal: boolean;
   isCursed: boolean;
   shielded: boolean;
@@ -60,7 +62,7 @@ function createCurse(gradient: FillGradient) {
   };
 }
 
-function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient) {
+function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient, name: string) {
   const preview = soldier?.create();
   const body = preview ? null : new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xffffff);
   const shield = new Graphics()
@@ -68,27 +70,23 @@ function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient) 
     .fill({ color: 0x60a5fa, alpha: 0.09 })
     .stroke({ color: 0x60a5fa, width: 1, alpha: 0.64 });
   const curse = createCurse(curseGlow);
-  const you = preview
-    ? new Text({
-        text: "YOU",
-        style: {
-          fill: 0xffffff,
-          stroke: { color: 0x09090b, width: 2 },
-          fontFamily: "sans-serif",
-          fontSize: 7,
-          fontWeight: "bold",
-        },
-        resolution: 2,
-        anchor: { x: 0.5, y: 0 },
-      })
-    : null;
+  const label = new Text({
+    text: name,
+    style: {
+      fill: 0xffffff,
+      stroke: { color: 0x09090b, width: 1 },
+      fontFamily: "sans-serif",
+      fontSize: 6,
+    },
+    resolution: 2,
+    anchor: { x: 0.5, y: 0 },
+  });
   const container = new Container();
   container.addChild(curse.container);
   if (body) container.addChild(body);
   if (preview) container.addChild(preview.sprite);
-  container.addChild(shield);
-  if (you) container.addChild(you);
-  return Object.assign(container, { body, shield, curse, preview, you });
+  container.addChild(shield, label);
+  return Object.assign(container, { body, shield, curse, preview, label });
 }
 
 function createEnemyMarker(monster: CharacterPreview) {
@@ -171,8 +169,8 @@ export async function createArenaRenderer() {
   });
   const stage = new Container({ eventMode: "none" });
   const pickups = markerLayer(createPickupMarker);
-  const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>(() =>
-    createPlayerMarker(soldier, curseGlow),
+  const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>((player) =>
+    createPlayerMarker(soldier, curseGlow, player.name),
   );
   const enemies = markerLayer<PositionedMarker, ReturnType<typeof createEnemyMarker>>(() =>
     createEnemyMarker(monster),
@@ -193,12 +191,17 @@ export async function createArenaRenderer() {
       pickups.sync(arenaMods);
       players.sync(visiblePlayers, (view, player) => {
         if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
-        if (view.you) {
-          view.you.visible = player.isLocal;
-          const labelAbove = player.position.y + LABEL_OFFSET + view.you.height > ARENA_HEIGHT;
-          view.you.anchor.y = labelAbove ? 1 : 0;
-          view.you.y = labelAbove ? -LABEL_OFFSET : LABEL_OFFSET;
-        }
+        const { label } = view;
+        if (label.text !== player.name) label.text = player.name;
+        const { x, y } = player.position;
+        const halfWidth = label.width / 2;
+        const labelOffset = view.preview ? SOLDIER_LABEL_OFFSET : MARKER_RADIUS + 2;
+        const labelAbove = y + labelOffset + label.height > ARENA_HEIGHT;
+        label.anchor.y = labelAbove ? 1 : 0;
+        label.position.set(
+          Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, x)) - x,
+          labelAbove ? -labelOffset : labelOffset,
+        );
         view.shield.visible = player.shielded;
         view.curse.container.visible = player.isCursed;
         if (player.isCursed) view.curse.update(now, reducedMotion.matches);

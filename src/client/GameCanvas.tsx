@@ -11,7 +11,7 @@ import type { ActiveMod, ArenaMod } from "../shared/mod";
 import type { createArenaRenderer } from "./arenaRenderer";
 
 const ARENA_LABEL =
-  "Game arena. Your sprite is labeled YOU. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O.";
+  "Game arena. Each visible player is labeled with their name. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O.";
 
 export interface ImpactCueBatch {
   impacts: readonly EnemyImpact[];
@@ -23,6 +23,7 @@ interface GameCanvasProps {
   snapshot: RefObject<{
     players: readonly {
       id: string;
+      name: string;
       isCursed: boolean;
       health: number;
       velocity: number;
@@ -245,7 +246,16 @@ export function GameCanvas({
           const remote = remotes.get(player.id);
           const position = isLocal ? localPosition : remote && interpolate(remote, now);
           return position
-            ? [{ id: player.id, position, isLocal, shielded, isCursed: player.isCursed }]
+            ? [
+                {
+                  id: player.id,
+                  name: player.name,
+                  position,
+                  isLocal,
+                  shielded,
+                  isCursed: player.isCursed,
+                },
+              ]
             : [];
         });
         const visibleEnemies = Array.from(enemies, ([id, remote]) => ({
