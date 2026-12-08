@@ -120,7 +120,9 @@ export function GameCanvas({
         shielded: player.mods.some((mod) => mod.stat === "health" && mod.amount === null),
       })) ?? [];
     let renderPlayers = preparePlayers(lastSnapshot);
-    let localPlayer = lastSnapshot?.players.find((player) => player.id === currentPlayerId);
+    let localPlayer = smoothing
+      ? lastSnapshot?.players.find((player) => player.id === currentPlayerId)
+      : undefined;
     let localPosition = localPlayer?.position ?? null;
     let predicted: (Player & { health: number }) | null = null;
     let correction = { x: 0, y: 0 };
@@ -136,20 +138,22 @@ export function GameCanvas({
       if (current !== lastSnapshot) {
         lastSnapshot = current;
         renderPlayers = preparePlayers(current);
-        const previous = localPlayer;
-        localPlayer = current?.players.find((player) => player.id === currentPlayerId);
-        if (localPlayer?.position && localPlayer.health > 0) {
-          if (!localPosition || previous?.respawnVersion !== localPlayer.respawnVersion) {
-            localPosition = localPlayer.position;
+        if (smoothing) {
+          const previous = localPlayer;
+          localPlayer = current?.players.find((player) => player.id === currentPlayerId);
+          if (localPlayer?.position && localPlayer.health > 0) {
+            if (!localPosition || previous?.respawnVersion !== localPlayer.respawnVersion) {
+              localPosition = localPlayer.position;
+            }
+            predicted = { ...localPlayer, position: localPosition };
+            correction = {
+              x: localPlayer.position.x - localPosition.x,
+              y: localPlayer.position.y - localPosition.y,
+            };
+          } else {
+            localPosition = null;
+            predicted = null;
           }
-          predicted = { ...localPlayer, position: localPosition };
-          correction = {
-            x: localPlayer.position.x - localPosition.x,
-            y: localPlayer.position.y - localPosition.y,
-          };
-        } else {
-          localPosition = null;
-          predicted = null;
         }
       }
       if (smoothing && localPosition && localPlayer) {

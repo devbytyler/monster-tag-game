@@ -3,7 +3,7 @@ import { TICK_RATE, type Position } from "../shared/arena";
 const PLAYBACK_DELAY_MS = (4 * 1000) / TICK_RATE;
 const MAX_SAMPLES = TICK_RATE;
 
-export function createSnapshotBuffer<T>() {
+export function createSnapshotBuffer<T>(retainHistory = true) {
   const samples: { state: T; time: number; offset: number }[] = [];
   let usesServerTime = false;
   let playbackTime = -Infinity;
@@ -23,6 +23,11 @@ export function createSnapshotBuffer<T>() {
     clear,
     push(state: T, receivedAt: number, elapsedMs?: number) {
       const time = elapsedMs ?? receivedAt;
+      if (!retainHistory) {
+        offset = receivedAt - time;
+        samples[0] = { state, time, offset };
+        return;
+      }
       const previous = newest();
       if (previous && (usesServerTime !== (elapsedMs !== undefined) || time < previous.time)) {
         clear();

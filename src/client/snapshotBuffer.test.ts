@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { createSnapshotBuffer, interpolatePosition } from "./snapshotBuffer";
 
 describe("snapshot playback", () => {
+  it("uses the last received state immediately when history is disabled", () => {
+    const buffer = createSnapshotBuffer<number>(false);
+    buffer.push(1, 100, 0);
+    buffer.push(2, 220, 33);
+    expect(buffer.sample(220)).toEqual({ from: 2, to: 2, progress: 0 });
+    expect(buffer.latest).toBe(2);
+  });
+
   it("plays evenly spaced motion through late and bunched deliveries", () => {
     const buffer = createSnapshotBuffer<{ x: number; y: number }>();
     buffer.push({ x: 0, y: 0 }, 100, 0);

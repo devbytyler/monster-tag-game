@@ -179,7 +179,10 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   );
   const [renderFailed, setRenderFailed] = useState(false);
   const snapshot = useRef<RoomState | null>(null);
-  const [gameSnapshot] = useState(createSnapshotBuffer<RoomState>);
+  const [smoothing] = useState(
+    () => new URLSearchParams(window.location.search).get("smoothing") === "on",
+  );
+  const [gameSnapshot] = useState(() => createSnapshotBuffer<RoomState>(smoothing));
   const impactCues = useRef<ImpactCueBatch[]>([]);
   const hasTickBaseline = useRef(false);
   const resyncRequested = useRef(false);
@@ -187,7 +190,6 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const debugRef = useRef<HTMLPreElement>(null);
   const debugTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputAllowed = useRef(false);
-  const smoothing = new URLSearchParams(window.location.search).get("smoothing") !== "off";
 
   useEffect(() => {
     let disposed = false;

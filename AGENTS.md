@@ -61,8 +61,8 @@ Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.j
 
 1. **Authoritative Fixed-Timestep Server Loop:** Run the simulation at 30–60Hz in the Durable Object using delta time (`dt`) — never frame-rate-dependent movement.
 2. **Input-on-Change Protocol:** Clients send input messages **only when key state changes** (key down/up), not every frame.
-3. **Client-Side Prediction + Reconciliation:** Apply the local player's inputs immediately on the client using `src/shared/` physics, then reconcile against authoritative server snapshots for 0ms perceived input lag.
-4. **Sparse Movement Snapshots:** Send indexed, changed render positions between full state changes. Interpolate remote entities only in presentation; use `?smoothing=off` to benchmark without interpolation or local prediction.
+3. **Authoritative Presentation by Default:** Draw the latest received positions without a playback delay. Client-side prediction and remote interpolation are experimental; opt in with `?smoothing=on`.
+4. **Sparse Movement Snapshots:** Send indexed, changed render positions between full state changes. Presentation options must not change the simulation or network traffic.
 5. **Defensive Bounds Checking:** Always validate player IDs, indices, and alive status (fixing legacy crashes like out-of-bounds player arrays or `Reset()` failing to pick a surviving player).
 
 ## 5. Cloudflare Free Plan & Cost Guardrails
