@@ -98,6 +98,7 @@ const RoomStateSchema = z.object({
 });
 const RoomTickSchema = z.object({
   type: z.literal("room_tick"),
+  matchElapsedMs: RoomStateSchema.shape.matchElapsedMs,
   enemies: z.array(EnemySchema),
   players: z.array(PlayerTickSchema),
   impacts: SnapshotImpactsSchema,
@@ -183,7 +184,13 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
     if (player.id !== previous.id) return null;
     players.push({ ...player, name: previous.name, ready: previous.ready });
   }
-  return { ...base, enemies: tick.enemies, players, impacts: tick.impacts };
+  return {
+    ...base,
+    ...(tick.matchElapsedMs !== undefined && { matchElapsedMs: tick.matchElapsedMs }),
+    enemies: tick.enemies,
+    players,
+    impacts: tick.impacts,
+  };
 }
 
 export function canStartRoom(players: readonly { ready: boolean }[]): boolean {

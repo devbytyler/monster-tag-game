@@ -242,16 +242,20 @@ export class GameRoom extends Server<Env> {
     return this.game?.enemies.map((enemy) => ({ ...enemy, mods: [...enemy.mods] })) ?? [];
   }
 
+  private getMatchElapsedMs() {
+    return this.matchStartedAt === null ? undefined : Math.max(0, Date.now() - this.matchStartedAt);
+  }
+
   private roomState(
     players: RoomState["players"],
     enemies = this.getEnemies(),
     impacts?: readonly EnemyImpact[],
+    matchElapsedMs = this.getMatchElapsedMs(),
   ): RoomState {
     return {
       type: "room_state",
       started: this.game !== null,
-      matchElapsedMs:
-        this.matchStartedAt === null ? undefined : Math.max(0, Date.now() - this.matchStartedAt),
+      matchElapsedMs,
       connections: players.length,
       arenaMods: this.game ? [...this.game.arenaMods] : [],
       enemies,
@@ -279,14 +283,20 @@ export class GameRoom extends Server<Env> {
       return;
     }
     const enemies = this.getEnemies();
+    const matchElapsedMs = this.getMatchElapsedMs();
     const tick: ServerMessage = {
       type: "room_tick",
+      matchElapsedMs,
       players: players.map(({ name: _name, ready: _ready, ...player }) => player),
       enemies,
       impacts,
     };
-    if (legacy.length > 0)
-      this.sendToConnections(legacy, JSON.stringify(this.roomState(players, enemies, impacts)));
+    if (legacy.length > 0) {
+      this.sendToConnections(
+        legacy,
+        JSON.stringify(this.roomState(players, enemies, impacts, matchElapsedMs)),
+      );
+    }
     this.sendToConnections(compact, JSON.stringify(tick));
     this.compactFrames++;
   }

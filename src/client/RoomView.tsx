@@ -19,6 +19,7 @@ import {
 } from "../shared/protocol";
 import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
 import { getModAppearance } from "./modAppearance";
+import { createSnapshotBuffer } from "./snapshotBuffer";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 type SurvivalTime = { elapsedMs: number; receivedAt: number | null };
@@ -171,7 +172,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [matchFeed, setMatchFeed] = useState<MatchFeedEntry[]>([]);
   const [survivalTime, setSurvivalTime] = useState<SurvivalTime | null>(null);
   const snapshot = useRef<RoomState | null>(null);
-  const gameSnapshot = useRef<RoomState | null>(null);
+  const [gameSnapshot] = useState(createSnapshotBuffer<RoomState>);
   const impactCues = useRef<ImpactCueBatch[]>([]);
   const hasTickBaseline = useRef(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
@@ -212,7 +213,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       inputAllowed.current = false;
       hasTickBaseline.current = false;
       snapshot.current = null;
-      gameSnapshot.current = null;
+      gameSnapshot.clear();
       impactCues.current = [];
       updateDebug("Waiting for room state...");
     },
@@ -279,13 +280,14 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           }
         }
         if (next.started) {
-          gameSnapshot.current = next;
+          const now = performance.now();
           if (!previous?.started) {
+            gameSnapshot.clear();
             impactCues.current = [];
             setMatchFeed([]);
           }
+          gameSnapshot.push(next, now, parsed.data.matchElapsedMs);
           if (next.impacts) {
-            const now = performance.now();
             const cues = impactCues.current.filter(({ expiresAt }) => expiresAt > now);
             cues.push({ impacts: next.impacts, expiresAt: now + IMPACT_CUE_MS });
             impactCues.current = cues;

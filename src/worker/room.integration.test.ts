@@ -321,11 +321,8 @@ describe("room WebSocket integration", () => {
       expect(unknown).toEqual(legacy);
       expect(otherCompact).toEqual(compact);
       if (compact.type === "room_tick") {
-        expect(compact).not.toHaveProperty("matchElapsedMs");
-        expect(applyRoomTick(previous, compact)).toEqual({
-          ...legacy,
-          matchElapsedMs: previous.matchElapsedMs,
-        });
+        expect(compact.matchElapsedMs).toBeGreaterThan(first.matchElapsedMs ?? 0);
+        expect(applyRoomTick(previous, compact)).toEqual(legacy);
         compactCount++;
       } else {
         expect(compact).toEqual(legacy);

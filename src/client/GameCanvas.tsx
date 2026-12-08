@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { TICK_SECONDS, type Position } from "../shared/arena";
 import {
   clampPlayerPosition,
   advancePlayer,
   type MovementInput,
   type Player,
 } from "../shared/player";
-import type { Enemy, EnemyImpact } from "../shared/enemy";
-import type { ActiveMod, ArenaMod } from "../shared/mod";
+import type { EnemyImpact } from "../shared/enemy";
+import type { RoomState } from "../shared/protocol";
 import type { createArenaRenderer } from "./arenaRenderer";
+import { interpolatePosition, type createSnapshotBuffer } from "./snapshotBuffer";
 
 const ARENA_LABEL =
   "Game arena. Each visible player is labeled with their name. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O.";
@@ -20,21 +20,7 @@ export interface ImpactCueBatch {
 
 interface GameCanvasProps {
   impactCues: RefObject<ImpactCueBatch[]>;
-  snapshot: RefObject<{
-    players: readonly {
-      id: string;
-      name: string;
-      isCursed: boolean;
-      health: number;
-      velocity: number;
-      acceleration: number;
-      mods: readonly ActiveMod[];
-      respawnVersion: number;
-      position: Position | null;
-    }[];
-    enemies: readonly Enemy[];
-    arenaMods: readonly ArenaMod[];
-  } | null>;
+  snapshot: ReturnType<typeof createSnapshotBuffer<RoomState>>;
   currentPlayerId: string;
   enabled: boolean;
   onInputChange: (input: MovementInput) => void;
@@ -50,6 +36,11 @@ const movementKeys = new Set([
   "KeyS",
   "KeyD",
 ]);
+
+function findEntity<T extends { id: string }>(entities: readonly T[], index: number, id: string) {
+  const entity = entities[index];
+  return entity?.id === id ? entity : entities.find((candidate) => candidate.id === id);
+}
 
 export function GameCanvas({
   impactCues,
@@ -139,17 +130,7 @@ export function GameCanvas({
     window.addEventListener("blur", releaseKeys);
     document.addEventListener("visibilitychange", onVisibilityChange);
 
-    type Remote = { from: Position; to: Position; receivedAt: number };
-    const remotes = new Map<string, Remote>();
-    const enemies = new Map<string, Remote>();
-    const interpolate = (remote: Remote, now: number): Position => {
-      const t = Math.min(1, (now - remote.receivedAt) / (TICK_SECONDS * 1000));
-      return {
-        x: remote.from.x + (remote.to.x - remote.from.x) * t,
-        y: remote.from.y + (remote.to.y - remote.from.y) * t,
-      };
-    };
-    let lastSnapshot = snapshot.current;
+    let lastSnapshot = snapshot.latest;
     const preparePlayers = (value: typeof lastSnapshot) =>
       value?.players.map((player) => ({
         player,
@@ -161,69 +142,30 @@ export function GameCanvas({
     let localPosition = localPlayer?.position ?? null;
     let predicted: (Player & { health: number }) | null = null;
     let correction = { x: 0, y: 0 };
-    for (const player of lastSnapshot?.players ?? []) {
-      if (player.id !== currentPlayerId && player.position) {
-        remotes.set(player.id, { from: player.position, to: player.position, receivedAt: 0 });
-      }
-    }
-    for (const enemy of lastSnapshot?.enemies ?? []) {
-      enemies.set(enemy.id, { from: enemy.position, to: enemy.position, receivedAt: 0 });
-    }
 
     let frame: number;
     let lastFrame: number | null = null;
     const render = (now: number) => {
       const dt = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, 0.1);
       lastFrame = now;
-      const current = snapshot.current;
+      const current = snapshot.latest;
       if (current !== lastSnapshot) {
-        const previousPlayers = new Map(lastSnapshot?.players.map((player) => [player.id, player]));
         lastSnapshot = current;
         renderPlayers = preparePlayers(current);
-        localPlayer = undefined;
-        const ids = new Set<string>();
-        for (const { player, isLocal } of renderPlayers) {
-          if (isLocal && !localPlayer) localPlayer = player;
-          if (isLocal && player.health === 0) {
-            localPosition = null;
-            predicted = null;
-            continue;
+        const previous = localPlayer;
+        localPlayer = current?.players.find((player) => player.id === currentPlayerId);
+        if (localPlayer?.position && localPlayer.health > 0) {
+          if (!localPosition || previous?.respawnVersion !== localPlayer.respawnVersion) {
+            localPosition = localPlayer.position;
           }
-          if (!player.position) continue;
-          const respawned =
-            previousPlayers.get(player.id)?.respawnVersion !== player.respawnVersion;
-          if (isLocal) {
-            if (!localPosition || respawned) localPosition = player.position;
-            predicted = { ...player, position: localPosition };
-            correction = {
-              x: player.position.x - localPosition.x,
-              y: player.position.y - localPosition.y,
-            };
-          } else {
-            ids.add(player.id);
-            const previous = remotes.get(player.id);
-            remotes.set(player.id, {
-              from: previous && !respawned ? interpolate(previous, now) : player.position,
-              to: player.position,
-              receivedAt: now,
-            });
-          }
-        }
-        for (const id of remotes.keys()) {
-          if (!ids.has(id)) remotes.delete(id);
-        }
-        const enemyIds = new Set<string>();
-        for (const enemy of current?.enemies ?? []) {
-          enemyIds.add(enemy.id);
-          const previous = enemies.get(enemy.id);
-          enemies.set(enemy.id, {
-            from: previous ? interpolate(previous, now) : enemy.position,
-            to: enemy.position,
-            receivedAt: now,
-          });
-        }
-        for (const id of enemies.keys()) {
-          if (!enemyIds.has(id)) enemies.delete(id);
+          predicted = { ...localPlayer, position: localPosition };
+          correction = {
+            x: localPlayer.position.x - localPosition.x,
+            y: localPlayer.position.y - localPosition.y,
+          };
+        } else {
+          localPosition = null;
+          predicted = null;
         }
       }
       if (localPosition && localPlayer) {
@@ -241,10 +183,18 @@ export function GameCanvas({
       while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
       const renderer = rendererRef.current;
       if (renderer) {
-        const visiblePlayers = renderPlayers.flatMap(({ player, isLocal, shielded }) => {
+        const sample = snapshot.sample(now);
+        const visiblePlayers = renderPlayers.flatMap(({ player, isLocal, shielded }, index) => {
           if (player.health === 0) return [];
-          const remote = remotes.get(player.id);
-          const position = isLocal ? localPosition : remote && interpolate(remote, now);
+          let position = isLocal ? localPosition : null;
+          if (!isLocal && sample) {
+            const from = findEntity(sample.from.players, index, player.id);
+            const to = findEntity(sample.to.players, index, player.id);
+            position =
+              from?.position && to?.position && from.respawnVersion === to.respawnVersion
+                ? interpolatePosition(from.position, to.position, sample.progress)
+                : (from?.position ?? null);
+          }
           return position
             ? [
                 {
@@ -258,10 +208,16 @@ export function GameCanvas({
               ]
             : [];
         });
-        const visibleEnemies = Array.from(enemies, ([id, remote]) => ({
-          id,
-          position: interpolate(remote, now),
-        }));
+        const visibleEnemies =
+          sample?.from.enemies.map((from, index) => {
+            const to = findEntity(sample.to.enemies, index, from.id);
+            return {
+              id: from.id,
+              position: to
+                ? interpolatePosition(from.position, to.position, sample.progress)
+                : from.position,
+            };
+          }) ?? [];
         renderer.draw(now, visiblePlayers, visibleEnemies, current?.arenaMods ?? [], cues);
       }
       frame = requestAnimationFrame(render);
