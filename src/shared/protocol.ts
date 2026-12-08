@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
+import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
 import { MOD_RADIUS, MOD_STATS } from "./mod";
 import { PLAYER_RADIUS } from "./player";
@@ -90,6 +90,8 @@ const RoomStateSchema = z.object({
   type: z.literal("room_state"),
   started: z.boolean(),
   matchElapsedMs: z.number().int().nonnegative().optional(),
+  matchTick: z.number().int().nonnegative().optional(),
+  arenaStartId: z.number().int().positive().optional(),
   connections: z.number().int().nonnegative(),
   arenaMods: z.array(ArenaModSchema),
   enemies: z.array(EnemySchema),
@@ -99,13 +101,29 @@ const RoomStateSchema = z.object({
 const RoomTickSchema = z.object({
   type: z.literal("room_tick"),
   matchElapsedMs: RoomStateSchema.shape.matchElapsedMs,
+  matchTick: RoomStateSchema.shape.matchTick,
   enemies: z.array(EnemySchema),
   players: z.array(PlayerTickSchema),
   impacts: SnapshotImpactsSchema,
 });
 
+const rosterIndex = z.number().int().nonnegative();
+const RoomDeltaSchema = z.object({
+  type: z.literal("d"),
+  t: z.number().int().nonnegative(),
+  n: z.number().int().positive(),
+  p: z
+    .array(z.tuple([rosterIndex, PlayerPositionSchema.shape.x, PlayerPositionSchema.shape.y]))
+    .optional(),
+  e: z
+    .array(z.tuple([rosterIndex, EnemyPositionSchema.shape.x, EnemyPositionSchema.shape.y]))
+    .optional(),
+});
+const MatchLiveSchema = z.object({ type: z.literal("match_live") });
+
 export const SNAPSHOT_VERSION_PARAM = "snapshot";
 export const COMPACT_SNAPSHOT_VERSION = "2";
+export const DELTA_SNAPSHOT_VERSION = "3";
 export const MATCH_FEED_PARAM = "feed";
 export const MATCH_FEED_VERSION = "1";
 export const MATCH_FEED_LIMIT = 8;
@@ -142,6 +160,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("start"),
   }),
+  z.object({ type: z.literal("arena_ready"), startId: z.number().int().positive() }),
+  z.object({ type: z.literal("resync") }),
   z.object({
     type: z.literal("leave_game"),
   }),
@@ -159,6 +179,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   }),
   RoomStateSchema,
   RoomTickSchema,
+  RoomDeltaSchema,
+  MatchLiveSchema,
   z.object({
     type: z.literal("match_feed"),
     entries: z.array(MatchFeedEntrySchema).min(1).max(MATCH_FEED_LIMIT),
@@ -174,6 +196,7 @@ export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 export type RoomState = z.infer<typeof RoomStateSchema>;
 export type MatchFeedEntry = z.infer<typeof MatchFeedEntrySchema>;
 type RoomTick = z.infer<typeof RoomTickSchema>;
+type RoomDelta = z.infer<typeof RoomDeltaSchema>;
 
 export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState | null {
   if (!base?.started || tick.players.length !== base.players.length) return null;
@@ -187,9 +210,100 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
   return {
     ...base,
     ...(tick.matchElapsedMs !== undefined && { matchElapsedMs: tick.matchElapsedMs }),
+    ...(tick.matchTick !== undefined && { matchTick: tick.matchTick }),
     enemies: tick.enemies,
     players,
     impacts: tick.impacts,
+  };
+}
+
+// Subpixel precision for display and prediction only; collisions use the full-precision server state.
+const wireCoordinate = (value: number) => Math.round(value * 10) / 10;
+
+type MovingEntity = RoomState["enemies"][number] | RoomState["players"][number];
+type Move = [index: number, x: number, y: number];
+
+function entityMoves(
+  previous: MovingEntity[],
+  current: MovingEntity[],
+  trackStats: boolean,
+): Move[] | null {
+  if (previous.length !== current.length) return null;
+  const moves: Move[] = [];
+  for (const [index, entity] of current.entries()) {
+    const old = previous[index];
+    if (
+      entity.id !== old.id ||
+      (trackStats &&
+        (entity.velocity !== old.velocity || entity.acceleration !== old.acceleration)) ||
+      entity.mods.length !== old.mods.length ||
+      !!entity.position !== !!old.position
+    )
+      return null;
+    if (!old.position || !entity.position) continue;
+    const x = wireCoordinate(entity.position.x);
+    const y = wireCoordinate(entity.position.y);
+    if (x !== wireCoordinate(old.position.x) || y !== wireCoordinate(old.position.y)) {
+      moves.push([index, x, y]);
+    }
+  }
+  return moves;
+}
+
+export function createRoomDelta(previous: RoomState, current: RoomState): RoomDelta | null {
+  const { matchTick: n, matchElapsedMs: t } = current;
+  if (n === undefined || t === undefined) return null;
+  const p = entityMoves(previous.players, current.players, true);
+  // Enemy movement is never predicted on the client; only keyframes carry its stats.
+  const e = entityMoves(previous.enemies, current.enemies, false);
+  if (!p || !e) return null;
+  return { type: "d", t, n, ...(p.length && { p }), ...(e.length && { e }) };
+}
+
+function applyMoves<T extends MovingEntity>(entities: T[], moves: Move[] | undefined, dt: number) {
+  let next = entities;
+  let previousIndex = -1;
+  const update = (index: number, entity: T, position: Position | null) => {
+    if (next === entities) next = entities.slice();
+    next[index] = { ...entity, position };
+  };
+  for (const [index, x, y] of moves ?? []) {
+    const entity = entities[index];
+    if (!entity?.position || index <= previousIndex) return null;
+    update(index, entity, { x, y });
+    previousIndex = index;
+  }
+  for (const [index, entity] of next.entries()) {
+    if (!entity.mods.length) continue;
+    const mods = entity.mods.map((mod) => ({ ...mod, time: mod.time - dt }));
+    // A mod expiring or changing stats is sent in a full update, not a movement delta.
+    if (mods.some((mod) => mod.time <= 0)) return null;
+    if (next === entities) next = entities.slice();
+    next[index] = { ...entity, mods };
+  }
+  return next;
+}
+
+export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomState | null {
+  if (
+    !base?.started ||
+    base.matchTick === undefined ||
+    base.matchElapsedMs === undefined ||
+    delta.n <= base.matchTick ||
+    delta.t < base.matchElapsedMs
+  )
+    return null;
+  const dt = (delta.n - base.matchTick) * TICK_SECONDS;
+  const players = applyMoves(base.players, delta.p, dt);
+  const enemies = applyMoves(base.enemies, delta.e, dt);
+  if (!players || !enemies) return null;
+  return {
+    ...base,
+    matchElapsedMs: delta.t,
+    matchTick: delta.n,
+    players,
+    enemies,
+    impacts: undefined,
   };
 }
 

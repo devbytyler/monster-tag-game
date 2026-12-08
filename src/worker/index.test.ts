@@ -312,6 +312,7 @@ describe("worker", () => {
           type: "room_state",
           started: true,
           matchElapsedMs: 0,
+          matchTick: 0,
           connections: 2,
           arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
           enemies: [
@@ -460,6 +461,29 @@ describe("worker", () => {
           ],
         }),
       );
+    });
+
+    it("times out arena preparation without starting or retaining a simulation timer", () => {
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, { request: new Request("https://example.test/room?snapshot=3") });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      expect(player.state?.position).toBeNull();
+      const messages = broadcast.mock.calls.length;
+      vi.advanceTimersByTime(4999);
+      expect(broadcast).toHaveBeenCalledTimes(messages);
+      vi.advanceTimersByTime(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(JSON.parse(String(broadcast.mock.lastCall?.[0]))).toMatchObject({
+        type: "error",
+        message: "Match start timed out waiting for players to draw the arena.",
+      });
+      room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("moves only during a started match and stops its timer when the last player leaves", () => {

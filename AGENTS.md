@@ -42,7 +42,7 @@ Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.j
   - Controls displayed side by side should have matching, appropriate heights and align even when validation messages are shown.
   - **CRITICAL:** Never render 60fps gameplay with React DOM elements or `useState` per frame.
 - **Gameplay Canvas Layer (one canvas hosted by React):**
-  - Use **PixiJS (v8)** for arena visuals, with its Canvas 2D renderer as a fallback when WebGL is unavailable.
+  - Use **PixiJS (v8)**, with its Canvas renderer as a fallback. Load and warm the renderer in the lobby, including sprites, pickup markers, and roster labels. Only the authoritative start snapshot assigns actual positions and the curse.
   - Run a standalone `requestAnimationFrame` loop completely outside React.
   - Communicate back to React **only via coarse events** (`roundStarted`, `cursedChanged`, `playerEliminated`, `matchEnded`, `rosterUpdated`).
 - `src/worker/` — **Authoritative Multiplayer Backend**:
@@ -62,7 +62,7 @@ Single TypeScript + Vite repository using `@cloudflare/vite-plugin` (`wrangler.j
 1. **Authoritative Fixed-Timestep Server Loop:** Run the simulation at 30–60Hz in the Durable Object using delta time (`dt`) — never frame-rate-dependent movement.
 2. **Input-on-Change Protocol:** Clients send input messages **only when key state changes** (key down/up), not every frame.
 3. **Client-Side Prediction + Reconciliation:** Apply the local player's inputs immediately on the client using `src/shared/` physics, then reconcile against authoritative server snapshots for 0ms perceived input lag.
-4. **Entity Interpolation:** Smoothly interpolate remote players, monsters, and hooks/projectiles between server snapshots so rendering stays silky at 60–120fps.
+4. **Sparse Movement Snapshots:** Send indexed, changed render positions between full state changes. Interpolate remote entities only in presentation; use `?smoothing=off` to benchmark without interpolation or local prediction.
 5. **Defensive Bounds Checking:** Always validate player IDs, indices, and alive status (fixing legacy crashes like out-of-bounds player arrays or `Reset()` failing to pick a surviving player).
 
 ## 5. Cloudflare Free Plan & Cost Guardrails

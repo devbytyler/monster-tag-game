@@ -1,9 +1,10 @@
 import { autoDetectRenderer, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
-import type { EnemyImpact } from "../shared/enemy";
-import type { ArenaMod } from "../shared/mod";
+import { ENEMY_SPAWN, type EnemyImpact } from "../shared/enemy";
+import { DEFAULT_GAME_CONFIG } from "../shared/game";
+import { createArenaMods, type ArenaMod } from "../shared/mod";
+import { loadCharacterPreview } from "./characterPreview";
 import { getModAppearance } from "./modAppearance";
-import type { loadCharacterPreview } from "./characterPreview";
 
 const MARKER_RADIUS = 7;
 const IMPACT_RADIUS = 5;
@@ -11,6 +12,8 @@ const SHIELD_RADIUS = 13;
 // The soldier's feet end 10 pixels below the center of the sprite frame.
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
+const ARENA_LABEL =
+  "Game arena. Each visible player is labeled with their name. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O.";
 
 interface PositionedMarker {
   id: string;
@@ -27,12 +30,10 @@ interface PlayerMarker extends PositionedMarker {
 type CharacterPreview = Awaited<ReturnType<typeof loadCharacterPreview>>;
 
 async function loadPreview(name: Parameters<typeof loadCharacterPreview>[0]) {
-  return import("./characterPreview")
-    .then(({ loadCharacterPreview }) => loadCharacterPreview(name))
-    .catch((error: unknown) => {
-      console.warn(`Could not load the ${name} preview; using the original markers.`, error);
-      return null;
-    });
+  return loadCharacterPreview(name).catch((error: unknown) => {
+    console.warn(`Could not load the ${name} preview; using the original markers.`, error);
+    return null;
+  });
 }
 
 function createCurse(gradient: FillGradient) {
@@ -142,18 +143,19 @@ function markerLayer<Marker extends PositionedMarker, View extends Container>(
 }
 
 export async function createArenaRenderer() {
-  const renderer = await autoDetectRenderer({
-    width: ARENA_WIDTH,
-    height: ARENA_HEIGHT,
-    resolution: 2,
-    antialias: true,
-    backgroundAlpha: 0,
-    preference: ["webgl", "canvas"],
-  });
-  const [soldier, monster] = await Promise.all([
-    loadPreview("Soldier"),
-    loadPreview("Blood Monster_A"),
+  const [renderer, [soldier, monster]] = await Promise.all([
+    autoDetectRenderer({
+      width: ARENA_WIDTH,
+      height: ARENA_HEIGHT,
+      resolution: 2,
+      antialias: true,
+      backgroundAlpha: 0,
+      preference: ["webgl", "canvas"],
+    }),
+    Promise.all([loadPreview("Soldier"), loadPreview("Blood Monster_A")]),
   ]);
+  renderer.canvas.className = "block h-auto w-full";
+  renderer.canvas.setAttribute("aria-label", ARENA_LABEL);
   const curseGlow = new FillGradient({
     type: "radial",
     center: { x: 0.5, y: 0.5 },
@@ -179,8 +181,44 @@ export async function createArenaRenderer() {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   stage.addChild(pickups.container, players.container, enemies.container, impacts);
 
+  const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5);
+  const enemyLayout = DEFAULT_GAME_CONFIG.enemies.map(({ id }) => ({ id, position: ENEMY_SPAWN }));
+  for (const preview of [soldier, monster]) {
+    for (const sheet of preview?.sheets ?? []) renderer.texture.initSource(sheet.source);
+  }
+  let preparedRoster: string | null = null;
+
   return {
     canvas: renderer.canvas,
+    prepareRoster(roster: readonly Pick<PlayerMarker, "id" | "name">[]) {
+      const signature = JSON.stringify(roster.map(({ id, name }) => [id, name]));
+      if (signature === preparedRoster) return;
+      // These offscreen positions just exercise the render paths; the first snapshot supplies the real layout.
+      pickups.sync(pickupLayout);
+      enemies.sync(enemyLayout, (view) => view.preview?.reset());
+      players.sync(
+        roster.map((player, index) => ({
+          ...player,
+          position: { x: ((index + 1) * ARENA_WIDTH) / (roster.length + 1), y: ARENA_HEIGHT / 3 },
+          isLocal: false,
+          isCursed: false,
+          shielded: false,
+        })),
+        (view, player) => {
+          view.label.text = player.name;
+          view.label.position.set(0, SOLDIER_LABEL_OFFSET);
+          view.label.anchor.y = 0;
+          view.curse.container.visible = true;
+          view.shield.visible = true;
+          view.preview?.reset();
+        },
+      );
+      impacts.clear();
+      impacts.visible = false;
+      renderer.render(stage);
+      renderer.clear();
+      preparedRoster = signature;
+    },
     draw(
       now: number,
       visiblePlayers: readonly PlayerMarker[],
@@ -188,6 +226,7 @@ export async function createArenaRenderer() {
       arenaMods: readonly ArenaMod[],
       cues: readonly { impacts: readonly EnemyImpact[] }[],
     ) {
+      preparedRoster = null;
       pickups.sync(arenaMods);
       players.sync(visiblePlayers, (view, player) => {
         if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;

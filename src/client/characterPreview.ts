@@ -41,6 +41,7 @@ export async function loadCharacterPreview(name: keyof typeof ANCHOR_X) {
   const [idleFrames, walkFrames] = textures.map(sliceFrames);
 
   return {
+    sheets: textures,
     create() {
       const sprite = new Sprite({
         texture: idleFrames[0],
@@ -53,6 +54,14 @@ export async function loadCharacterPreview(name: keyof typeof ANCHOR_X) {
 
       return {
         sprite,
+        reset() {
+          previous = undefined;
+          lastMovedAt = -Infinity;
+          startedAt = undefined;
+          wasWalking = false;
+          sprite.scale.x = 1;
+          sprite.texture = idleFrames[0];
+        },
         update(position: Position, now: number) {
           if (previous) {
             const dx = position.x - previous.x;

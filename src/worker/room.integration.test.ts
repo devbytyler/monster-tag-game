@@ -1,7 +1,12 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applyRoomTick, ServerMessageSchema, type ServerMessage } from "../shared/protocol";
+import {
+  applyRoomDelta,
+  applyRoomTick,
+  ServerMessageSchema,
+  type ServerMessage,
+} from "../shared/protocol";
 
 class TestClient {
   readonly socket: WebSocket;
@@ -343,4 +348,71 @@ describe("room WebSocket integration", () => {
     expect(await players[1].next(fullWith(5, true))).toEqual(joined);
     await Promise.all([...players, late].map((client) => client.close()));
   }, 15000);
+
+  it("holds the simulation until every delta player has drawn the arena", async () => {
+    const alice = new TestClient(`${url}-READY?_pk=alice&snapshot=3`);
+    const blake = new TestClient(`${url}-READY?_pk=blake&snapshot=3`);
+    clients.push(alice, blake);
+    const joined = (m: ServerMessage) => m.type === "room_state" && m.connections === 2;
+    await Promise.all([alice.next(joined), blake.next(joined)]);
+    alice.send({ type: "toggle_ready" });
+    blake.send({ type: "toggle_ready" });
+    await alice.next(
+      (m) => joined(m) && m.type === "room_state" && m.players.every((p) => p.ready),
+    );
+    alice.send({ type: "start" });
+    const preparing = (m: ServerMessage) => m.type === "room_state" && m.started;
+    const [spawn] = await Promise.all([alice.next(preparing), blake.next(preparing)]);
+    if (spawn.type !== "room_state") throw new Error("Missing spawn frame");
+    expect(spawn.matchElapsedMs).toBeUndefined();
+    expect(spawn.arenaStartId).toBeGreaterThan(0);
+    alice.send({ type: "arena_ready", startId: spawn.arenaStartId });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    alice.send({ type: "resync" });
+    expect(await alice.next(preparing)).toEqual(spawn);
+    blake.send({ type: "arena_ready", startId: spawn.arenaStartId });
+    await Promise.all([
+      alice.next((m) => m.type === "match_live"),
+      blake.next((m) => m.type === "match_live"),
+    ]);
+    let before = { ...spawn, matchElapsedMs: 0, matchTick: 0 };
+    let delta = await alice.next((m) => m.type === "d" || preparing(m));
+    while (delta.type === "room_state") {
+      if (delta.matchElapsedMs === undefined || delta.matchTick === undefined)
+        throw new Error("Missing live time");
+      before = { ...delta, matchElapsedMs: delta.matchElapsedMs, matchTick: delta.matchTick };
+      delta = await alice.next((m) => m.type === "d" || preparing(m));
+    }
+    if (delta.type !== "d") throw new Error("Missing movement frame");
+    expect(delta.p).toBeUndefined();
+    expect(delta.e?.length).toBeGreaterThan(0);
+    const state = applyRoomDelta(before, delta);
+    expect(state?.players.map((p) => p.position)).toEqual(before.players.map((p) => p.position));
+    expect(state?.enemies[0].position).not.toEqual(before.enemies[0].position);
+    alice.send({ type: "resync" });
+    const resynced = await alice.next(preparing);
+    expect(resynced).toMatchObject({
+      matchTick: expect.any(Number),
+      players: spawn.players.map(({ id }) => ({ id })),
+    });
+    await Promise.all([alice.close(), blake.close()]);
+  });
+
+  it("cancels a pending hunt when a participant leaves without recording a forfeit", async () => {
+    const client = new TestClient(`${url}-CANCEL?_pk=cancel-start&snapshot=3&feed=1`);
+    clients.push(client);
+    await client.next((m) => m.type === "room_state");
+    client.send({ type: "toggle_ready" });
+    await client.next((m) => m.type === "room_state" && m.players[0].ready);
+    client.send({ type: "start" });
+    await client.next((m) => m.type === "room_state" && m.started);
+    client.send({ type: "leave_game" });
+    const state = await client.next((m) => m.type === "room_state" && !m.started);
+    expect(state).toMatchObject({ players: [{ health: 1, position: null }] });
+    expect(await client.next((m) => m.type === "error" || m.type === "match_feed")).toMatchObject({
+      type: "error",
+      message: "Match start cancelled by a player.",
+    });
+    await client.close();
+  });
 });

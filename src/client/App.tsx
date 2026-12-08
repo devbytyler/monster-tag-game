@@ -18,7 +18,7 @@ function App() {
   useEffect(() => {
     // Canonicalize lowercase room URLs (e.g. /room/abcdef -> /room/ABCDEF)
     if (roomCode && window.location.pathname !== `/room/${roomCode}`) {
-      window.history.replaceState(null, "", `/room/${roomCode}`);
+      window.history.replaceState(null, "", `/room/${roomCode}${window.location.search}`);
     }
   }, [roomCode]);
 
@@ -32,7 +32,7 @@ function App() {
 
   const enterRoom = (code: string) => {
     const normalized = normalizeRoomCode(code);
-    window.history.pushState(null, "", `/room/${normalized}`);
+    window.history.pushState(null, "", `/room/${normalized}${window.location.search}`);
     setRoomCode(normalized);
     setJoinInput("");
     setJoinError(null);

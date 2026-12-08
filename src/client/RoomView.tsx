@@ -4,13 +4,14 @@ import usePartySocket from "partysocket/react";
 import { ARENA_HEIGHT, ARENA_WIDTH } from "../shared/arena";
 import type { MovementInput } from "../shared/player";
 import {
-  COMPACT_SNAPSHOT_VERSION,
+  DELTA_SNAPSHOT_VERSION,
   MATCH_FEED_LIMIT,
   MATCH_FEED_PARAM,
   MATCH_FEED_VERSION,
   PlayerNameSchema,
   SNAPSHOT_VERSION_PARAM,
   ServerMessageSchema,
+  applyRoomDelta,
   applyRoomTick,
   canStartRoom,
   type ClientMessage,
@@ -18,13 +19,14 @@ import {
   type RoomState,
 } from "../shared/protocol";
 import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
+import type { createArenaRenderer } from "./arenaRenderer";
 import { getModAppearance } from "./modAppearance";
 import { createSnapshotBuffer } from "./snapshotBuffer";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 type SurvivalTime = { elapsedMs: number; receivedAt: number | null };
 const roomQuery = {
-  [SNAPSHOT_VERSION_PARAM]: COMPACT_SNAPSHOT_VERSION,
+  [SNAPSHOT_VERSION_PARAM]: DELTA_SNAPSHOT_VERSION,
   [MATCH_FEED_PARAM]: MATCH_FEED_VERSION,
 };
 const DEBUG_REFRESH_MS = 100;
@@ -58,6 +60,7 @@ function sameRoomSummary(
   return (
     previous !== null &&
     previous.started === next.started &&
+    (previous.matchElapsedMs === undefined) === (next.matchElapsedMs === undefined) &&
     previous.players.length === next.players.length &&
     previous.players.every((player, index) => {
       const other = next.players[index];
@@ -171,15 +174,53 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [view, setView] = useState<"room" | "game">("room");
   const [matchFeed, setMatchFeed] = useState<MatchFeedEntry[]>([]);
   const [survivalTime, setSurvivalTime] = useState<SurvivalTime | null>(null);
+  const [renderer, setRenderer] = useState<Awaited<ReturnType<typeof createArenaRenderer>> | null>(
+    null,
+  );
+  const [renderFailed, setRenderFailed] = useState(false);
   const snapshot = useRef<RoomState | null>(null);
   const [gameSnapshot] = useState(createSnapshotBuffer<RoomState>);
   const impactCues = useRef<ImpactCueBatch[]>([]);
   const hasTickBaseline = useRef(false);
+  const resyncRequested = useRef(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const debugRef = useRef<HTMLPreElement>(null);
   const debugTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputAllowed = useRef(false);
+  const smoothing = new URLSearchParams(window.location.search).get("smoothing") !== "off";
 
+  useEffect(() => {
+    let disposed = false;
+    let arena: typeof renderer = null;
+    void import("./arenaRenderer")
+      .then(async ({ createArenaRenderer }) => {
+        if (disposed) return;
+        const prepared = await createArenaRenderer();
+        if (disposed) {
+          prepared.destroy();
+          return;
+        }
+        arena = prepared;
+        arena.prepareRoster(snapshot.current?.players ?? []);
+        setRenderer(arena);
+      })
+      .catch((error: unknown) => {
+        if (disposed) return;
+        console.error("Could not prepare the arena.", error);
+        arena?.destroy();
+        arena = null;
+        setRenderFailed(true);
+      });
+    return () => {
+      disposed = true;
+      arena?.destroy();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (view === "room" && roomState && !roomState.started)
+      renderer?.prepareRoster(roomState.players);
+  }, [renderer, roomState, view]);
   useEffect(
     () => () => {
       if (debugTimer.current !== null) clearTimeout(debugTimer.current);
@@ -212,6 +253,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       setSurvivalTime(null);
       inputAllowed.current = false;
       hasTickBaseline.current = false;
+      resyncRequested.current = false;
       snapshot.current = null;
       gameSnapshot.clear();
       impactCues.current = [];
@@ -230,63 +272,82 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     },
     onMessage(event) {
       if (!(event.currentTarget instanceof PartySocket) || typeof event.data !== "string") return;
+      const peer = event.currentTarget;
+      const resync = (message: string) => {
+        hasTickBaseline.current = false;
+        setRoomError(message);
+        if (!resyncRequested.current && peer.readyState === WebSocket.OPEN) {
+          resyncRequested.current = true;
+          peer.send(JSON.stringify({ type: "resync" } satisfies ClientMessage));
+        }
+      };
       let raw: unknown;
       try {
         raw = JSON.parse(event.data);
       } catch {
-        hasTickBaseline.current = false;
-        setRoomError(INVALID_ROOM_MESSAGE);
+        resync(INVALID_ROOM_MESSAGE);
         return;
       }
       const parsed = ServerMessageSchema.safeParse(raw);
       if (!parsed.success) {
-        if (typeof raw === "object" && raw !== null && "type" in raw && raw.type === "room_state") {
-          hasTickBaseline.current = false;
-        }
-        setRoomError(INVALID_ROOM_MESSAGE);
+        resync(INVALID_ROOM_MESSAGE);
         return;
       }
 
-      if (parsed.data.type === "room_state" || parsed.data.type === "room_tick") {
+      const message = parsed.data;
+      if (
+        message.type === "room_state" ||
+        message.type === "room_tick" ||
+        message.type === "d" ||
+        message.type === "match_live"
+      ) {
         const previous = snapshot.current;
+        const base = hasTickBaseline.current ? previous : null;
         const next =
-          parsed.data.type === "room_state"
-            ? parsed.data
-            : applyRoomTick(hasTickBaseline.current ? previous : null, parsed.data);
+          message.type === "room_state"
+            ? message
+            : message.type === "room_tick"
+              ? applyRoomTick(base, message)
+              : message.type === "d"
+                ? applyRoomDelta(base, message)
+                : base?.started && base.matchElapsedMs === undefined
+                  ? { ...base, matchElapsedMs: 0, matchTick: 0, arenaStartId: undefined }
+                  : null;
         if (!next) {
-          hasTickBaseline.current = false;
-          setRoomError(MISSING_SNAPSHOT);
+          resync(MISSING_SNAPSHOT);
           return;
         }
-        if (!hasTickBaseline.current && previous?.started) {
+        if (resyncRequested.current && message.type === "room_state") {
+          resyncRequested.current = false;
           setRoomError((error) =>
             error === INVALID_ROOM_MESSAGE || error === MISSING_SNAPSHOT ? null : error,
           );
         }
         hasTickBaseline.current = next.started;
         snapshot.current = next;
-        const localPlayerId = event.currentTarget.id;
-        if (parsed.data.type === "room_state") {
+        const localPlayerId = peer.id;
+        const now = performance.now();
+        if (message.type === "room_state" || message.type === "match_live") {
           const alive = (state: RoomState | null) =>
             state?.started &&
+            state.matchElapsedMs !== undefined &&
             state.players.some((player) => player.id === localPlayerId && player.health > 0);
           const isAlive = alive(next);
           const wasAlive = alive(previous);
           if (isAlive && !wasAlive && next.matchElapsedMs !== undefined) {
-            setSurvivalTime({ elapsedMs: next.matchElapsedMs, receivedAt: performance.now() });
+            setSurvivalTime({ elapsedMs: next.matchElapsedMs, receivedAt: now });
           } else if (!isAlive && wasAlive) {
             const elapsedMs = next.started ? next.matchElapsedMs : previous?.matchElapsedMs;
             if (elapsedMs !== undefined) setSurvivalTime({ elapsedMs, receivedAt: null });
           }
         }
         if (next.started) {
-          const now = performance.now();
           if (!previous?.started) {
             gameSnapshot.clear();
             impactCues.current = [];
             setMatchFeed([]);
           }
-          gameSnapshot.push(next, now, parsed.data.matchElapsedMs);
+          gameSnapshot.push(next, now, next.matchElapsedMs);
           if (next.impacts) {
             const cues = impactCues.current.filter(({ expiresAt }) => expiresAt > now);
             cues.push({ impacts: next.impacts, expiresAt: now + IMPACT_CUE_MS });
@@ -294,11 +355,13 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           }
         }
         if (next.started && previous && !previous.started) {
-          inputAllowed.current = true;
           setView("game");
         } else if (!next.started && previous?.started) {
-          inputAllowed.current = false;
+          if (previous.matchElapsedMs === undefined) setView("room");
         }
+        const live = next.started && next.matchElapsedMs !== undefined;
+        const wasLive = previous?.started === true && previous.matchElapsedMs !== undefined;
+        if (live !== wasLive) inputAllowed.current = live;
         if (!next.started || !previous?.started) {
           updateDebug("Waiting for room state...");
         } else if (detailsRef.current?.open && debugTimer.current === null) {
@@ -333,14 +396,32 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     },
     [socket],
   );
+  const onArenaDrawn = useCallback(() => {
+    const state = snapshot.current;
+    if (
+      state?.started &&
+      state.arenaStartId !== undefined &&
+      state.players.some((player) => player.id === socket.id && player.health > 0) &&
+      socket.readyState === WebSocket.OPEN
+    )
+      socket.send(
+        JSON.stringify({
+          type: "arena_ready",
+          startId: state.arenaStartId,
+        } satisfies ClientMessage),
+      );
+  }, [socket]);
 
   const currentPlayer = roomState?.players.find((player) => player.id === socket.id);
   const showingGame = view === "game";
   const connected = status === "connected";
   const started = roomState?.started === true;
-  const playingGame =
+  const participating =
     started && connected && currentPlayer !== undefined && currentPlayer.health > 0;
-  const canStart = connected && roomState !== null && !started && canStartRoom(roomState.players);
+  const preparing = started && roomState.matchElapsedMs === undefined;
+  const playingGame = participating && !preparing;
+  const canStart =
+    !!renderer && connected && roomState !== null && !started && canStartRoom(roomState.players);
   const sendMessage = (message: ClientMessage): boolean => {
     if (socket.readyState !== WebSocket.OPEN) {
       setRoomError("Connection unavailable. Please wait to reconnect.");
@@ -397,13 +478,18 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       {showingGame ? (
         <div className="arena-layout">
           <GameCanvas
+            renderer={renderer}
+            renderFailed={renderFailed}
             impactCues={impactCues}
             snapshot={gameSnapshot}
             currentPlayerId={socket.id}
             enabled={playingGame}
+            smoothing={smoothing}
+            onArenaDrawn={onArenaDrawn}
             onInputChange={sendInput}
           />
           <div className="arena-sidebar flex min-h-0 flex-col gap-4">
+            {preparing && <p role="status">Waiting for players to draw the arena...</p>}
             {survivalTime && <SurvivalClock key={survivalTime.receivedAt} {...survivalTime} />}
             {started &&
               currentPlayer &&
@@ -437,9 +523,9 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             {messageBoard}
             <button
               type="button"
-              aria-label={playingGame ? undefined : "Exit to room"}
+              aria-label={participating ? undefined : "Exit to room"}
               onClick={() => {
-                if (playingGame) {
+                if (participating) {
                   if (!sendMessage({ type: "leave_game" })) return;
                   inputAllowed.current = false;
                 }
@@ -447,7 +533,11 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               }}
               className="mt-auto w-full shrink-0 cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-zinc-700"
             >
-              {playingGame ? "Leave Game (Forfeit)" : "Exit"}
+              {preparing && participating
+                ? "Cancel Start"
+                : playingGame
+                  ? "Leave Game (Forfeit)"
+                  : "Exit"}
             </button>
           </div>
         </div>
@@ -463,6 +553,15 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           </header>
           <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
             {!started && connectionNotice}
+            {!started && renderFailed ? (
+              <p role="alert" className="text-sm text-rose-400">
+                The arena could not load. Reopen the room to retry.
+              </p>
+            ) : !started && !renderer ? (
+              <p role="status" className="text-sm text-zinc-400">
+                Preparing arena before you ready up...
+              </p>
+            ) : null}
             {started ? (
               <>
                 <p className="text-sm text-zinc-400">Game in progress</p>
@@ -499,7 +598,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
                         <button
                           type="button"
                           aria-pressed={currentPlayer.ready}
-                          disabled={!connected}
+                          disabled={!connected || (!renderer && !currentPlayer.ready)}
                           onClick={() => sendMessage({ type: "toggle_ready" })}
                           className={`h-11 cursor-pointer rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
                             currentPlayer.ready

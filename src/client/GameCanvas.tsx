@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import {
   clampPlayerPosition,
   advancePlayer,
@@ -10,19 +10,20 @@ import type { RoomState } from "../shared/protocol";
 import type { createArenaRenderer } from "./arenaRenderer";
 import { interpolatePosition, type createSnapshotBuffer } from "./snapshotBuffer";
 
-const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Speed pickups are green with an S, drag pickups are orange with a D, health pickups are pink with a plus, and shield pickups are blue with an O.";
-
 export interface ImpactCueBatch {
   impacts: readonly EnemyImpact[];
   expiresAt: number;
 }
 
 interface GameCanvasProps {
+  renderer: Awaited<ReturnType<typeof createArenaRenderer>> | null;
+  renderFailed: boolean;
   impactCues: RefObject<ImpactCueBatch[]>;
   snapshot: ReturnType<typeof createSnapshotBuffer<RoomState>>;
   currentPlayerId: string;
   enabled: boolean;
+  smoothing: boolean;
+  onArenaDrawn: () => void;
   onInputChange: (input: MovementInput) => void;
 }
 
@@ -43,44 +44,25 @@ function findEntity<T extends { id: string }>(entities: readonly T[], index: num
 }
 
 export function GameCanvas({
+  renderer,
+  renderFailed,
   impactCues,
   snapshot,
   currentPlayerId,
   enabled,
+  smoothing,
+  onArenaDrawn,
   onInputChange,
 }: GameCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const rendererRef = useRef<Awaited<ReturnType<typeof createArenaRenderer>>>(null);
-  const [renderFailed, setRenderFailed] = useState(false);
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host) return;
-    let disposed = false;
-    void import("./arenaRenderer")
-      .then(async ({ createArenaRenderer }) => {
-        if (disposed) return;
-        const renderer = await createArenaRenderer();
-        if (disposed) {
-          renderer.destroy();
-          return;
-        }
-        renderer.canvas.className = "block h-auto w-full";
-        renderer.canvas.setAttribute("aria-label", ARENA_LABEL);
-        host.append(renderer.canvas);
-        rendererRef.current = renderer;
-      })
-      .catch((error: unknown) => {
-        if (disposed) return;
-        console.error("Could not initialize the game canvas.", error);
-        setRenderFailed(true);
-      });
-    return () => {
-      disposed = true;
-      rendererRef.current?.destroy();
-      rendererRef.current = null;
-    };
-  }, []);
+    if (!host || !renderer) return;
+    const { canvas } = renderer;
+    host.append(canvas);
+    return () => canvas.remove();
+  }, [renderer]);
 
   useEffect(() => {
     const keys = new Set<string>();
@@ -145,6 +127,8 @@ export function GameCanvas({
 
     let frame: number;
     let lastFrame: number | null = null;
+    let drewArena = false;
+    let notified = false;
     const render = (now: number) => {
       const dt = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, 0.1);
       lastFrame = now;
@@ -168,7 +152,7 @@ export function GameCanvas({
           predicted = null;
         }
       }
-      if (localPosition && localPlayer) {
+      if (smoothing && localPosition && localPlayer) {
         predicted ??= { ...localPlayer, position: localPosition };
         predicted = advancePlayer({ ...predicted, position: localPosition }, input, dt);
         localPosition = predicted.position;
@@ -181,13 +165,17 @@ export function GameCanvas({
       }
       const cues = impactCues.current;
       while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
-      const renderer = rendererRef.current;
-      if (renderer) {
-        const sample = snapshot.sample(now);
+      if (renderer && current) {
+        if (drewArena && !notified && !document.hidden) {
+          // A frame has had a chance to paint before we authorize the hunt.
+          onArenaDrawn();
+          notified = true;
+        }
+        const sample = smoothing ? snapshot.sample(now) : null;
         const visiblePlayers = renderPlayers.flatMap(({ player, isLocal, shielded }, index) => {
           if (player.health === 0) return [];
-          let position = isLocal ? localPosition : null;
-          if (!isLocal && sample) {
+          let position = isLocal && smoothing ? localPosition : player.position;
+          if (sample && !isLocal) {
             const from = findEntity(sample.from.players, index, player.id);
             const to = findEntity(sample.to.players, index, player.id);
             position =
@@ -208,17 +196,19 @@ export function GameCanvas({
               ]
             : [];
         });
-        const visibleEnemies =
-          sample?.from.enemies.map((from, index) => {
-            const to = findEntity(sample.to.enemies, index, from.id);
-            return {
-              id: from.id,
-              position: to
-                ? interpolatePosition(from.position, to.position, sample.progress)
-                : from.position,
-            };
-          }) ?? [];
-        renderer.draw(now, visiblePlayers, visibleEnemies, current?.arenaMods ?? [], cues);
+        const visibleEnemies = sample
+          ? sample.from.enemies.map((from, index) => {
+              const to = findEntity(sample.to.enemies, index, from.id);
+              return {
+                id: from.id,
+                position: to
+                  ? interpolatePosition(from.position, to.position, sample.progress)
+                  : from.position,
+              };
+            })
+          : current.enemies;
+        renderer.draw(now, visiblePlayers, visibleEnemies, current.arenaMods, cues);
+        drewArena = !document.hidden;
       }
       frame = requestAnimationFrame(render);
     };
@@ -231,16 +221,29 @@ export function GameCanvas({
       document.removeEventListener("visibilitychange", onVisibilityChange);
       releaseKeys();
     };
-  }, [impactCues, snapshot, currentPlayerId, enabled, onInputChange]);
+  }, [
+    renderer,
+    impactCues,
+    snapshot,
+    currentPlayerId,
+    enabled,
+    smoothing,
+    onArenaDrawn,
+    onInputChange,
+  ]);
 
   return (
     <div className="relative w-full overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950">
       <div ref={hostRef} className="aspect-(--arena-ratio)" />
-      {renderFailed && (
+      {renderFailed ? (
         <p role="alert" className="absolute inset-0 grid place-items-center p-4 text-zinc-200">
           The game canvas could not load.
         </p>
-      )}
+      ) : !renderer ? (
+        <p role="status" className="absolute inset-0 grid place-items-center p-4 text-zinc-200">
+          Preparing arena...
+        </p>
+      ) : null}
     </div>
   );
 }

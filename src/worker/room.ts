@@ -19,21 +19,25 @@ import {
 } from "../shared/game";
 import {
   COMPACT_SNAPSHOT_VERSION,
+  DELTA_SNAPSHOT_VERSION,
   ClientMessageSchema,
   MATCH_FEED_LIMIT,
   MATCH_FEED_PARAM,
   MATCH_FEED_VERSION,
   SNAPSHOT_VERSION_PARAM,
   canStartRoom,
+  createRoomDelta,
   type MatchFeedEntry,
   type RoomState,
   type ServerMessage,
 } from "../shared/protocol";
 
 const FULL_SNAPSHOT_INTERVAL = TICK_RATE;
+const ARENA_READY_TIMEOUT_MS = 5000;
 
 type PlayerState = {
   compactSnapshots?: boolean;
+  deltaSnapshots?: boolean;
   matchFeed?: boolean;
   name: string;
   ready: boolean;
@@ -50,6 +54,11 @@ export class GameRoom extends Server<Env> {
 
   private game: GameState | null = null;
   private matchStartedAt: number | null = null;
+  private matchTick = 0;
+  private deltaBase: RoomState | null = null;
+  private arenaStartId = 0;
+  private pendingArena = new Set<string>();
+  private arenaReadyTimer: ReturnType<typeof setTimeout> | null = null;
   private inputs = new Map<string, MovementInput>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private inputChanged = false;
@@ -79,6 +88,7 @@ export class GameRoom extends Server<Env> {
       const pickupCount = this.game.arenaMods.length;
       const result = advanceGame(this.game, this.inputs, TICK_SECONDS, Math.random);
       this.game = result.state;
+      this.matchTick++;
       let eliminated = false;
       for (const event of result.events) {
         if (event.type === "player_eliminated") {
@@ -92,14 +102,10 @@ export class GameRoom extends Server<Env> {
       this.inputChanged = false;
       if (gameOutcome(this.game)) this.finishGame(undefined, impacts);
       else if (changed) {
-        if (
-          eliminated ||
-          this.game.arenaMods.length !== pickupCount ||
-          this.compactFrames >= FULL_SNAPSHOT_INTERVAL - 1
-        ) {
+        if (eliminated || result.state.arenaMods.length !== pickupCount) {
           this.broadcastRoomState(undefined, impacts);
         } else {
-          this.broadcastGameTick(impacts);
+          this.broadcastGameTick(result.events.length > 0, impacts);
         }
       }
     }, 1000 / TICK_RATE);
@@ -136,12 +142,70 @@ export class GameRoom extends Server<Env> {
 
   private stopLoop() {
     if (this.tickTimer !== null) clearInterval(this.tickTimer);
+    this.clearArenaWait();
     this.tickTimer = null;
     this.game = null;
     this.matchStartedAt = null;
+    this.matchTick = 0;
+    this.deltaBase = null;
     this.inputs.clear();
     this.inputChanged = false;
     this.matchFeed = [];
+  }
+
+  private clearArenaWait() {
+    if (this.arenaReadyTimer !== null) clearTimeout(this.arenaReadyTimer);
+    this.arenaReadyTimer = null;
+    this.pendingArena.clear();
+  }
+
+  private cancelStart(message: string, excludeId?: string) {
+    this.stopLoop();
+    for (const player of this.getConnections<PlayerState>()) {
+      if (player.id !== excludeId && player.state?.health === 0) {
+        player.setState({ ...player.state, health: PLAYER_DEFAULT_HEALTH });
+      }
+    }
+    this.broadcastRoomState(this.getPlayers(excludeId), undefined, excludeId);
+    this.broadcast(
+      JSON.stringify({ type: "error", message } satisfies ServerMessage),
+      excludeId ? [excludeId] : [],
+    );
+  }
+
+  private beginMatch(waitedForArena: boolean) {
+    if (!this.game) throw new Error("Cannot start an unprepared match.");
+    this.clearArenaWait();
+    this.matchStartedAt = Date.now();
+    const sparse: Connection<PlayerState>[] = [];
+    const legacy: Connection<PlayerState>[] = [];
+    for (const player of this.getConnections<PlayerState>()) {
+      if (!player.state) continue;
+      const active = this.game.activePlayers.get(player.id);
+      if (active) {
+        player.setState({
+          ...player.state,
+          isCursed: player.id === this.game.curse.cursedPlayerId,
+          position: active.position,
+          matchStartedAt: this.matchStartedAt,
+        });
+      }
+      (waitedForArena && player.state.deltaSnapshots ? sparse : legacy).push(player);
+    }
+    if (waitedForArena) {
+      this.deltaBase = this.roomState(this.getPlayers());
+      this.compactFrames = 0;
+      this.sendToConnections(
+        sparse,
+        JSON.stringify({ type: "match_live" } satisfies ServerMessage),
+      );
+      if (legacy.length) this.sendToConnections(legacy, JSON.stringify(this.deltaBase));
+    } else {
+      this.broadcastRoomState();
+    }
+    const cursedId = this.game.curse.cursedPlayerId;
+    if (cursedId) this.publishEvents([{ type: "player_cursed", id: cursedId }]);
+    this.startLoop();
   }
 
   private publishEvents(events: readonly GameEvent[], departing?: { id: string; name: string }) {
@@ -256,6 +320,8 @@ export class GameRoom extends Server<Env> {
       type: "room_state",
       started: this.game !== null,
       matchElapsedMs,
+      matchTick: matchElapsedMs === undefined ? undefined : this.matchTick,
+      arenaStartId: this.arenaReadyTimer === null ? undefined : this.arenaStartId,
       connections: players.length,
       arenaMods: this.game ? [...this.game.arenaMods] : [],
       enemies,
@@ -264,41 +330,64 @@ export class GameRoom extends Server<Env> {
     };
   }
 
-  private broadcastRoomState(players = this.getPlayers(), impacts?: readonly EnemyImpact[]) {
+  private broadcastRoomState(
+    players = this.getPlayers(),
+    impacts?: readonly EnemyImpact[],
+    excludeId?: string,
+  ) {
     this.compactFrames = 0;
-    this.broadcast(JSON.stringify(this.roomState(players, undefined, impacts)));
+    this.deltaBase = this.roomState(players, undefined, impacts);
+    const message = JSON.stringify(this.deltaBase);
+    if (excludeId) this.broadcast(message, [excludeId]);
+    else this.broadcast(message);
   }
 
-  private broadcastGameTick(impacts?: readonly EnemyImpact[]) {
+  private broadcastGameTick(event: boolean, impacts?: readonly EnemyImpact[]) {
     const players: RoomState["players"] = [];
+    const sparse: Connection<PlayerState>[] = [];
     const compact: Connection<PlayerState>[] = [];
     const legacy: Connection<PlayerState>[] = [];
     for (const connection of this.getConnections<PlayerState>()) {
-      const state = connection.state;
-      if (state) players.push(this.projectPlayer(connection.id, state));
-      (state?.compactSnapshots ? compact : legacy).push(connection);
+      const { state: player } = connection;
+      if (!player) continue;
+      players.push(this.projectPlayer(connection.id, player));
+      (player.deltaSnapshots ? sparse : player.compactSnapshots ? compact : legacy).push(
+        connection,
+      );
     }
-    if (compact.length === 0) {
+    const fullForCompact = compact.length === 0 || this.compactFrames >= FULL_SNAPSHOT_INTERVAL - 1;
+    if (!sparse.length && fullForCompact) {
       this.broadcastRoomState(players, impacts);
       return;
     }
-    const enemies = this.getEnemies();
-    const matchElapsedMs = this.getMatchElapsedMs();
-    const tick: ServerMessage = {
-      type: "room_tick",
-      matchElapsedMs,
-      players: players.map(({ name: _name, ready: _ready, ...player }) => player),
-      enemies,
-      impacts,
-    };
-    if (legacy.length > 0) {
-      this.sendToConnections(
-        legacy,
-        JSON.stringify(this.roomState(players, enemies, impacts, matchElapsedMs)),
-      );
+    const state = this.roomState(players, undefined, impacts);
+    if (sparse.length) {
+      const delta = !event && !impacts && this.deltaBase && createRoomDelta(this.deltaBase, state);
+      if (!delta) {
+        this.broadcastRoomState(players, impacts);
+        return;
+      }
+      if (delta.p || delta.e) {
+        this.sendToConnections(sparse, JSON.stringify(delta));
+        this.deltaBase = state;
+      }
     }
-    this.sendToConnections(compact, JSON.stringify(tick));
-    this.compactFrames++;
+    if (!fullForCompact) {
+      const tick: ServerMessage = {
+        type: "room_tick",
+        matchElapsedMs: state.matchElapsedMs,
+        matchTick: state.matchTick,
+        players: state.players.map(({ name: _name, ready: _ready, ...player }) => player),
+        enemies: state.enemies,
+        impacts,
+      };
+      this.sendToConnections(compact, JSON.stringify(tick));
+      this.compactFrames++;
+    } else {
+      legacy.push(...compact);
+      this.compactFrames = 0;
+    }
+    if (legacy.length) this.sendToConnections(legacy, JSON.stringify(state));
   }
 
   private sendToConnections(connections: Connection<PlayerState>[], message: string) {
@@ -315,9 +404,11 @@ export class GameRoom extends Server<Env> {
     const health = this.game ? 0 : PLAYER_DEFAULT_HEALTH;
     const params = context && new URL(context.request.url).searchParams;
     const compactSnapshots = params?.get(SNAPSHOT_VERSION_PARAM) === COMPACT_SNAPSHOT_VERSION;
+    const deltaSnapshots = params?.get(SNAPSHOT_VERSION_PARAM) === DELTA_SNAPSHOT_VERSION;
     const matchFeed = params?.get(MATCH_FEED_PARAM) === MATCH_FEED_VERSION;
     connection.setState({
       ...(compactSnapshots ? { compactSnapshots } : {}),
+      ...(deltaSnapshots ? { deltaSnapshots } : {}),
       ...(matchFeed ? { matchFeed } : {}),
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       ready: false,
@@ -337,6 +428,10 @@ export class GameRoom extends Server<Env> {
 
   onClose(connection: Connection<PlayerState>) {
     if (!connection.state) return;
+    if (this.arenaReadyTimer !== null && this.game?.activePlayers.has(connection.id)) {
+      this.cancelStart("Match start cancelled because a player disconnected.", connection.id);
+      return;
+    }
     this.inputs.delete(connection.id);
     this.removeMatchPlayer(connection.id, connection.state.name, "disconnect");
     const players = this.getPlayers(connection.id);
@@ -377,9 +472,20 @@ export class GameRoom extends Server<Env> {
       }
       const reply: ServerMessage = { type: "pong", connections };
       connection.send(JSON.stringify(reply));
+    } else if (parsed.data.type === "resync") {
+      const state = this.deltaBase ?? this.roomState(this.getPlayers());
+      connection.send(JSON.stringify({ ...state, impacts: undefined }));
+    } else if (parsed.data.type === "arena_ready") {
+      if (
+        parsed.data.startId === this.arenaStartId &&
+        this.pendingArena.delete(connection.id) &&
+        this.pendingArena.size === 0
+      ) {
+        this.beginMatch(true);
+      }
     } else if (parsed.data.type === "move") {
       // Input already in flight can arrive after the match ends.
-      if (!this.game) return;
+      if (!this.game || this.matchStartedAt === null) return;
       if (!this.game.activePlayers.has(connection.id)) {
         const reply: ServerMessage = { type: "error", message: "Spectators cannot move." };
         connection.send(JSON.stringify(reply));
@@ -395,6 +501,10 @@ export class GameRoom extends Server<Env> {
       if (!this.game || !this.game.activePlayers.has(connection.id)) {
         const reply: ServerMessage = { type: "error", message: "You are not playing a game." };
         connection.send(JSON.stringify(reply));
+        return;
+      }
+      if (this.arenaReadyTimer !== null) {
+        this.cancelStart("Match start cancelled by a player.");
         return;
       }
       this.inputs.delete(connection.id);
@@ -434,23 +544,18 @@ export class GameRoom extends Server<Env> {
           }),
           Math.random,
         );
-        this.matchStartedAt = Date.now();
-        for (const player of players) {
-          if (player.state) {
-            const active = this.game.activePlayers.get(player.id);
-            if (!active) throw new Error(`Missing active player ${player.id}`);
-            player.setState({
-              ...player.state,
-              isCursed: player.id === this.game.curse.cursedPlayerId,
-              position: active.position,
-              matchStartedAt: this.matchStartedAt,
-            });
-          }
+        for (const player of players)
+          if (player.state?.deltaSnapshots) this.pendingArena.add(player.id);
+        if (this.pendingArena.size) {
+          this.arenaStartId++;
+          this.arenaReadyTimer = setTimeout(
+            () => this.cancelStart("Match start timed out waiting for players to draw the arena."),
+            ARENA_READY_TIMEOUT_MS,
+          );
+          this.broadcastRoomState();
+        } else {
+          this.beginMatch(false);
         }
-        this.startLoop();
-        this.broadcastRoomState();
-        const cursedId = this.game.curse.cursedPlayerId;
-        if (cursedId) this.publishEvents([{ type: "player_cursed", id: cursedId }]);
         return;
       } else if (parsed.data.type === "set_name") {
         connection.setState({ ...connection.state, name: parsed.data.name });

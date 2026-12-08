@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   applyRoomTick,
+  applyRoomDelta,
   canStartRoom,
   ClientMessageSchema,
+  createRoomDelta,
   ServerMessageSchema,
   type RoomState,
 } from "./protocol";
@@ -116,6 +118,73 @@ describe("protocol schemas", () => {
         impacts: [{ ...impacts[0], enemyPosition: { x: 6.5, y: 51 } }],
       }).success,
     ).toBe(false);
+  });
+
+  it("sends only changed render positions and advances mod time by simulation ticks", () => {
+    const player = {
+      id: "one",
+      name: "One",
+      ready: true,
+      isCursed: true,
+      health: 1,
+      velocity: 150,
+      acceleration: 1,
+      mods: [{ name: "shield", stat: "health" as const, amount: null, time: 5 }],
+      respawnVersion: 0,
+      position: { x: 50, y: 50 },
+    };
+    const enemy = {
+      id: "monster",
+      velocity: 50,
+      acceleration: 1.05,
+      mods: [],
+      position: { x: 320, y: 200 },
+    };
+    const before: RoomState = {
+      type: "room_state",
+      started: true,
+      matchElapsedMs: 100,
+      matchTick: 3,
+      connections: 2,
+      players: [player, { ...player, id: "two", isCursed: false }],
+      enemies: [enemy],
+      arenaMods: [],
+    };
+    const current: RoomState = {
+      ...before,
+      matchElapsedMs: 450,
+      matchTick: 6,
+      players: [player, { ...before.players[1], position: { x: 56.45678, y: 52.434 } }],
+      enemies: [{ ...enemy, velocity: 50.321, position: { x: 317, y: 197.95 } }],
+    };
+    const delta = createRoomDelta(before, current);
+    expect(delta).toEqual({ type: "d", t: 450, n: 6, p: [[1, 56.5, 52.4]], e: [[0, 317, 198]] });
+    const parsed = ServerMessageSchema.parse(delta);
+    if (parsed.type !== "d") throw new Error("Missing movement delta");
+    const merged = applyRoomDelta(before, parsed);
+    expect(merged?.players.map(({ position }) => position)).toEqual([
+      { x: 50, y: 50 },
+      { x: 56.5, y: 52.4 },
+    ]);
+    expect(merged?.players[1].mods[0].time).toBeCloseTo(4.9);
+    expect(applyRoomDelta(merged, parsed)).toBeNull();
+    expect(applyRoomDelta(before, { ...parsed, p: [[2, 50, 50]] })).toBeNull();
+    expect(
+      applyRoomDelta(before, {
+        ...parsed,
+        p: [
+          [1, 50, 50],
+          [1, 55, 55],
+        ],
+      }),
+    ).toBeNull();
+    expect(ServerMessageSchema.safeParse({ ...parsed, e: [[0, 0, 200]] }).success).toBe(false);
+    expect(
+      createRoomDelta(before, {
+        ...current,
+        players: [player, { ...player, id: "two", mods: [] }],
+      }),
+    ).toBeNull();
   });
 
   it("accepts only bounded whole-number movement directions", () => {
