@@ -2,7 +2,7 @@ import { Assets, Rectangle, Sprite, Texture } from "pixi.js";
 import type { Position } from "../shared/arena";
 
 const SHEETS = import.meta.glob<string>(
-  ["./local-sprites/Soldier_{Idle,Walk}.png", "./local-sprites/Blood Monster_A_{Idle,Walk}.png"],
+  ["./assets/Soldier_{Idle,Walk}.png", "./assets/Blood Monster_A_{Idle,Walk}.png"],
   { eager: true, import: "default", query: "?inline" },
 );
 const FRAME_SIZE = 100;
@@ -22,8 +22,8 @@ function sliceFrames(sheet: Texture) {
 }
 
 export async function loadCharacterPreview(name: keyof typeof ANCHOR_X) {
-  const idleSheet = SHEETS[`./local-sprites/${name}_Idle.png`];
-  const walkSheet = SHEETS[`./local-sprites/${name}_Walk.png`];
+  const idleSheet = SHEETS[`./assets/${name}_Idle.png`];
+  const walkSheet = SHEETS[`./assets/${name}_Walk.png`];
   if (!idleSheet && !walkSheet) return null;
   if (!idleSheet || !walkSheet) throw new Error(`The ${name} preview needs both sprite sheets.`);
 
@@ -42,7 +42,10 @@ export async function loadCharacterPreview(name: keyof typeof ANCHOR_X) {
 
   return {
     create() {
-      const sprite = new Sprite({ texture: idleFrames[0], anchor: { x: ANCHOR_X[name], y: 0.5 } });
+      const sprite = new Sprite({
+        texture: idleFrames[0],
+        anchor: { x: ANCHOR_X[name], y: 0.5 },
+      });
       let previous: Position | undefined;
       let lastMovedAt = -Infinity;
       let startedAt: number | undefined;

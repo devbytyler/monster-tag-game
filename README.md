@@ -37,12 +37,10 @@ pnpm dev
 
 Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to test real-time multiplayer locally.
 
-To enable animated characters, copy the 100×100 split sheets without shadows into `src/client/local-sprites/` before running `pnpm dev` or building the game:
+To enable animated characters, copy the 100×100 split sheets without shadows into `src/client/assets/` before running `pnpm dev` or building the game:
 
 - **Players:** `Soldier_Idle.png` and `Soldier_Walk.png` from [Zerie's Tiny RPG Character Asset Pack 01](https://zerie.itch.io/tiny-rpg-character-asset-pack). A `YOU` label identifies your player.
 - **Monsters:** `Blood Monster_A_Idle.png` and `Blood Monster_A_Walk.png` from [Zerie's Tiny RPG Character Asset Pack 02](https://zerie.itch.io/tiny-rpg-character-asset-pack-02).
-
-Zerie's licenses allow personal and commercial game use but prohibit redistributing the assets themselves. The PNGs stay out of Git, and the game bundles only the sheets it uses, not the asset packs or standalone sprite downloads. Supply the sheets on the build machine to include them in a deployment. If a pair is missing, the corresponding characters use their original dots.
 
 Each player receives a random adjective-animal name on connection, which they can edit in the room. Names must contain 1–32 characters, may be duplicated, and are reassigned on reconnect. Once all connected players are ready, anyone can start the room. Joining a game in progress, including after a refresh or reconnect, places you in the room as a spectator until the next game. Disconnecting forfeits your current game. The room resets when everyone leaves. Rooms display the latest server-broadcast state for debugging, including PartySocket connection IDs, which are not authenticated identities. The debug view does not expose Durable Object internals or storage.
 If the connection drops, room controls are disabled and the last snapshot may be stale. You can return to the room from the game and leave the room. Movement inputs that arrive after the match ends are ignored.
