@@ -4,6 +4,7 @@
   "description": "A template for building a React application with Vite, Hono, and Cloudflare Workers",
   "type": "module",
   "scripts": {
+    "bench:network": "node scripts/bench-network.mjs",
     "build": "tsc -b && vite build",
     "cf-typegen": "wrangler types",
     "deploy": "wrangler deploy",

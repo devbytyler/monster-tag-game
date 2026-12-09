@@ -31,7 +31,7 @@ type CharacterPreview = Awaited<ReturnType<typeof loadCharacterPreview>>;
 
 async function loadPreview(name: Parameters<typeof loadCharacterPreview>[0]) {
   return loadCharacterPreview(name).catch((error: unknown) => {
-    console.warn(`Could not load the ${name} preview; using the original markers.`, error);
+    console.warn(`Could not load the ${name} preview.`, error);
     return null;
   });
 }
@@ -142,7 +142,7 @@ function markerLayer<Marker extends PositionedMarker, View extends Container>(
   };
 }
 
-export async function createArenaRenderer() {
+export async function createArenaRenderer(useGolem: boolean) {
   const [renderer, [soldier, monster]] = await Promise.all([
     autoDetectRenderer({
       width: ARENA_WIDTH,
@@ -152,7 +152,12 @@ export async function createArenaRenderer() {
       backgroundAlpha: 0,
       preference: ["webgl", "canvas"],
     }),
-    Promise.all([loadPreview("Soldier"), loadPreview("Blood Monster_A")]),
+    Promise.all([
+      loadPreview("Soldier"),
+      useGolem
+        ? loadPreview("Golem_1").then((preview) => preview ?? loadPreview("Blood Monster_A"))
+        : loadPreview("Blood Monster_A"),
+    ]),
   ]);
   renderer.canvas.className = "block h-auto w-full";
   renderer.canvas.setAttribute("aria-label", ARENA_LABEL);
