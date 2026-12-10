@@ -116,3 +116,5 @@ Fast, layered testing designed to verify gameplay mechanics in milliseconds with
 ### Testability Rule
 
 Keep the canvas renderer and React UI strictly read-only consumers of simulation state—if a gameplay mechanic can be verified headlessly in Layer 1, test it there.
+
+Document reusable helper functions with an example of how to use them.

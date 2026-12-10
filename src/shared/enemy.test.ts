@@ -8,7 +8,7 @@ describe("enemies", () => {
   const enemy = {
     id: "enemy",
     velocity: 100,
-    acceleration: 1,
+    acceleration: 0,
     position: { x: 100, y: 100 },
     mods: [],
   };
@@ -72,7 +72,7 @@ describe("enemies", () => {
   });
 
   it("accelerates while pursuing and keeps its speed after reaching the target", () => {
-    const accelerating = { ...enemy, velocity: 20, acceleration: 1.1 };
+    const accelerating = { ...enemy, velocity: 20, acceleration: 10 };
     const target = [{ id: "cursed", position: { x: 400, y: 100 } }];
     const moved = advanceEnemies([accelerating], target, "cursed", 1).enemies[0];
     expect(moved.velocity).toBeCloseTo(22);
@@ -102,7 +102,7 @@ describe("enemies", () => {
     ];
     for (const position of positions) {
       const target = [{ id: "cursed", position }];
-      const start = { ...enemy, acceleration: 1.1, position: { x: 320, y: 200 } };
+      const start = { ...enemy, acceleration: 10, position: { x: 320, y: 200 } };
       const arrived = advanceEnemies([start], target, "cursed", 100);
       const bounded = {
         x: Math.max(ENEMY_RADIUS, Math.min(ARENA_WIDTH - ENEMY_RADIUS, position.x)),

@@ -72,7 +72,7 @@ const SnapshotImpactsSchema = z
 const EnemySchema = z.object({
   id: z.string().min(1),
   velocity: z.number().finite(),
-  acceleration: z.number().finite().min(1),
+  acceleration: z.number().finite().min(0),
   mods: z.array(ActiveModSchema),
   position: EnemyPositionSchema,
 });
@@ -81,7 +81,7 @@ const PlayerTickSchema = z.object({
   isCursed: z.boolean(),
   health: z.number().finite().nonnegative(),
   velocity: z.number().finite(),
-  acceleration: z.number().finite().min(1),
+  acceleration: z.number().finite().min(0),
   mods: z.array(ActiveModSchema),
   respawnVersion: z.number().int().nonnegative(),
   position: PlayerPositionSchema.nullable(),

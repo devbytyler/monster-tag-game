@@ -2,6 +2,7 @@ import { safeSpawn, type Position, type SpawnObstacle } from "./arena";
 import { addCharacterMod, isStatLocked } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
+import { ish, sampleIsh, type Ish } from "./ish";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
 import {
   advancePlayer,
@@ -40,19 +41,17 @@ type GamePlayer = {
 };
 
 export interface GameConfig {
-  enemies: readonly (Pick<Enemy, "id" | "velocity"> & {
-    acceleration?: number;
-  })[];
+  enemies: readonly { id: string; velocity: number | Ish; acceleration?: number | Ish }[];
   mods: readonly Mod[];
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [
-    { id: "enemy-1", velocity: 50, acceleration: 1.025 },
-    { id: "enemy-2", velocity: 50, acceleration: 1.025 },
-    { id: "enemy-3", velocity: 50, acceleration: 1.025 },
-    { id: "enemy-4", velocity: 50, acceleration: 1.025 },
-    { id: "enemy-5", velocity: 50, acceleration: 1.025 },
+    { id: "enemy-1", velocity: ish(50), acceleration: ish(2.5) },
+    { id: "enemy-2", velocity: ish(50), acceleration: ish(2.5) },
+    { id: "enemy-3", velocity: ish(50), acceleration: ish(2.5) },
+    { id: "enemy-4", velocity: ish(50), acceleration: ish(2.5) },
+    { id: "enemy-5", velocity: ish(50), acceleration: ish(2.5) },
   ],
   mods: [
     { name: "haste", stat: "velocity", amount: 50, time: 10 },
@@ -75,28 +74,41 @@ function initialEnemies(
   random: () => number,
 ): Enemy[] {
   const ids = new Set<string>();
-  return definitions.map(({ id, velocity, acceleration = 1.1 }) => {
-    if (
-      !id ||
-      ids.has(id) ||
-      !Number.isFinite(velocity) ||
-      velocity < 0 ||
-      !Number.isFinite(acceleration) ||
-      acceleration < 1
-    ) {
-      throw new Error(`Invalid enemy configuration for ${id}.`);
-    }
-    ids.add(id);
-    const position = safeSpawn(ENEMY_RADIUS, occupied, random);
-    occupied.push({ position, radius: ENEMY_RADIUS });
-    return {
-      id,
-      velocity,
-      acceleration,
-      position,
-      mods: [],
-    };
-  });
+  return definitions.map(
+    ({ id, velocity: velocityConfig, acceleration: accelerationConfig = 10 }) => {
+      const minVelocity =
+        typeof velocityConfig === "number"
+          ? velocityConfig
+          : ish(velocityConfig.value, velocityConfig.spread).value - velocityConfig.spread;
+      const minAcceleration =
+        typeof accelerationConfig === "number"
+          ? accelerationConfig
+          : ish(accelerationConfig.value, accelerationConfig.spread).value -
+            accelerationConfig.spread;
+      if (
+        !id ||
+        ids.has(id) ||
+        !Number.isFinite(minVelocity) ||
+        minVelocity < 0 ||
+        !Number.isFinite(minAcceleration) ||
+        minAcceleration < 0
+      ) {
+        throw new Error(`Invalid enemy configuration for ${id}.`);
+      }
+      ids.add(id);
+      const position = safeSpawn(ENEMY_RADIUS, occupied, random);
+      occupied.push({ position, radius: ENEMY_RADIUS });
+      const velocity = sampleIsh(velocityConfig, random);
+      const acceleration = sampleIsh(accelerationConfig, random);
+      return {
+        id,
+        velocity,
+        acceleration,
+        position,
+        mods: [],
+      };
+    },
+  );
 }
 
 function randomPlayerId(ids: readonly string[], random: () => number): string | null {
@@ -119,7 +131,7 @@ export function createGame(
   for (const player of players) {
     if (
       player.acceleration !== undefined &&
-      (!Number.isFinite(player.acceleration) || player.acceleration < 1)
+      (!Number.isFinite(player.acceleration) || player.acceleration < 0)
     ) {
       throw new Error(`Invalid player acceleration for ${player.id}.`);
     }
@@ -158,7 +170,7 @@ export function restoreGame(
   for (const player of players) {
     if (
       player.acceleration !== undefined &&
-      (!Number.isFinite(player.acceleration) || player.acceleration < 1)
+      (!Number.isFinite(player.acceleration) || player.acceleration < 0)
     ) {
       throw new Error(`Invalid player acceleration for ${player.id}.`);
     }

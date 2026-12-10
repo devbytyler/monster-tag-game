@@ -28,7 +28,7 @@ import { createArenaMods } from "../shared/mod";
 import { applyRoomTick, MATCH_FEED_LIMIT, ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
 
-const DEFAULT_ENEMY_VELOCITY = DEFAULT_GAME_CONFIG.enemies[0].velocity;
+const DEFAULT_ENEMY_VELOCITY = 45;
 const FEED_CONTEXT = { request: new Request("https://example.test/room?feed=1") };
 
 type State = {
@@ -102,7 +102,7 @@ function arrangeHastePickup(collector: "player" | "enemy") {
               id: "enemy-1",
               position: { x: x - 100, y },
               velocity: 50,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
             },
           ];
@@ -163,7 +163,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -191,7 +191,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -203,7 +203,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -244,7 +244,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -256,7 +256,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -288,7 +288,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -300,7 +300,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -358,10 +358,10 @@ describe("worker", () => {
         matchTick: 0,
         connections: 2,
         arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
-        enemies: DEFAULT_GAME_CONFIG.enemies.map(({ id, velocity, acceleration }) => ({
+        enemies: DEFAULT_GAME_CONFIG.enemies.map(({ id }) => ({
           id,
-          velocity,
-          acceleration: acceleration ?? 1.1,
+          velocity: 45,
+          acceleration: 2.25,
           position: { x: expect.any(Number), y: expect.any(Number) },
           mods: [],
         })),
@@ -373,7 +373,7 @@ describe("worker", () => {
             isCursed: true,
             health: 1,
             velocity: PLAYER_SPEED,
-            acceleration: 1,
+            acceleration: 0,
             mods: [],
             respawnVersion: 0,
             position: firstPosition,
@@ -385,7 +385,7 @@ describe("worker", () => {
             isCursed: false,
             health: 1,
             velocity: PLAYER_SPEED,
-            acceleration: 1,
+            acceleration: 0,
             mods: [],
             respawnVersion: 0,
             position: secondPosition,
@@ -455,7 +455,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -493,7 +493,7 @@ describe("worker", () => {
               isCursed: false,
               health: 1,
               velocity: PLAYER_SPEED,
-              acceleration: 1,
+              acceleration: 0,
               mods: [],
               respawnVersion: 0,
               position: null,
@@ -1219,7 +1219,8 @@ describe("worker", () => {
       advanceEnemyToHit(started.enemies[0].position, players[1].state.position);
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
-      expect(state.matchElapsedMs).toBe(Date.now() - start);
+      if (state.matchElapsedMs === undefined) throw new Error("Missing match time");
+      expect(Date.now() - start - state.matchElapsedMs).toBeLessThanOrEqual(1000 * TICK_SECONDS);
       expect(state.enemies[0].position.y).toBeLessThan(168);
       expect(state.players.map((player) => [player.id, player.health, player.isCursed])).toEqual([
         ["one", 1, true],

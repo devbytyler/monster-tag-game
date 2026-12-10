@@ -11,6 +11,7 @@ import {
 } from "./game";
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS } from "./arena";
 import { advancePlayer, PLAYER_RADIUS } from "./player";
+import { ish, sampleIsh } from "./ish";
 
 const random = () => 0;
 
@@ -24,11 +25,11 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
     activePlayers: new Map(
       positions.map(([id, x, y]) => [
         id,
-        { position: { x, y }, velocity: 10, acceleration: 1, mods: [], respawnVersion: 0 },
+        { position: { x, y }, velocity: 10, acceleration: 0, mods: [], respawnVersion: 0 },
       ]),
     ),
     enemies: [
-      { id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, acceleration: 1, mods: [] },
+      { id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, acceleration: 0, mods: [] },
     ],
     arenaMods: [],
   };
@@ -54,8 +55,54 @@ describe("game simulation", () => {
     expect(game.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length);
     expect(new Set(game.arenaMods.map((mod) => mod.id)).size).toBe(DEFAULT_GAME_CONFIG.mods.length);
     expect(game.arenaMods.filter((mod) => mod.name === "life")).toHaveLength(1);
-    expect(game.activePlayers.get("one")?.acceleration).toBe(1);
-    expect(game.enemies[0].acceleration).toBe(DEFAULT_GAME_CONFIG.enemies[0].acceleration ?? 1.1);
+    expect(game.activePlayers.get("one")?.acceleration).toBe(0);
+    expect(game.enemies.every((enemy) => enemy.velocity >= 45 && enemy.velocity < 55)).toBe(true);
+    expect(
+      game.enemies.every((enemy) => enemy.acceleration >= 2.25 && enemy.acceleration < 2.75),
+    ).toBe(true);
+    expect(new Set(game.enemies.map((enemy) => enemy.velocity)).size).toBeGreaterThan(1);
+  });
+
+  it("samples ish values once per enemy when creating or restoring a game", () => {
+    const player = { id: "one", health: 1, velocity: 150 };
+    const config = {
+      enemies: [{ id: "enemy", velocity: ish(50), acceleration: ish(2.5) }],
+      mods: [],
+    };
+    for (const [sample, velocity, acceleration] of [
+      [0, 45, 2.25],
+      [0.5, 50, 2.5],
+      [0.999999, 54.99999, 2.7499995],
+    ]) {
+      const create = createGame([player], () => sample, config);
+      const restore = restoreGame(
+        [{ ...player, position: { x: 100, y: 100 }, isCursed: true }],
+        false,
+        () => sample,
+        config,
+      );
+      for (const game of [create, restore]) {
+        expect(game.enemies[0].velocity).toBeCloseTo(velocity);
+        expect(game.enemies[0].acceleration).toBeCloseTo(acceleration);
+      }
+    }
+    expect(sampleIsh(ish(-50), () => 0)).toBe(-55);
+    expect(sampleIsh(ish(0), () => 0)).toBe(0);
+    expect(sampleIsh(ish(50, 0), () => 0)).toBe(50);
+    expect(() => ish(50, -1)).toThrow("Invalid ish");
+    expect(() => ish(Infinity)).toThrow("Invalid ish");
+    expect(() =>
+      createGame([player], random, {
+        enemies: [{ id: "bad", velocity: ish(1, 2) }],
+        mods: [],
+      }),
+    ).toThrow("Invalid enemy configuration");
+    expect(() =>
+      createGame([player], random, {
+        enemies: [{ id: "bad", velocity: 50, acceleration: ish(0.1, 0.2) }],
+        mods: [],
+      }),
+    ).toThrow("Invalid enemy configuration");
   });
 
   it("places every character inside the arena and apart even when random candidates keep colliding", () => {
@@ -131,8 +178,8 @@ describe("game simulation", () => {
   it("uses each configured enemy's velocity in new and restored games", () => {
     const config = {
       enemies: [
-        { id: "slow", velocity: 20, acceleration: 1 },
-        { id: "fast", velocity: 70, acceleration: 1 },
+        { id: "slow", velocity: 20, acceleration: 0 },
+        { id: "fast", velocity: 70, acceleration: 0 },
       ],
       mods: [],
     };
@@ -187,7 +234,7 @@ describe("game simulation", () => {
   });
 
   it("preserves configured player acceleration through movement and restoration", () => {
-    const player = { id: "one", health: 1, velocity: 10, acceleration: 1.1 };
+    const player = { id: "one", health: 1, velocity: 10, acceleration: 10 };
     const config = { enemies: [], mods: [] };
     const game = createGame([player], random, config);
     const initial = game.activePlayers.get("one");
@@ -201,8 +248,8 @@ describe("game simulation", () => {
       random,
       config,
     );
-    expect(restored.activePlayers.get("one")?.acceleration).toBe(1.1);
-    expect(() => createGame([{ ...player, acceleration: 0 }], random, config)).toThrow(
+    expect(restored.activePlayers.get("one")?.acceleration).toBe(10);
+    expect(() => createGame([{ ...player, acceleration: -1 }], random, config)).toThrow(
       "Invalid player acceleration",
     );
     expect(() =>
@@ -285,7 +332,7 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       enemies: [
-        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 8, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 8, acceleration: 0, mods: [] },
       ],
       arenaMods: [mod],
     };
@@ -324,8 +371,8 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       enemies: [
-        { id: "enemy-1", position: { x: 118, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
-        { id: "enemy-2", position: { x: 118, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 118, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+        { id: "enemy-2", position: { x: 118, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
       ],
       arenaMods: [
         {
@@ -409,11 +456,11 @@ describe("game simulation", () => {
       activePlayers: new Map(
         [...moved.state.activePlayers].map(([id, player]) => [
           id,
-          { ...player, velocity: 42, acceleration: 1.1 },
+          { ...player, velocity: 42, acceleration: 10 },
         ]),
       ),
       enemies: [
-        { id: "enemy-1", position: { x: 300, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 300, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
       ],
     };
     const hit = advanceGame(withEnemy, new Map(), 0, random);
@@ -428,7 +475,7 @@ describe("game simulation", () => {
       {
         ...hit.state,
         enemies: [
-          { id: "enemy-1", position: survivor.position, velocity: 0, acceleration: 1, mods: [] },
+          { id: "enemy-1", position: survivor.position, velocity: 0, acceleration: 0, mods: [] },
         ],
       },
       new Map(),
@@ -485,7 +532,7 @@ describe("game simulation", () => {
     const contact = {
       ...collected,
       enemies: [
-        { id: "enemy", position: { x: 100, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
       ],
       arenaMods: [{ ...life, id: "life", position: { x: 100, y: 100 } }],
     };
@@ -527,7 +574,7 @@ describe("game simulation", () => {
       {
         ...collected,
         enemies: [
-          { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+          { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
         ],
       },
       new Map(),
@@ -553,7 +600,7 @@ describe("game simulation", () => {
       ),
       curse: { cursedPlayerId: "one", immunity: new Map<string, number>() },
       enemies: [
-        { id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, acceleration: 0, mods: [] },
       ],
     };
     const result = advanceGame(waiting, new Map(), 10, random);
@@ -637,7 +684,7 @@ describe("game simulation", () => {
     const withEnemy = {
       ...separated,
       enemies: [
-        { id: "enemy-1", position: { x: 140, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 140, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
       ],
     };
     const hit = advanceGame(withEnemy, new Map(), 0, random);
@@ -666,7 +713,7 @@ describe("game simulation", () => {
         ["two", 1],
       ]),
       enemies: [
-        { id: "enemy-1", position: { x: 123, y: 100 }, velocity: 2, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 123, y: 100 }, velocity: 2, acceleration: 0, mods: [] },
       ],
     };
     const inputs = new Map([["one", { x: 1, y: 0 }]]);
@@ -704,7 +751,7 @@ describe("game simulation", () => {
         ["three", 1],
       ]),
       enemies: [
-        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
       ],
     };
     const result = advanceGame(state, new Map(), 0, random);
@@ -731,7 +778,7 @@ describe("game simulation", () => {
         ["two", 1],
       ]),
       enemies: [
-        { id: "enemy-1", position: { x: 8, y: 8 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 8, y: 8 }, velocity: 0, acceleration: 0, mods: [] },
       ],
     };
     const result = advanceGame(state, new Map(), 0, random);
@@ -756,7 +803,7 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       enemies: [
-        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 1, mods: [] },
+        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
       ],
     };
     const result = advanceGame(state, new Map(), 0, random);

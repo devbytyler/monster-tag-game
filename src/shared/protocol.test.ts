@@ -31,7 +31,7 @@ describe("protocol schemas", () => {
       isCursed: false,
       health: 1,
       velocity: 150,
-      acceleration: 1,
+      acceleration: 0,
       mods: [],
       respawnVersion: 0,
       position: { x: 50, y: 50 },
@@ -128,7 +128,7 @@ describe("protocol schemas", () => {
       isCursed: true,
       health: 1,
       velocity: 150,
-      acceleration: 1,
+      acceleration: 0,
       mods: [{ name: "shield", stat: "health" as const, amount: null, time: 5 }],
       respawnVersion: 0,
       position: { x: 50, y: 50 },
@@ -136,7 +136,7 @@ describe("protocol schemas", () => {
     const enemy = {
       id: "monster",
       velocity: 50,
-      acceleration: 1.05,
+      acceleration: 5,
       mods: [],
       position: { x: 320, y: 200 },
     };
@@ -214,7 +214,7 @@ describe("protocol schemas", () => {
           isCursed: false,
           health: 1,
           velocity: 150,
-          acceleration: 1,
+          acceleration: 0,
           mods: [],
           respawnVersion: 0,
           position: null,
@@ -226,7 +226,7 @@ describe("protocol schemas", () => {
           isCursed: false,
           health: 1,
           velocity: 150,
-          acceleration: 1,
+          acceleration: 0,
           mods: [],
           respawnVersion: 0,
           position: null,
@@ -251,7 +251,7 @@ describe("protocol schemas", () => {
             isCursed: false,
             health: 1,
             velocity: 150,
-            acceleration: 1,
+            acceleration: 0,
             mods: [],
             respawnVersion: 0,
             position: null,
@@ -271,7 +271,7 @@ describe("protocol schemas", () => {
             isCursed: true,
             health: 1,
             velocity: 150,
-            acceleration: 1,
+            acceleration: 0,
             mods: [],
             respawnVersion: 0,
             position: { x: -1, y: 20 },
@@ -289,7 +289,7 @@ describe("protocol schemas", () => {
       isCursed: true,
       health: 1,
       velocity: 0,
-      acceleration: 1,
+      acceleration: 0,
       mods: [],
       respawnVersion: 0,
       position: { x: 50, y: 50 },
@@ -297,7 +297,7 @@ describe("protocol schemas", () => {
     const enemy = {
       id: "enemy",
       velocity: 80,
-      acceleration: 1.1,
+      acceleration: 10,
       position: { x: 100, y: 100 },
       mods: [],
     };
@@ -324,7 +324,7 @@ describe("protocol schemas", () => {
         ServerMessageSchema.safeParse({ ...state, enemies: [{ ...enemy, velocity }] }).success,
       ).toBe(false);
     }
-    for (const acceleration of [0, 0.9, Infinity, NaN, undefined]) {
+    for (const acceleration of [-0.1, Infinity, NaN, undefined]) {
       expect(
         ServerMessageSchema.safeParse({ ...state, players: [{ ...player, acceleration }] }).success,
       ).toBe(false);
@@ -348,7 +348,7 @@ describe("protocol schemas", () => {
       isCursed: false,
       health: 1,
       velocity: 150,
-      acceleration: 1,
+      acceleration: 0,
       mods: [],
       respawnVersion: 0,
       position: { x: 50, y: 50 },
@@ -389,7 +389,7 @@ describe("protocol schemas", () => {
     const stats = { stat: "velocity", amount: 50, time: 10 };
     const mod = { name: "haste", ...stats };
     const position = { x: 100, y: 100 };
-    const enemy = { id: "enemy", velocity: 100, acceleration: 1.1, position, mods: [mod] };
+    const enemy = { id: "enemy", velocity: 100, acceleration: 10, position, mods: [mod] };
     const state = {
       type: "room_state",
       started: true,
@@ -404,7 +404,7 @@ describe("protocol schemas", () => {
           isCursed: true,
           health: 1,
           velocity: 200,
-          acceleration: 1,
+          acceleration: 0,
           position: { x: 50, y: 50 },
           mods: [mod],
           respawnVersion: 0,

@@ -38,7 +38,7 @@ describe("player", () => {
       const player = {
         position: { x: 100, y: 100 },
         velocity: 20,
-        acceleration: 1.1,
+        acceleration: 10,
         mods: [],
         respawnVersion: 0,
       };
@@ -55,11 +55,25 @@ describe("player", () => {
       expect(advancePlayer(stopped, input, 1).velocity).toBeCloseTo(24.2);
     });
 
+    it("treats acceleration as percentage growth per second", () => {
+      const player = {
+        position: { x: 100, y: 100 },
+        velocity: 50,
+        acceleration: 2.5,
+        mods: [],
+        respawnVersion: 0,
+      };
+      const input = { x: 1, y: 0 };
+      const afterOneSecond = advancePlayer(player, input, 1);
+      expect(afterOneSecond.velocity).toBeCloseTo(51.25);
+      expect(advancePlayer(afterOneSecond, input, 1).velocity).toBeCloseTo(50 * 1.025 ** 2);
+    });
+
     it("stops accelerating when blocked, including partway through a tick", () => {
       const player = {
         position: { x: ARENA_WIDTH - PLAYER_RADIUS - 10, y: 100 },
         velocity: 20,
-        acceleration: 1.1,
+        acceleration: 10,
         mods: [],
         respawnVersion: 0,
       };

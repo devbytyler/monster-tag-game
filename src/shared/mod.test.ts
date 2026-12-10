@@ -53,7 +53,7 @@ describe("mods", () => {
   });
 
   it("applies and expires each stat independently without affecting missing stats", () => {
-    const enemy = { position: { x: 0, y: 0 }, velocity: 8, acceleration: 1, mods: [] };
+    const enemy = { position: { x: 0, y: 0 }, velocity: 8, acceleration: 0, mods: [] };
     const player = { ...enemy, health: 1 };
     const health: Mod = { name: "life", stat: "health", amount: 1, time: 10 };
     const speed: Mod = { name: "haste", stat: "velocity", amount: 20, time: null };
@@ -69,15 +69,15 @@ describe("mods", () => {
   });
 
   it("expires an acceleration mod partway through movement", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 1, mods: [] };
+    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 0, mods: [] };
     const boosted = addCharacterMod(player, {
       name: "focus",
       stat: "acceleration",
-      amount: 0.1,
+      amount: 10,
       time: 0.5,
     });
     const result = advanceCharacterMotion(boosted, 1, 100);
-    expect(result.character.acceleration).toBeCloseTo(1);
+    expect(result.character.acceleration).toBeCloseTo(0);
     expect(result.character.velocity).toBeCloseTo(10 * Math.sqrt(1.1));
     expect(result.distance).toBeCloseTo(
       (10 * (Math.sqrt(1.1) - 1)) / Math.log(1.1) + 5 * Math.sqrt(1.1),
@@ -86,16 +86,16 @@ describe("mods", () => {
   });
 
   it("restores neutral acceleration after stacked fractional mods expire", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 1, mods: [] };
+    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 0, mods: [] };
     const boosted = addCharacterMod(
       addCharacterMod(player, { name: "focus", stat: "acceleration", amount: 0.1, time: 1 }),
       { name: "focus", stat: "acceleration", amount: 0.4, time: 2 },
     );
-    expect(advanceCharacterMotion(boosted, 3, 0).character.acceleration).toBe(1);
+    expect(advanceCharacterMotion(boosted, 3, 0).character.acceleration).toBe(0);
   });
 
   it("removes a temporary velocity boost but retains speed gained while it was active", () => {
-    const enemy = { position: { x: 0, y: 0 }, velocity: 100, acceleration: 1.1, mods: [] };
+    const enemy = { position: { x: 0, y: 0 }, velocity: 100, acceleration: 10, mods: [] };
     const boosted = addCharacterMod(enemy, {
       name: "haste",
       stat: "velocity",
@@ -111,7 +111,7 @@ describe("mods", () => {
     const player = {
       position: { x: 0, y: 0 },
       velocity: 100,
-      acceleration: 1,
+      acceleration: 0,
       health: 1,
       mods: [],
     };
@@ -143,7 +143,7 @@ describe("mods", () => {
   });
 
   it("applies drag and haste independently even when drag exceeds velocity", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 1, mods: [] };
+    const player = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 0, mods: [] };
     const haste: Mod = { name: "haste", stat: "velocity", amount: 50, time: 3 };
     const drag: Mod = { name: "drag", stat: "velocity", amount: -50, time: 6 };
     const combined = addCharacterMod(addCharacterMod(player, drag), haste);
@@ -165,7 +165,7 @@ describe("mods", () => {
   });
 
   it("stacks drag without moving backwards and restores speed after expiration", () => {
-    const enemy = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 1.1, mods: [] };
+    const enemy = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 10, mods: [] };
     const drag: Mod = { name: "drag", stat: "velocity", amount: -50, time: 10 };
     const stacked = addCharacterMod(addCharacterMod(enemy, drag), drag);
     expect(stacked).toMatchObject({
@@ -181,7 +181,7 @@ describe("mods", () => {
   });
 
   it("stacks locks by duration and applies permanent additions without recording them", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 1, health: 1, mods: [] };
+    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 0, health: 1, mods: [] };
     const shield: Mod = { name: "shield", stat: "health", amount: null, time: 10 };
     const locked = addCharacterMod(addCharacterMod(player, shield), shield);
     const withLife = addCharacterMod(locked, {
@@ -200,7 +200,7 @@ describe("mods", () => {
   });
 
   it("locks any stat against gameplay changes and expires locks independently by name", () => {
-    const character = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 1.1, mods: [] };
+    const character = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 10, mods: [] };
     const locked = addCharacterMod(character, {
       name: "freeze",
       stat: "velocity",

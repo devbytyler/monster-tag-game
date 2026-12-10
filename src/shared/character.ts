@@ -16,12 +16,12 @@ function addToStat<T extends Character>(character: T, stat: ModStat, amount: num
   const value = character[stat];
   if (value === undefined) throw new Error(`Character is missing mod stat ${stat}.`);
   const next = value + amount;
-  if (!Number.isFinite(next) || (stat === "acceleration" && next < 1 - 1e-12)) {
+  if (!Number.isFinite(next) || (stat === "acceleration" && next < -1e-10)) {
     throw new Error(`Invalid ${stat} after applying mod.`);
   }
   return {
     ...character,
-    [stat]: stat === "acceleration" && next < 1 ? 1 : next,
+    [stat]: stat === "acceleration" && next < 0 ? 0 : next,
   };
 }
 
@@ -85,8 +85,7 @@ export function advanceCharacterMotion<T extends Character>(
     }
     let traveled = 0;
     if (distance < maxDistance && updated.velocity > 0) {
-      const rate =
-        velocityLocked || updated.acceleration === 1 ? 0 : Math.log(updated.acceleration);
+      const rate = velocityLocked ? 0 : Math.log1p(updated.acceleration / 100);
       const available = maxDistance - distance;
       const timeToTarget =
         rate === 0
