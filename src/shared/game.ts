@@ -99,7 +99,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
           "orc",
           "ogre",
           "goblin",
-        ].map((name) => ({ name, velocity: ish(50), acceleration: ish(2) })),
+        ].map((name) => ({ name, velocity: ish(30), acceleration: ish(2) })),
       ),
     ),
   ],
