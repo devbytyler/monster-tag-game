@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ENEMY_RADIUS } from "./enemy";
+import { addCharacterMod } from "./character";
 import {
   advanceGame,
   createGame,
@@ -899,6 +900,173 @@ describe("game simulation", () => {
     expect(gameOutcome(finalHit.state)).toEqual({ winnerId: null });
   });
 
+  it("clears a hit survivor's temporary mods while preserving permanent stats and other players", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+    ]);
+    const player = initial.activePlayers.get("one");
+    const other = initial.activePlayers.get("two");
+    if (!player || !other) throw new Error("Missing players");
+    let boosted = { ...player, velocity: 175, health: 4 };
+    for (const mod of [
+      { name: "haste", velocity: 50, time: 10 },
+      { name: "haste", velocity: 50, time: 10 },
+      { name: "drag", velocity: -25, time: 10 },
+      { name: "focus", acceleration: 10, time: 10 },
+      { name: "slow-focus", acceleration: -10, time: 10 },
+      { name: "lock", velocity: null, time: 10 },
+      { name: "extra-health", health: 2, time: 10 },
+      { name: "harm", health: -1, time: 10 },
+    ] as const) {
+      boosted = addCharacterMod(boosted, mod);
+    }
+    const { health, ...active } = boosted;
+    const bystander = addCharacterMod(other, { name: "haste", velocity: 50, time: 10 });
+    const state = {
+      ...initial,
+      activePlayers: new Map([
+        ["one", active],
+        ["two", bystander],
+      ]),
+      health: new Map([
+        ["one", health],
+        ["two", 1],
+      ]),
+      enemies: [{ ...initial.enemies[0], position: { x: 100, y: 100 } }],
+    };
+
+    const hit = advanceGame(state, new Map(), 0, random);
+    expect(hit.events).toEqual([
+      { type: "player_respawned", id: "one" },
+      { type: "player_cursed", id: "two" },
+    ]);
+    expect(hit.state.health.get("one")).toBe(3);
+    expect(hit.state.activePlayers.get("one")).toMatchObject({
+      velocity: 175,
+      acceleration: 0,
+      mods: [],
+      respawnVersion: 1,
+    });
+    expect(hit.state.activePlayers.get("two")).toEqual(bystander);
+    expect(state.activePlayers.get("one")?.mods).toHaveLength(7);
+  });
+
+  it("eliminates rather than respawns when clearing temporary health leaves none", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+    ]);
+    const player = initial.activePlayers.get("one");
+    if (!player) throw new Error("Missing player");
+    const { health, ...boosted } = addCharacterMod(
+      { ...player, health: 1 },
+      { name: "life", health: 1, time: 10 },
+    );
+    const hit = advanceGame(
+      {
+        ...initial,
+        activePlayers: new Map(initial.activePlayers).set("one", boosted),
+        health: new Map(initial.health).set("one", health),
+        enemies: [{ ...initial.enemies[0], position: player.position }],
+      },
+      new Map(),
+      0,
+      random,
+    );
+    expect(hit.state.health.get("one")).toBe(0);
+    expect(hit.state.activePlayers.has("one")).toBe(false);
+    expect(hit.events).toEqual([
+      { type: "player_eliminated", id: "one" },
+      { type: "player_cursed", id: "two" },
+    ]);
+  });
+
+  it("keeps mods on a blocked hit and applies pickups collected after respawning", () => {
+    const initial = playersAt([["one", 100, 100]]);
+    const player = initial.activePlayers.get("one");
+    if (!player) throw new Error("Missing player");
+    const haste = { name: "haste", velocity: 50, time: 10 } as const;
+    const boosted = addCharacterMod(player, haste);
+    const shielded = addCharacterMod(
+      { ...boosted, health: 2 },
+      { name: "shield", health: null, time: 10 },
+    );
+    const { health, ...active } = shielded;
+    const state = {
+      ...initial,
+      activePlayers: new Map([["one", active]]),
+      health: new Map([["one", health]]),
+      enemies: [{ ...initial.enemies[0], position: player.position }],
+    };
+    const blocked = advanceGame(state, new Map(), 0, random);
+    expect(blocked.state.health.get("one")).toBe(2);
+    expect(blocked.state.activePlayers.get("one")?.mods).toEqual(shielded.mods);
+    expect(blocked.impacts).toEqual([]);
+
+    const hit = advanceGame(
+      {
+        ...state,
+        activePlayers: new Map([["one", boosted]]),
+        arenaMods: [
+          {
+            id: "drag",
+            name: "drag",
+            velocity: -5,
+            time: 10,
+            position: { x: PLAYER_RADIUS, y: PLAYER_RADIUS },
+          },
+        ],
+      },
+      new Map(),
+      0,
+      random,
+    );
+    expect(hit.events).toEqual([
+      { type: "player_respawned", id: "one" },
+      { type: "pickup_collected", collector: "player", id: "one", pickup: "drag" },
+    ]);
+    expect(hit.state.activePlayers.get("one")).toMatchObject({
+      velocity: 5,
+      mods: [{ name: "drag", velocity: -5, time: 10 }],
+    });
+  });
+
+  it("clears other effects when temporary health expires or a damage pickup removes health", () => {
+    const initial = playersAt([["one", 100, 100]]);
+    const player = initial.activePlayers.get("one");
+    if (!player) throw new Error("Missing player");
+    let boosted = addCharacterMod(
+      { ...player, health: 2 },
+      { name: "haste", velocity: 50, time: 20 },
+    );
+    boosted = addCharacterMod(boosted, { name: "shield", health: null, time: 20 });
+    boosted = addCharacterMod(boosted, { name: "life", health: 1, time: 10 });
+    const { health, ...active } = boosted;
+    const state = {
+      ...initial,
+      activePlayers: new Map([["one", active]]),
+      health: new Map([["one", health]]),
+    };
+    const expired = advanceGame(state, new Map(), 10, random).state;
+    expect(expired.health.get("one")).toBe(2);
+    expect(expired.activePlayers.get("one")).toMatchObject({ velocity: 10, mods: [] });
+
+    const damaged = advanceGame(
+      {
+        ...state,
+        arenaMods: [
+          { id: "damage", name: "damage", health: -1, time: null, position: player.position },
+        ],
+      },
+      new Map(),
+      0,
+      random,
+    ).state;
+    expect(damaged.health.get("one")).toBe(1);
+    expect(damaged.activePlayers.get("one")).toMatchObject({ velocity: 10, mods: [] });
+  });
+
   it("wastes health pickups collected by monsters", () => {
     const initial = playersAt([["one", 100, 100]]);
     const state = {
@@ -984,29 +1152,11 @@ describe("game simulation", () => {
     };
     const collected = advanceGame(state, new Map(), 0, random).state;
     expect(collected.health.get("one")).toBe(2);
-    const hit = advanceGame(
-      {
-        ...collected,
-        enemies: [
-          {
-            id: "enemy-1",
-            name: "golem",
-            position: { x: 100, y: 100 },
-            velocity: 0,
-            acceleration: 0,
-            mods: [],
-          },
-        ],
-      },
-      new Map(),
-      0,
-      random,
-    ).state;
-    expect(hit.health.get("one")).toBe(1);
     const waiting = {
-      ...hit,
+      ...collected,
+      health: new Map(collected.health).set("one", 1),
       activePlayers: new Map(
-        [...hit.activePlayers].map(([id, player]) => [
+        [...collected.activePlayers].map(([id, player]) => [
           id,
           id === "one"
             ? {
@@ -1131,6 +1281,151 @@ describe("game simulation", () => {
     expect(hit.state.activePlayers.has("one")).toBe(true);
   });
 
+  it.each([
+    [0, "two"],
+    [0.49, "two"],
+    [0.5, "three"],
+    [0.99, "three"],
+  ])("reassigns the curse to another survivor with roll %s", (roll, selected) => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 300, 100],
+      ["three", 500, 100],
+    ]);
+    const state = {
+      ...initial,
+      health: new Map(initial.health).set("one", 2),
+      enemies: [{ ...initial.enemies[0], position: { x: 100, y: 100 } }],
+    };
+    const rng = vi.fn().mockReturnValueOnce(0).mockReturnValueOnce(0).mockReturnValue(roll);
+    const result = advanceGame(state, new Map(), 0, rng);
+    expect(result.state.curse.cursedPlayerId).toBe(selected);
+    expect(result.events).toEqual([
+      { type: "player_respawned", id: "one" },
+      { type: "player_cursed", id: selected },
+    ]);
+    expect(rng).toHaveBeenCalledTimes(3);
+    expect(result.state.activePlayers.get("one")?.respawnVersion).toBe(1);
+    expect(state.curse.cursedPlayerId).toBe("one");
+  });
+
+  it("keeps the curse when an uncursed player respawns and samples a lone survivor", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+    ]);
+    const otherHit = advanceGame(
+      {
+        ...initial,
+        health: new Map(initial.health).set("two", 2),
+        enemies: [{ ...initial.enemies[0], position: { x: 400, y: 300 } }],
+      },
+      new Map(),
+      0,
+      random,
+    );
+    expect(otherHit.state.curse.cursedPlayerId).toBe("one");
+    expect(otherHit.events).toEqual([{ type: "player_respawned", id: "two" }]);
+
+    const solo = playersAt([["one", 100, 100]]);
+    const soloRng = vi.fn(() => 0);
+    const soloHit = advanceGame(
+      {
+        ...solo,
+        health: new Map([["one", 2]]),
+        enemies: [{ ...solo.enemies[0], position: { x: 100, y: 100 } }],
+      },
+      new Map(),
+      0,
+      soloRng,
+    );
+    expect(soloHit.state.curse.cursedPlayerId).toBe("one");
+    expect(soloHit.events).toEqual([{ type: "player_respawned", id: "one" }]);
+    expect(soloRng).toHaveBeenCalledTimes(3);
+  });
+
+  it("chooses only survivors after simultaneous hits", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 101, 100],
+      ["three", 400, 300],
+    ]);
+    const result = advanceGame(
+      {
+        ...initial,
+        health: new Map(initial.health).set("one", 2),
+        enemies: [{ ...initial.enemies[0], position: { x: 100, y: 100 } }],
+      },
+      new Map(),
+      0,
+      () => 0.75,
+    );
+    expect(result.state.activePlayers.has("two")).toBe(false);
+    expect(result.state.curse.cursedPlayerId).toBe("three");
+    expect(result.events).toEqual([
+      { type: "player_respawned", id: "one" },
+      { type: "player_eliminated", id: "two" },
+      { type: "player_cursed", id: "three" },
+    ]);
+  });
+
+  it("keeps the curse if all other players are eliminated in the same tick", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 101, 100],
+    ]);
+    const result = advanceGame(
+      {
+        ...initial,
+        health: new Map(initial.health).set("one", 2),
+        enemies: [{ ...initial.enemies[0], position: { x: 100, y: 100 } }],
+      },
+      new Map(),
+      0,
+      random,
+    );
+    expect(result.state.curse.cursedPlayerId).toBe("one");
+    expect(result.events).toEqual([
+      { type: "player_respawned", id: "one" },
+      { type: "player_eliminated", id: "two" },
+    ]);
+  });
+
+  it("uses elimination reassignment if the respawning holder dies later in the same tick", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 100],
+      ["three", 500, 100],
+    ]);
+    const result = advanceGame(
+      {
+        ...initial,
+        health: new Map(initial.health).set("one", 2),
+        enemies: [{ ...initial.enemies[0], position: { x: 100, y: 100 } }],
+        arenaMods: [
+          {
+            id: "damage",
+            name: "damage",
+            health: -1,
+            time: null,
+            position: { x: PLAYER_RADIUS, y: PLAYER_RADIUS },
+          },
+        ],
+      },
+      new Map(),
+      0,
+      random,
+    );
+    expect(result.state.activePlayers.has("one")).toBe(false);
+    expect(result.state.curse.cursedPlayerId).toBe("two");
+    expect(result.events).toEqual([
+      { type: "player_respawned", id: "one" },
+      { type: "pickup_collected", collector: "player", id: "one", pickup: "damage" },
+      { type: "player_eliminated", id: "one" },
+      { type: "player_cursed", id: "two" },
+    ]);
+  });
+
   it("ignores a graze and respawns only the player who survives a direct hit", () => {
     const initial = playersAt([
       ["one", 100, 100],
@@ -1161,7 +1456,10 @@ describe("game simulation", () => {
     expect(graze.impacts).toEqual([]);
 
     const result = advanceGame(graze.state, inputs, 0.25, random);
-    expect(result.events).toEqual([{ type: "player_respawned", id: "one" }]);
+    expect(result.events).toEqual([
+      { type: "player_respawned", id: "one" },
+      { type: "player_cursed", id: "two" },
+    ]);
     expect(result.impacts).toEqual([
       { playerPosition: { x: 112.5, y: 100 }, enemyPosition: { x: 120.5, y: 100 } },
     ]);

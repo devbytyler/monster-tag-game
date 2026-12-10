@@ -846,7 +846,7 @@ describe("worker", () => {
       const start = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (start.type !== "room_state") throw new Error("Missing match start");
       const enemySpawn = start.enemies[0].position;
-      random.mockReturnValueOnce(0).mockReturnValueOnce(0.5);
+      random.mockReturnValueOnce(0).mockReturnValueOnce(0.5).mockReturnValueOnce(0.99);
       const firstState = vi.spyOn(first, "setState");
       const secondState = vi.spyOn(second, "setState");
       const spawn = first.state?.position;
@@ -864,8 +864,10 @@ describe("worker", () => {
       expect(state.players.map((player) => player.respawnVersion)).toEqual([1, 0]);
       expect(state.players[0].position).toEqual({ x: PLAYER_RADIUS, y: 200 });
       expect(state.players[1].position).toEqual(second.state?.position);
+      const nextTargetPosition = state.players[1].position;
       expect(state.enemies[0].position).not.toEqual(enemySpawn);
-      expect(state.players[0].isCursed).toBe(true);
+      expect(state.players.map((player) => player.isCursed)).toEqual([false, true]);
+      expect(tick.players.map((player) => player.isCursed)).toEqual([false, true]);
       expect(firstState).not.toHaveBeenCalled();
       expect(secondState).not.toHaveBeenCalled();
       const respawn = {
@@ -875,6 +877,11 @@ describe("worker", () => {
             id: expect.any(Number),
             type: "player_respawned",
             name: first.state.name,
+          },
+          {
+            id: expect.any(Number),
+            type: "player_cursed",
+            name: second.state?.name,
           },
         ],
       };
@@ -905,11 +912,9 @@ describe("worker", () => {
       expect(final).toMatchObject({
         type: "room_state",
         started: true,
-        impacts: [
-          { playerPosition: { x: PLAYER_RADIUS, y: 200 }, enemyPosition: expect.any(Object) },
-        ],
+        impacts: [{ playerPosition: nextTargetPosition, enemyPosition: expect.any(Object) }],
       });
-      expectGameOverFeed(second, second.state?.name);
+      expectGameOverFeed(second, first.state?.name);
       state = lobby;
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.started).toBe(false);

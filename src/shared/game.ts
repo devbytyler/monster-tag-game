@@ -1,5 +1,5 @@
 import { safeSpawn, trySafeSpawn, type Position, type SpawnObstacle } from "./arena";
-import { addCharacterMod, isStatLocked } from "./character";
+import { addCharacterMod, clearCharacterMods, isStatLocked } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { every, type Every } from "./every";
@@ -361,6 +361,7 @@ export function advanceGame(
   const health = new Map(state.health);
   let changed = false;
   let cursedEliminated = false;
+  let cursedRespawned = false;
   let events: GameEvent[] | undefined;
   let impacts: EnemyImpact[] | undefined;
   for (const [id, player] of activePlayers) {
@@ -369,7 +370,10 @@ export function advanceGame(
     if (remaining === undefined || remaining <= 0) {
       throw new Error(`Missing active health for ${id}`);
     }
-    const character = advancePlayer({ ...player, health: remaining }, input ?? NO_MOVEMENT, dt);
+    let character = advancePlayer({ ...player, health: remaining }, input ?? NO_MOVEMENT, dt);
+    if (character.health > 0 && character.health < remaining) {
+      character = clearCharacterMods(character);
+    }
     const { health: updatedHealth, ...updatedPlayer } = character;
     if (updatedHealth <= 0) {
       health.set(id, 0);
@@ -417,12 +421,17 @@ export function advanceGame(
     if (!player) throw new Error(`Missing active player ${id}`);
     if (isStatLocked(player, "health")) continue;
     (impacts ??= []).push({ playerPosition: player.position, enemyPosition });
-    health.set(id, Math.max(0, remaining - 1));
-    if (remaining <= 1) {
+    const afterHit = remaining - 1;
+    const cleared = afterHit > 0 ? clearCharacterMods({ ...player, health: afterHit }) : null;
+    const remainingHealth = cleared?.health ?? afterHit;
+    health.set(id, Math.max(0, remainingHealth));
+    if (remainingHealth <= 0) {
       activePlayers.delete(id);
       (events ??= []).push({ type: "player_eliminated", id });
       if (id === state.curse.cursedPlayerId) cursedEliminated = true;
     } else {
+      if (!cleared) throw new Error(`Missing surviving player ${id}`);
+      const { health: _health, ...survivor } = cleared;
       const occupied = enemies.map(({ position }) => ({
         position,
         radius: ENEMY_RADIUS,
@@ -431,10 +440,11 @@ export function advanceGame(
         if (otherId !== id) occupied.push({ position: other.position, radius: PLAYER_RADIUS });
       }
       activePlayers.set(id, {
-        ...player,
+        ...survivor,
         position: safeSpawn(PLAYER_RADIUS, occupied, random),
         respawnVersion: player.respawnVersion + 1,
       });
+      if (id === state.curse.cursedPlayerId) cursedRespawned = true;
       (events ??= []).push({ type: "player_respawned", id });
     }
     changed = true;
@@ -470,10 +480,11 @@ export function advanceGame(
       if (remaining === undefined || remaining <= 0) {
         throw new Error(`Missing active health for ${id}`);
       }
-      const { health: updatedHealth, ...updatedPlayer } = addCharacterMod(
-        { ...player, health: remaining },
-        effect,
-      );
+      let character = addCharacterMod({ ...player, health: remaining }, effect);
+      if (character.health > 0 && character.health < remaining) {
+        character = clearCharacterMods(character);
+      }
+      const { health: updatedHealth, ...updatedPlayer } = character;
       if (updatedHealth <= 0) {
         health.set(id, 0);
         activePlayers.delete(id);
@@ -496,12 +507,17 @@ export function advanceGame(
     }
     changed = true;
   }
-  const previousCurse = cursedEliminated
-    ? {
-        cursedPlayerId: randomPlayerId([...activePlayers.keys()], random),
-        immunity: new Map(),
-      }
-    : state.curse;
+  let previousCurse = state.curse;
+  if (cursedEliminated || cursedRespawned) {
+    const survivors = [...activePlayers.keys()];
+    const otherSurvivors = cursedEliminated
+      ? survivors
+      : survivors.filter((id) => id !== state.curse.cursedPlayerId);
+    previousCurse = {
+      cursedPlayerId: randomPlayerId(otherSurvivors.length ? otherSurvivors : survivors, random),
+      immunity: cursedEliminated ? new Map() : state.curse.immunity,
+    };
+  }
   const curse = advanceCurse(
     previousCurse,
     [...activePlayers].map(([id, player]) => ({

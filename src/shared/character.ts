@@ -25,6 +25,28 @@ function addToStat<T extends Character>(character: T, stat: ModStat, amount: num
   };
 }
 
+/**
+ * Removes all temporary effects and reverses their additive stat changes.
+ *
+ * @example
+ * const restored = clearCharacterMods(boostedCharacter);
+ */
+export function clearCharacterMods<T extends Character>(character: T): T {
+  if (character.mods.length === 0) return character;
+  const amounts: Record<ModStat, number> = { velocity: 0, acceleration: 0, health: 0 };
+  for (const mod of character.mods) {
+    const stat = modStat(mod);
+    const amount = mod[stat];
+    if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
+    if (amount !== null) amounts[stat] += amount;
+  }
+  let updated = character;
+  for (const stat of ["velocity", "acceleration", "health"] as const) {
+    if (amounts[stat] !== 0) updated = addToStat(updated, stat, -amounts[stat]);
+  }
+  return { ...updated, mods: [] };
+}
+
 export function advanceCharacterMods<T extends Character>(character: T, dt: number): T {
   if (character.mods.length === 0) return character;
   let updated = character;
