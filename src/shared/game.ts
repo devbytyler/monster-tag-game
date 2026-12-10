@@ -1,14 +1,12 @@
-import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
+import { safeSpawn, type Position, type SpawnObstacle } from "./arena";
 import { addCharacterMod, isStatLocked } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
-import { advanceEnemies, ENEMY_RADIUS, ENEMY_SPAWN, type Enemy, type EnemyImpact } from "./enemy";
+import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
 import {
-  clampPlayerPosition,
   advancePlayer,
   PLAYER_ACCELERATION,
   PLAYER_RADIUS,
-  randomPlayerPosition,
   type MovementInput,
   type Player,
 } from "./player";
@@ -49,7 +47,13 @@ export interface GameConfig {
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: [{ id: "enemy-1", velocity: 50, acceleration: 1.025 }],
+  enemies: [
+    { id: "enemy-1", velocity: 50, acceleration: 1.025 },
+    { id: "enemy-2", velocity: 50, acceleration: 1.025 },
+    { id: "enemy-3", velocity: 50, acceleration: 1.025 },
+    { id: "enemy-4", velocity: 50, acceleration: 1.025 },
+    { id: "enemy-5", velocity: 50, acceleration: 1.025 },
+  ],
   mods: [
     { name: "haste", stat: "velocity", amount: 50, time: 10 },
     { name: "haste", stat: "velocity", amount: 50, time: 10 },
@@ -65,38 +69,11 @@ const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 const NO_EVENTS: readonly GameEvent[] = [];
 const NO_IMPACTS: readonly EnemyImpact[] = [];
 
-function spawnPosition(random: () => number): Position {
-  let position = randomPlayerPosition(random);
-  if (
-    Math.hypot(position.x - ENEMY_SPAWN.x, position.y - ENEMY_SPAWN.y) <
-    PLAYER_RADIUS + ENEMY_RADIUS + 30
-  ) {
-    position = clampPlayerPosition({
-      x: position.x,
-      y: position.y + (position.y >= ENEMY_SPAWN.y ? 60 : -60),
-    });
-  }
-  return position;
-}
-
-function respawnPosition(random: () => number, enemies: readonly Enemy[]): Position {
-  const isSafe = (position: Position) =>
-    enemies.every(
-      (enemy) =>
-        Math.hypot(position.x - enemy.position.x, position.y - enemy.position.y) >=
-        PLAYER_RADIUS + ENEMY_RADIUS + 30,
-    );
-  const position = spawnPosition(random);
-  if (isSafe(position)) return position;
-  for (let y = PLAYER_RADIUS; y <= ARENA_HEIGHT - PLAYER_RADIUS; y += 30) {
-    for (let x = PLAYER_RADIUS; x <= ARENA_WIDTH - PLAYER_RADIUS; x += 30) {
-      if (isSafe({ x, y })) return { x, y };
-    }
-  }
-  throw new Error("Cannot find a safe player respawn position.");
-}
-
-function initialEnemies(definitions: GameConfig["enemies"]): Enemy[] {
+function initialEnemies(
+  definitions: GameConfig["enemies"],
+  occupied: SpawnObstacle[],
+  random: () => number,
+): Enemy[] {
   const ids = new Set<string>();
   return definitions.map(({ id, velocity, acceleration = 1.1 }) => {
     if (
@@ -110,11 +87,13 @@ function initialEnemies(definitions: GameConfig["enemies"]): Enemy[] {
       throw new Error(`Invalid enemy configuration for ${id}.`);
     }
     ids.add(id);
+    const position = safeSpawn(ENEMY_RADIUS, occupied, random);
+    occupied.push({ position, radius: ENEMY_RADIUS });
     return {
       id,
       velocity,
       acceleration,
-      position: { ...ENEMY_SPAWN },
+      position,
       mods: [],
     };
   });
@@ -136,6 +115,7 @@ export function createGame(
   );
   const activePlayers = new Map<string, Player>();
   const health = new Map<string, number>();
+  const occupied: SpawnObstacle[] = [];
   for (const player of players) {
     if (
       player.acceleration !== undefined &&
@@ -144,8 +124,10 @@ export function createGame(
       throw new Error(`Invalid player acceleration for ${player.id}.`);
     }
     health.set(player.id, player.health);
+    const position = safeSpawn(PLAYER_RADIUS, occupied, random);
+    occupied.push({ position, radius: PLAYER_RADIUS });
     activePlayers.set(player.id, {
-      position: spawnPosition(random),
+      position,
       velocity: player.velocity,
       acceleration: player.acceleration ?? PLAYER_ACCELERATION,
       mods: [],
@@ -155,7 +137,7 @@ export function createGame(
   return {
     activePlayers,
     health,
-    enemies: initialEnemies(config.enemies),
+    enemies: initialEnemies(config.enemies, occupied, random),
     arenaMods: createArenaMods(config.mods, random),
     curse: { cursedPlayerId, immunity: new Map() },
     multiplayer: players.length > 1,
@@ -192,10 +174,14 @@ export function restoreGame(
     }
   }
   const survivors = players.filter((player) => player.health > 0);
+  const occupied = Array.from(activePlayers.values(), ({ position }) => ({
+    position,
+    radius: PLAYER_RADIUS,
+  }));
   return {
     activePlayers,
     health,
-    enemies: initialEnemies(config.enemies),
+    enemies: initialEnemies(config.enemies, occupied, random),
     arenaMods: createArenaMods(config.mods, random),
     curse: {
       cursedPlayerId:
@@ -320,9 +306,16 @@ export function advanceGame(
       (events ??= []).push({ type: "player_eliminated", id });
       if (id === state.curse.cursedPlayerId) cursedEliminated = true;
     } else {
+      const occupied = enemies.map(({ position }) => ({
+        position,
+        radius: ENEMY_RADIUS,
+      }));
+      for (const [otherId, other] of activePlayers) {
+        if (otherId !== id) occupied.push({ position: other.position, radius: PLAYER_RADIUS });
+      }
       activePlayers.set(id, {
         ...player,
-        position: respawnPosition(random, enemies),
+        position: safeSpawn(PLAYER_RADIUS, occupied, random),
         respawnVersion: player.respawnVersion + 1,
       });
       (events ??= []).push({ type: "player_respawned", id });

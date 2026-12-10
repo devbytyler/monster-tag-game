@@ -65,10 +65,3 @@ export function advancePlayer<T extends Player>(player: T, input: MovementInput,
       magnitude === 0 ? player.position : moveAlong(player.position, x, y, Math.max(0, distance)),
   };
 }
-
-export function randomPlayerPosition(random: () => number): Position {
-  return {
-    x: PLAYER_RADIUS + random() * (ARENA_WIDTH - PLAYER_RADIUS * 2),
-    y: PLAYER_RADIUS + random() * (ARENA_HEIGHT - PLAYER_RADIUS * 2),
-  };
-}

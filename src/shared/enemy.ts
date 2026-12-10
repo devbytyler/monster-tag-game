@@ -3,7 +3,6 @@ import { PLAYER_RADIUS } from "./player";
 import { advanceCharacterMotion, type Character } from "./character";
 
 export const ENEMY_RADIUS = 8;
-export const ENEMY_SPAWN = { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 };
 
 export interface Enemy extends Character {
   id: string;

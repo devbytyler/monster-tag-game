@@ -23,7 +23,8 @@ interface GameCanvasProps {
   currentPlayerId: string;
   enabled: boolean;
   smoothing: boolean;
-  onArenaDrawn: () => void;
+  arenaStartId: number | undefined;
+  onArenaDrawn: (startId: number) => void;
   onInputChange: (input: MovementInput) => void;
 }
 
@@ -51,6 +52,7 @@ export function GameCanvas({
   currentPlayerId,
   enabled,
   smoothing,
+  arenaStartId,
   onArenaDrawn,
   onInputChange,
 }: GameCanvasProps) {
@@ -104,13 +106,6 @@ export function GameCanvas({
       keys.clear();
       updateInput();
     };
-    const onVisibilityChange = () => {
-      if (document.hidden) releaseKeys();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", releaseKeys);
-    document.addEventListener("visibilitychange", onVisibilityChange);
 
     let lastSnapshot = snapshot.latest;
     const preparePlayers = (value: typeof lastSnapshot) =>
@@ -127,11 +122,10 @@ export function GameCanvas({
     let predicted: (Player & { health: number }) | null = null;
     let correction = { x: 0, y: 0 };
 
-    let frame: number;
     let lastFrame: number | null = null;
     let drewArena = false;
     let notified = false;
-    const render = (now: number) => {
+    const draw = (now: number) => {
       const dt = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, 0.1);
       lastFrame = now;
       const current = snapshot.latest;
@@ -170,11 +164,6 @@ export function GameCanvas({
       const cues = impactCues.current;
       while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
       if (renderer && current) {
-        if (drewArena && !notified && !document.hidden) {
-          // A frame has had a chance to paint before we authorize the hunt.
-          onArenaDrawn();
-          notified = true;
-        }
         const sample = smoothing ? snapshot.sample(now) : null;
         const visiblePlayers = renderPlayers.flatMap(({ player, isLocal, shielded }, index) => {
           if (player.health === 0) return [];
@@ -212,11 +201,37 @@ export function GameCanvas({
             })
           : current.enemies;
         renderer.draw(now, visiblePlayers, visibleEnemies, current.arenaMods, cues);
-        drewArena = !document.hidden;
+        if (!notified && arenaStartId !== undefined && current.arenaStartId === arenaStartId) {
+          if (drewArena || document.hidden) {
+            onArenaDrawn(arenaStartId);
+            notified = true;
+          }
+          drewArena = true;
+        }
       }
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) return;
+      releaseKeys();
+      // Hidden tabs can draw, but the browser can suspend their animation frames indefinitely.
+      if (
+        renderer &&
+        !notified &&
+        arenaStartId === snapshot.latest?.arenaStartId &&
+        arenaStartId !== undefined
+      )
+        draw(performance.now());
+    };
+    const render = (now: number) => {
+      draw(now);
       frame = requestAnimationFrame(render);
     };
-    frame = requestAnimationFrame(render);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", releaseKeys);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    onVisibilityChange();
+    let frame = requestAnimationFrame(render);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("keydown", onKeyDown);
@@ -232,6 +247,7 @@ export function GameCanvas({
     currentPlayerId,
     enabled,
     smoothing,
+    arenaStartId,
     onArenaDrawn,
     onInputChange,
   ]);

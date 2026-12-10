@@ -186,6 +186,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const impactCues = useRef<ImpactCueBatch[]>([]);
   const hasTickBaseline = useRef(false);
   const resyncRequested = useRef(false);
+  const acknowledgedStartId = useRef<number | undefined>(undefined);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const debugRef = useRef<HTMLPreElement>(null);
   const debugTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -257,6 +258,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       inputAllowed.current = false;
       hasTickBaseline.current = false;
       resyncRequested.current = false;
+      acknowledgedStartId.current = undefined;
       snapshot.current = null;
       gameSnapshot.clear();
       impactCues.current = [];
@@ -327,6 +329,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           );
         }
         hasTickBaseline.current = next.started;
+        if (previous?.arenaStartId !== next.arenaStartId) acknowledgedStartId.current = undefined;
         snapshot.current = next;
         const localPlayerId = peer.id;
         const now = performance.now();
@@ -399,21 +402,27 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     },
     [socket],
   );
-  const onArenaDrawn = useCallback(() => {
-    const state = snapshot.current;
-    if (
-      state?.started &&
-      state.arenaStartId !== undefined &&
-      state.players.some((player) => player.id === socket.id && player.health > 0) &&
-      socket.readyState === WebSocket.OPEN
-    )
-      socket.send(
-        JSON.stringify({
-          type: "arena_ready",
-          startId: state.arenaStartId,
-        } satisfies ClientMessage),
-      );
-  }, [socket]);
+  const onArenaDrawn = useCallback(
+    (startId: number) => {
+      const state = snapshot.current;
+      if (
+        state?.started &&
+        state.arenaStartId === startId &&
+        acknowledgedStartId.current !== startId &&
+        state.players.some((player) => player.id === socket.id && player.health > 0) &&
+        socket.readyState === WebSocket.OPEN
+      ) {
+        socket.send(
+          JSON.stringify({
+            type: "arena_ready",
+            startId,
+          } satisfies ClientMessage),
+        );
+        acknowledgedStartId.current = startId;
+      }
+    },
+    [socket],
+  );
 
   const currentPlayer = roomState?.players.find((player) => player.id === socket.id);
   const showingGame = view === "game";
@@ -488,6 +497,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             currentPlayerId={socket.id}
             enabled={playingGame}
             smoothing={smoothing}
+            arenaStartId={roomState?.arenaStartId}
             onArenaDrawn={onArenaDrawn}
             onInputChange={sendInput}
           />

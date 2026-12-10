@@ -10,6 +10,40 @@ export interface Position {
   y: number;
 }
 
+export interface SpawnObstacle {
+  position: Position;
+  radius: number;
+}
+
+const SPAWN_CLEARANCE = 30;
+const SPAWN_ATTEMPTS = 12;
+
+export function safeSpawn(
+  radius: number,
+  occupied: readonly SpawnObstacle[],
+  random: () => number,
+): Position {
+  const isSafe = ({ x, y }: Position) =>
+    occupied.every(({ position, radius: otherRadius }) => {
+      const gap = radius + otherRadius + SPAWN_CLEARANCE;
+      return (x - position.x) ** 2 + (y - position.y) ** 2 >= gap ** 2;
+    });
+
+  for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
+    const position = {
+      x: radius + random() * (ARENA_WIDTH - 2 * radius),
+      y: radius + random() * (ARENA_HEIGHT - 2 * radius),
+    };
+    if (isSafe(position)) return position;
+  }
+  for (let y = radius; y <= ARENA_HEIGHT - radius; y += 30) {
+    for (let x = radius; x <= ARENA_WIDTH - radius; x += 30) {
+      if (isSafe({ x, y })) return { x, y };
+    }
+  }
+  throw new Error("Cannot find a safe spawn position.");
+}
+
 export function circlesCollide(
   first: Position,
   firstRadius: number,

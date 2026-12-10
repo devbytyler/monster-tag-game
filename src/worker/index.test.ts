@@ -20,7 +20,7 @@ import {
   type Position,
 } from "../shared/arena";
 import { advancePlayer, PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
-import { ENEMY_RADIUS, ENEMY_SPAWN } from "../shared/enemy";
+import { ENEMY_RADIUS } from "../shared/enemy";
 import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods } from "../shared/mod";
@@ -28,7 +28,6 @@ import { applyRoomTick, MATCH_FEED_LIMIT, ServerMessageSchema } from "../shared/
 import { GameRoom } from "./room";
 
 const DEFAULT_ENEMY_VELOCITY = DEFAULT_GAME_CONFIG.enemies[0].velocity;
-const DEFAULT_ENEMY_ACCELERATION = DEFAULT_GAME_CONFIG.enemies[0].acceleration ?? 1.1;
 const FEED_CONTEXT = { request: new Request("https://example.test/room?feed=1") };
 
 type State = {
@@ -78,6 +77,13 @@ function ticksUntilEnemyHit(enemy: Position, player: Position) {
 function advanceEnemyToHit(enemy: Position, player: Position) {
   const ticks = ticksUntilEnemyHit(enemy, player);
   for (let tick = 0; tick < ticks; tick++) vi.advanceTimersToNextTimer();
+}
+
+function stopEnemyPursuit() {
+  const advanceEnemies = enemySimulation.advanceEnemies;
+  vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation(
+    (enemies, players, _cursedPlayerId, dt) => advanceEnemies(enemies, players, null, dt),
+  );
 }
 
 describe("worker", () => {
@@ -307,51 +313,47 @@ describe("worker", () => {
         expect(position?.y).toBeGreaterThanOrEqual(PLAYER_RADIUS);
         expect(position?.y).toBeLessThanOrEqual(ARENA_HEIGHT - PLAYER_RADIUS);
       }
-      expect(broadcast).toHaveBeenLastCalledWith(
-        JSON.stringify({
-          type: "room_state",
-          started: true,
-          matchElapsedMs: 0,
-          matchTick: 0,
-          connections: 2,
-          arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
-          enemies: [
-            {
-              id: "enemy-1",
-              velocity: DEFAULT_ENEMY_VELOCITY,
-              acceleration: DEFAULT_ENEMY_ACCELERATION,
-              position: ENEMY_SPAWN,
-              mods: [],
-            },
-          ],
-          players: [
-            {
-              id: "one",
-              name: "Alice",
-              ready: true,
-              isCursed: true,
-              health: 1,
-              velocity: PLAYER_SPEED,
-              acceleration: 1,
-              mods: [],
-              respawnVersion: 0,
-              position: firstPosition,
-            },
-            {
-              id: "two",
-              name: secondName,
-              ready: true,
-              isCursed: false,
-              health: 1,
-              velocity: PLAYER_SPEED,
-              acceleration: 1,
-              mods: [],
-              respawnVersion: 0,
-              position: secondPosition,
-            },
-          ],
-        }),
-      );
+      expect(ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])))).toEqual({
+        type: "room_state",
+        started: true,
+        matchElapsedMs: 0,
+        matchTick: 0,
+        connections: 2,
+        arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
+        enemies: DEFAULT_GAME_CONFIG.enemies.map(({ id, velocity, acceleration }) => ({
+          id,
+          velocity,
+          acceleration: acceleration ?? 1.1,
+          position: { x: expect.any(Number), y: expect.any(Number) },
+          mods: [],
+        })),
+        players: [
+          {
+            id: "one",
+            name: "Alice",
+            ready: true,
+            isCursed: true,
+            health: 1,
+            velocity: PLAYER_SPEED,
+            acceleration: 1,
+            mods: [],
+            respawnVersion: 0,
+            position: firstPosition,
+          },
+          {
+            id: "two",
+            name: secondName,
+            ready: true,
+            isCursed: false,
+            health: 1,
+            velocity: PLAYER_SPEED,
+            acceleration: 1,
+            mods: [],
+            respawnVersion: 0,
+            position: secondPosition,
+          },
+        ],
+      });
       const afterStart = broadcast.mock.calls.length;
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "Alice Again" }));
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
@@ -488,7 +490,6 @@ describe("worker", () => {
 
     it("moves only during a started match and stops its timer when the last player leaves", () => {
       vi.useFakeTimers();
-      vi.spyOn(Math, "random").mockReturnValue(0.5);
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
@@ -501,6 +502,11 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       if (!player.state) throw new Error("Missing player state");
       player.setState({ ...player.state, velocity: 60 });
+      vi.spyOn(Math, "random")
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.75)
+        .mockReturnValue(0.5);
       room.onMessage(player, JSON.stringify({ type: "start" }));
       const spawn = player.state?.position;
       expect(spawn).not.toBeNull();
@@ -559,6 +565,7 @@ describe("worker", () => {
       });
       const connections = vi.spyOn(room, "getConnections").mockReturnValue([first, second]);
       const broadcast = vi.spyOn(room, "broadcast");
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
       room.onStart();
       room.onMessage(first, JSON.stringify({ type: "move", x: 1, y: 0 }));
       room.onMessage(second, JSON.stringify({ type: "move", x: -1, y: 0 }));
@@ -670,14 +677,19 @@ describe("worker", () => {
         .mockReturnValueOnce(0.625)
         .mockReturnValueOnce(0)
         .mockReturnValueOnce(0)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.5)
         .mockReturnValue(0);
       room.onMessage(first, JSON.stringify({ type: "start" }));
+      const start = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (start.type !== "room_state") throw new Error("Missing match start");
+      const enemySpawn = start.enemies[0].position;
       random.mockReturnValueOnce(0).mockReturnValueOnce(0.5);
       const firstState = vi.spyOn(first, "setState");
       const secondState = vi.spyOn(second, "setState");
       const spawn = first.state?.position;
       if (!spawn) throw new Error("Missing spawn position");
-      advanceEnemyToHit(ENEMY_SPAWN, spawn);
+      advanceEnemyToHit(enemySpawn, spawn);
       let state = lastMessage(second);
       if (state.type !== "room_state") throw new Error("Missing room state");
       const tick = lastMessage(first);
@@ -690,7 +702,7 @@ describe("worker", () => {
       expect(state.players.map((player) => player.respawnVersion)).toEqual([1, 0]);
       expect(state.players[0].position).toEqual({ x: PLAYER_RADIUS, y: 200 });
       expect(state.players[1].position).toEqual(second.state?.position);
-      expect(state.enemies[0].position).not.toEqual(ENEMY_SPAWN);
+      expect(state.enemies[0].position).not.toEqual(enemySpawn);
       expect(state.players[0].isCursed).toBe(true);
       expect(firstState).not.toHaveBeenCalled();
       expect(secondState).not.toHaveBeenCalled();
@@ -745,10 +757,7 @@ describe("worker", () => {
     it("broadcasts pickup collection and expiration even when the player stops", () => {
       vi.useFakeTimers();
       vi.spyOn(Math, "random").mockReturnValue(0);
-      const advanceEnemies = enemySimulation.advanceEnemies;
-      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation(
-        (enemies, players, _cursedPlayerId, dt) => advanceEnemies(enemies, players, null, dt),
-      );
+      stopEnemyPursuit();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
@@ -798,10 +807,7 @@ describe("worker", () => {
     it("replays only the most recent match events to a late spectator", () => {
       vi.useFakeTimers();
       vi.spyOn(Math, "random").mockReturnValue(0);
-      const advanceEnemies = enemySimulation.advanceEnemies;
-      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation(
-        (enemies, players, _cursedPlayerId, dt) => advanceEnemies(enemies, players, null, dt),
-      );
+      stopEnemyPursuit();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const first = makeConnection("one");
       const second = makeConnection("two");
@@ -813,6 +819,7 @@ describe("worker", () => {
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(first, JSON.stringify({ type: "start" }));
+      room.onMessage(second, JSON.stringify({ type: "move", x: -1, y: 0 }));
       vi.advanceTimersByTime(18000);
 
       const liveEntries = vi.mocked(first.send).mock.calls.flatMap(([message]) => {
@@ -832,10 +839,7 @@ describe("worker", () => {
     it("refreshes compact clients on pickup collection and after 29 compact updates", () => {
       vi.useFakeTimers();
       vi.spyOn(Math, "random").mockReturnValue(0);
-      const advanceEnemies = enemySimulation.advanceEnemies;
-      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation(
-        (enemies, players, _cursedPlayerId, dt) => advanceEnemies(enemies, players, null, dt),
-      );
+      stopEnemyPursuit();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
@@ -885,6 +889,10 @@ describe("worker", () => {
         .mockReturnValueOnce(0.5)
         .mockReturnValueOnce(0.15)
         .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.25)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.8)
+        .mockReturnValueOnce(0.75)
         .mockReturnValue(0.5);
       room.onMessage(player, JSON.stringify({ type: "start" }));
       vi.advanceTimersByTime(650);
@@ -989,6 +997,7 @@ describe("worker", () => {
 
     it("broadcasts a contact transfer, prevents immediate tag-back, and ends on disconnect", () => {
       vi.useFakeTimers();
+      stopEnemyPursuit();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const first = makeConnection("one");
       const second = makeConnection("two");
@@ -1003,7 +1012,9 @@ describe("worker", () => {
       const firstState = vi.spyOn(first, "setState");
       const secondState = vi.spyOn(second, "setState");
 
-      vi.advanceTimersByTime(34);
+      room.onMessage(second, JSON.stringify({ type: "move", x: -1, y: 0 }));
+      vi.advanceTimersByTime(400);
+      room.onMessage(second, JSON.stringify({ type: "move", x: 0, y: 0 }));
       const transfer = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (transfer.type !== "room_state") throw new Error("Missing transfer snapshot");
       expect(transfer.players.map((player) => [player.id, player.isCursed])).toEqual([
@@ -1133,10 +1144,12 @@ describe("worker", () => {
         room.onConnect(player, player === players[0] ? FEED_CONTEXT : undefined);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
-      vi.spyOn(Math, "random").mockReturnValue(0.5);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
-      if (!players[0].state?.position) throw new Error("Missing spawn position");
-      advanceEnemyToHit(ENEMY_SPAWN, players[0].state.position);
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementationOnce((enemies, players) => ({
+        enemies: [...enemies],
+        hits: players.map(({ id, position }) => ({ id, enemyPosition: position })),
+      }));
+      vi.advanceTimersToNextTimer();
       expectGameOverFeed(players[0], null);
       const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing lobby state");
@@ -1164,12 +1177,16 @@ describe("worker", () => {
         .mockReturnValueOnce(135 / 380)
         .mockReturnValueOnce(0.1)
         .mockReturnValueOnce(0.2)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(0.5)
         .mockReturnValue(0);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
+      const started = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (started.type !== "room_state") throw new Error("Missing match start");
       const setStates = players.map((player) => vi.spyOn(player, "setState"));
       const start = Date.now();
       if (!players[1].state?.position) throw new Error("Missing spawn position");
-      advanceEnemyToHit(ENEMY_SPAWN, players[1].state.position);
+      advanceEnemyToHit(started.enemies[0].position, players[1].state.position);
       let state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
       expect(state.matchElapsedMs).toBe(Date.now() - start);

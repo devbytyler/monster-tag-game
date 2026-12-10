@@ -9,7 +9,7 @@ import {
   restoreGame,
   type GameState,
 } from "./game";
-import { TICK_SECONDS } from "./arena";
+import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS } from "./arena";
 import { advancePlayer, PLAYER_RADIUS } from "./player";
 
 const random = () => 0;
@@ -40,8 +40,7 @@ describe("game simulation", () => {
       { id: "one", health: 1, velocity: 150 },
       { id: "two", health: 1, velocity: 150 },
     ];
-    const seeded = () => {
-      let value = 42;
+    const seeded = (value = 42) => {
       return () => {
         value = (value * 16807) % 2147483647;
         return value / 2147483647;
@@ -49,11 +48,42 @@ describe("game simulation", () => {
     };
     const game = createGame(players, seeded());
     expect(game).toEqual(createGame(players, seeded()));
+    expect(game.enemies.map(({ position }) => position)).not.toEqual(
+      createGame(players, seeded(43)).enemies.map(({ position }) => position),
+    );
     expect(game.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length);
     expect(new Set(game.arenaMods.map((mod) => mod.id)).size).toBe(DEFAULT_GAME_CONFIG.mods.length);
     expect(game.arenaMods.filter((mod) => mod.name === "life")).toHaveLength(1);
     expect(game.activePlayers.get("one")?.acceleration).toBe(1);
     expect(game.enemies[0].acceleration).toBe(DEFAULT_GAME_CONFIG.enemies[0].acceleration ?? 1.1);
+  });
+
+  it("places every character inside the arena and apart even when random candidates keep colliding", () => {
+    const game = createGame(
+      [
+        { id: "one", health: 1, velocity: 150 },
+        { id: "two", health: 1, velocity: 150 },
+      ],
+      () => 0.999999,
+    );
+    const characters = [
+      ...Array.from(game.activePlayers.values(), ({ position }) => ({
+        position,
+        radius: PLAYER_RADIUS,
+      })),
+      ...game.enemies.map(({ position }) => ({ position, radius: ENEMY_RADIUS })),
+    ];
+    for (const [index, { position, radius }] of characters.entries()) {
+      expect(position.x).toBeGreaterThanOrEqual(radius);
+      expect(position.x).toBeLessThanOrEqual(ARENA_WIDTH - radius);
+      expect(position.y).toBeGreaterThanOrEqual(radius);
+      expect(position.y).toBeLessThanOrEqual(ARENA_HEIGHT - radius);
+      for (const other of characters.slice(0, index)) {
+        expect(
+          Math.hypot(position.x - other.position.x, position.y - other.position.y),
+        ).toBeGreaterThanOrEqual(radius + other.radius + 30);
+      }
+    }
   });
 
   it("accepts a match-specific array of different mods", () => {
@@ -120,8 +150,9 @@ describe("game simulation", () => {
         ),
       ).toBeCloseTo(config.enemies[index].velocity * 0.1);
     }
+    const savedPosition = { x: 8, y: 8 };
     const restored = restoreGame(
-      [{ ...player, position: { x: 100, y: 100 }, isCursed: true }],
+      [{ ...player, position: savedPosition, isCursed: true }],
       false,
       random,
       config,
@@ -129,7 +160,12 @@ describe("game simulation", () => {
     expect(
       restored.enemies.map(({ id, velocity, acceleration }) => ({ id, velocity, acceleration })),
     ).toEqual(config.enemies);
-    expect(game.enemies[0].position).not.toBe(restored.enemies[0].position);
+    expect(restored.activePlayers.get("one")?.position).toEqual(savedPosition);
+    for (const { position } of restored.enemies) {
+      expect(
+        Math.hypot(position.x - savedPosition.x, position.y - savedPosition.y),
+      ).toBeGreaterThanOrEqual(ENEMY_RADIUS + PLAYER_RADIUS + 30);
+    }
   });
 
   it("rejects invalid configured enemy velocities and duplicate ids", () => {
@@ -674,15 +710,26 @@ describe("game simulation", () => {
     const result = advanceGame(state, new Map(), 0, random);
     expect(result.state.activePlayers.get("one")?.respawnVersion).toBe(1);
     expect(result.state.activePlayers.get("two")?.respawnVersion).toBe(1);
+    const one = result.state.activePlayers.get("one")?.position;
+    const two = result.state.activePlayers.get("two")?.position;
+    if (!one || !two) throw new Error("Missing respawn positions");
+    expect(Math.hypot(one.x - two.x, one.y - two.y)).toBeGreaterThanOrEqual(2 * PLAYER_RADIUS + 30);
     expect(result.state.activePlayers.get("three")?.position).toEqual({ x: 400, y: 300 });
     expect(result.state.enemies[0].position).toEqual({ x: 100, y: 100 });
   });
 
-  it("chooses a safe fallback when a respawn would overlap an enemy", () => {
-    const initial = playersAt([["one", 10, 10]]);
+  it("falls back to a safe respawn away from enemies and other players", () => {
+    const bystander = { x: 66.5, y: 6.5 };
+    const initial = playersAt([
+      ["one", 10, 10],
+      ["two", bystander.x, bystander.y],
+    ]);
     const state = {
       ...initial,
-      health: new Map([["one", 2]]),
+      health: new Map([
+        ["one", 2],
+        ["two", 1],
+      ]),
       enemies: [
         { id: "enemy-1", position: { x: 8, y: 8 }, velocity: 0, acceleration: 1, mods: [] },
       ],
@@ -693,6 +740,9 @@ describe("game simulation", () => {
     if (!position) throw new Error("Missing respawn position");
     expect(Math.hypot(position.x - 8, position.y - 8)).toBeGreaterThanOrEqual(
       PLAYER_RADIUS + ENEMY_RADIUS + 30,
+    );
+    expect(Math.hypot(position.x - bystander.x, position.y - bystander.y)).toBeGreaterThanOrEqual(
+      2 * PLAYER_RADIUS + 30,
     );
     expect(result.state.enemies[0].position).toEqual({ x: 8, y: 8 });
     expect(advanceGame(result.state, new Map(), 0, random).state.health.get("one")).toBe(1);

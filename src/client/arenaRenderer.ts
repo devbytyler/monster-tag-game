@@ -1,6 +1,6 @@
 import { autoDetectRenderer, Container, FillGradient, Graphics, Text } from "pixi.js";
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
-import { ENEMY_SPAWN, type EnemyImpact } from "../shared/enemy";
+import type { EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
 import { loadCharacterPreview } from "./characterPreview";
@@ -187,7 +187,10 @@ export async function createArenaRenderer(useGolem: boolean) {
   stage.addChild(pickups.container, players.container, enemies.container, impacts);
 
   const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5);
-  const enemyLayout = DEFAULT_GAME_CONFIG.enemies.map(({ id }) => ({ id, position: ENEMY_SPAWN }));
+  const enemyLayout = DEFAULT_GAME_CONFIG.enemies.map(({ id }) => ({
+    id,
+    position: { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 },
+  }));
   for (const preview of [soldier, monster]) {
     for (const sheet of preview?.sheets ?? []) renderer.texture.initSource(sheet.source);
   }
