@@ -6,6 +6,7 @@ export const ENEMY_RADIUS = 8;
 
 export interface Enemy extends Character {
   id: string;
+  name: string;
 }
 
 export interface EnemyImpact {

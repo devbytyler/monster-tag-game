@@ -7,6 +7,7 @@ import { ServerMessageSchema } from "./protocol";
 describe("enemies", () => {
   const enemy = {
     id: "enemy",
+    name: "golem",
     velocity: 100,
     acceleration: 0,
     position: { x: 100, y: 100 },

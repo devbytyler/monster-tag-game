@@ -71,6 +71,7 @@ const SnapshotImpactsSchema = z
   .optional();
 const EnemySchema = z.object({
   id: z.string().min(1),
+  name: z.string().trim().min(1),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
   mods: z.array(ActiveModSchema),
@@ -235,6 +236,7 @@ function entityMoves(
     const old = previous[index];
     if (
       entity.id !== old.id ||
+      ("name" in entity && "name" in old && entity.name !== old.name) ||
       (trackStats &&
         (entity.velocity !== old.velocity || entity.acceleration !== old.acceleration)) ||
       entity.mods.length !== old.mods.length ||

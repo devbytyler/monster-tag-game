@@ -135,6 +135,7 @@ describe("protocol schemas", () => {
     };
     const enemy = {
       id: "monster",
+      name: "golem",
       velocity: 50,
       acceleration: 5,
       mods: [],
@@ -158,6 +159,13 @@ describe("protocol schemas", () => {
       enemies: [{ ...enemy, velocity: 50.321, position: { x: 317, y: 197.95 } }],
     };
     const delta = createRoomDelta(before, current);
+    expect(
+      createRoomDelta(before, { ...current, enemies: [{ ...enemy, name: "ogre" }] }),
+    ).toBeNull();
+    expect(ServerMessageSchema.parse(before)).toEqual(before);
+    expect(
+      ServerMessageSchema.safeParse({ ...before, enemies: [{ ...enemy, name: "" }] }).success,
+    ).toBe(false);
     expect(delta).toEqual({ type: "d", t: 450, n: 6, p: [[1, 56.5, 52.4]], e: [[0, 317, 198]] });
     const parsed = ServerMessageSchema.parse(delta);
     if (parsed.type !== "d") throw new Error("Missing movement delta");
@@ -296,6 +304,7 @@ describe("protocol schemas", () => {
     };
     const enemy = {
       id: "enemy",
+      name: "golem",
       velocity: 80,
       acceleration: 10,
       position: { x: 100, y: 100 },
@@ -389,7 +398,14 @@ describe("protocol schemas", () => {
     const stats = { stat: "velocity", amount: 50, time: 10 };
     const mod = { name: "haste", ...stats };
     const position = { x: 100, y: 100 };
-    const enemy = { id: "enemy", velocity: 100, acceleration: 10, position, mods: [mod] };
+    const enemy = {
+      id: "enemy",
+      name: "golem",
+      velocity: 100,
+      acceleration: 10,
+      position,
+      mods: [mod],
+    };
     const state = {
       type: "room_state",
       started: true,

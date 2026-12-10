@@ -14,6 +14,7 @@ import { ish, sampleIsh } from "./ish";
 import { every } from "./every";
 import { createArenaMods } from "./mod";
 import { repeat } from "./repeat";
+import { resolveSample, sample } from "./sample";
 
 const random = () => 0;
 
@@ -32,13 +33,60 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
       ]),
     ),
     enemies: [
-      { id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, acceleration: 0, mods: [] },
+      {
+        id: "enemy-1",
+        name: "golem",
+        position: { x: 300, y: 300 },
+        velocity: 0,
+        acceleration: 0,
+        mods: [],
+      },
     ],
     arenaMods: [],
   };
 }
 
 describe("game simulation", () => {
+  it("samples nonempty choices using the injected random source", () => {
+    const choices = ["golem", "ghost"];
+    const selection = sample(choices);
+    choices.push("vampire");
+    expect(resolveSample(selection, () => 0)).toBe("golem");
+    expect(resolveSample(selection, () => 0.499)).toBe("golem");
+    expect(resolveSample(selection, () => 0.5)).toBe("ghost");
+    expect(resolveSample(selection, () => 0.999)).toBe("ghost");
+    const rng = vi.fn(() => 0.5);
+    expect(resolveSample(sample(["golem"]), rng)).toBe("golem");
+    expect(rng).not.toHaveBeenCalled();
+    expect(() => sample([])).toThrow("Sample choices must not be empty.");
+  });
+
+  it("chooses immediate and scheduled enemy definitions independently at spawn time", () => {
+    const choices = sample([
+      { name: "golem", velocity: 0, acceleration: 0 },
+      { name: "ghost", velocity: 0, acceleration: 0 },
+    ]);
+    const config = { enemies: [choices, every(10, choices)], mods: [] };
+    const player = { id: "one", health: 1, velocity: 0 };
+    const game = createGame([player], () => 0, config);
+    expect(game.enemies.map(({ name }) => name)).toEqual(["golem"]);
+    const first = advanceGame(game, new Map(), 10, () => 0.999);
+    expect(first.state.enemies.map(({ name }) => name)).toEqual(["golem", "ghost"]);
+    const second = advanceGame(first.state, new Map(), 10, () => 0);
+    expect(second.state.enemies.map(({ name }) => name)).toEqual(["golem", "ghost", "golem"]);
+    const restored = restoreGame(
+      [{ ...player, position: { x: 100, y: 100 }, isCursed: true }],
+      false,
+      () => 0.999,
+      config,
+    );
+    expect(restored.enemies[0].name).toBe("ghost");
+    const invalid = sample([{ velocity: 0 }, { velocity: -1 }]);
+    expect(() => createGame([player], random, { enemies: [every(10, invalid)], mods: [] })).toThrow(
+      "Invalid enemy configuration.",
+    );
+  });
+
   it("spawns timed mods at tick deadlines, catches up, and never reuses IDs", () => {
     const life = { name: "life", stat: "health" as const, amount: 1, time: null };
     const config = { enemies: [], mods: [life, every(3, life)] };
@@ -71,6 +119,52 @@ describe("game simulation", () => {
     );
     expect(restored.arenaMods).toHaveLength(1);
     expect(restored.modSchedules[0].remaining).toBe(3);
+  });
+
+  it("resamples scheduled mods on each spawn and after restoration", () => {
+    const choices = sample([
+      { name: "life", stat: "health", amount: 1, time: null },
+      { name: "haste", stat: "velocity", amount: 50, time: 10 },
+    ]);
+    const config = { enemies: [], mods: [choices, every(3, choices)] };
+    const player = { id: "one", health: 1, velocity: 0 };
+    const initial = createGame([player], () => 0, config);
+    expect(initial.arenaMods.map(({ name }) => name)).toEqual(["life"]);
+    const state = {
+      ...initial,
+      activePlayers: new Map(
+        Array.from(initial.activePlayers, ([id, value]) => [
+          id,
+          { ...value, position: { x: 320, y: 200 } },
+        ]),
+      ),
+    };
+    const first = advanceGame(state, new Map(), 3, () => 0.999);
+    expect(first.state.arenaMods.map(({ name }) => name)).toEqual(["life", "haste"]);
+    const second = advanceGame(first.state, new Map(), 3, () => 0);
+    expect(second.state.arenaMods.map(({ name }) => name)).toEqual(["life", "haste", "life"]);
+    expect(second.state.arenaMods.map(({ id }) => id)).toEqual(["mod-1", "mod-2", "mod-3"]);
+    const restored = restoreGame(
+      [{ ...player, position: { x: 320, y: 200 }, isCursed: true }],
+      false,
+      () => 0.999,
+      config,
+    );
+    expect(restored.arenaMods.map(({ name }) => name)).toEqual(["haste"]);
+    expect(restored.modSchedules[0].remaining).toBe(3);
+
+    const scheduledOnly = createGame([player], () => 0.5, {
+      enemies: [],
+      mods: [every(3, choices)],
+    });
+    const catchUpRandom = vi
+      .fn(() => 0.5)
+      .mockReturnValueOnce(0)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.5)
+      .mockReturnValueOnce(0.999);
+    const caughtUp = advanceGame(scheduledOnly, new Map(), 6, catchUpRandom);
+    expect(caughtUp.state.arenaMods.map(({ name }) => name)).toEqual(["life", "haste"]);
   });
 
   it("resamples ish mod intervals, stops after game over, and validates schedules", () => {
@@ -115,11 +209,15 @@ describe("game simulation", () => {
 
   it("spawns scheduled enemies on fixed ticks with unique IDs and safe positions", () => {
     const config = {
-      enemies: [{ velocity: 0 }, every(10, { velocity: ish(50), acceleration: 0 })],
+      enemies: [
+        { name: "  ogre  ", velocity: 0 },
+        every(10, { name: "golem", velocity: ish(50), acceleration: 0 }),
+      ],
       mods: [],
     };
     const player = { id: "one", health: 1, velocity: 150 };
     const initial = createGame([player], () => 0.5, config);
+    expect(initial.enemies[0].name).toBe("ogre");
     let state = initial;
     for (let tick = 0; tick < 299; tick++) {
       state = advanceGame(state, new Map(), TICK_SECONDS, () => 0.5).state;
@@ -129,6 +227,7 @@ describe("game simulation", () => {
     expect(first.changed).toBe(true);
     expect(first.events).toContainEqual({ type: "enemy_spawned", id: "enemy-2" });
     expect(first.state.enemies.map(({ id }) => id)).toEqual(["enemy-1", "enemy-2"]);
+    expect(first.state.enemies.map(({ name }) => name)).toEqual(["ogre", "golem"]);
     expect(first.state.enemies[1].velocity).toBe(50);
     expect(initial.enemies).toHaveLength(1);
     state = {
@@ -160,9 +259,22 @@ describe("game simulation", () => {
       config,
     );
     expect(restored.enemies).toHaveLength(1);
+    expect(restored.enemies[0].name).toBe("ogre");
     expect(
       advanceGame(restored, new Map(), 10, () => 0.5).state.enemies.map(({ id }) => id),
     ).toEqual(["enemy-1", "enemy-2"]);
+  });
+
+  it("defaults unnamed enemies to enemy and rejects blank names", () => {
+    const player = { id: "one", health: 1, velocity: 0 };
+    expect(
+      createGame([player], random, { enemies: [{ velocity: 0 }], mods: [] }).enemies[0].name,
+    ).toBe("enemy");
+    for (const definition of [{ name: "  ", velocity: 0 }, every(10, { name: "", velocity: 0 })]) {
+      expect(() => createGame([player], random, { enemies: [definition], mods: [] })).toThrow(
+        "Invalid enemy configuration.",
+      );
+    }
   });
 
   it("rejects unsafe intervals and stops scheduled spawns after a match ends", () => {
@@ -212,6 +324,7 @@ describe("game simulation", () => {
       ),
       enemies: Array.from({ length: 32 * 20 }, (_, i) => ({
         id: `block-${i}`,
+        name: "golem",
         position: { x: 8 + (i % 32) * 20, y: 8 + Math.floor(i / 32) * 20 },
         velocity: 0,
         acceleration: 0,
@@ -608,7 +721,14 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       enemies: [
-        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 8, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 100, y: 100 },
+          velocity: 8,
+          acceleration: 0,
+          mods: [],
+        },
       ],
       arenaMods: [mod],
     };
@@ -647,8 +767,22 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       enemies: [
-        { id: "enemy-1", position: { x: 118, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
-        { id: "enemy-2", position: { x: 118, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 118, y: 100 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
+        {
+          id: "enemy-2",
+          name: "golem",
+          position: { x: 118, y: 100 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
       arenaMods: [
         {
@@ -736,7 +870,14 @@ describe("game simulation", () => {
         ]),
       ),
       enemies: [
-        { id: "enemy-1", position: { x: 300, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 300, y: 100 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
     };
     const hit = advanceGame(withEnemy, new Map(), 0, random);
@@ -751,7 +892,14 @@ describe("game simulation", () => {
       {
         ...hit.state,
         enemies: [
-          { id: "enemy-1", position: survivor.position, velocity: 0, acceleration: 0, mods: [] },
+          {
+            id: "enemy-1",
+            name: "golem",
+            position: survivor.position,
+            velocity: 0,
+            acceleration: 0,
+            mods: [],
+          },
         ],
       },
       new Map(),
@@ -808,7 +956,14 @@ describe("game simulation", () => {
     const contact = {
       ...collected,
       enemies: [
-        { id: "enemy", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy",
+          name: "golem",
+          position: { x: 100, y: 100 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
       arenaMods: [{ ...life, id: "life", position: { x: 100, y: 100 } }],
     };
@@ -850,7 +1005,14 @@ describe("game simulation", () => {
       {
         ...collected,
         enemies: [
-          { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+          {
+            id: "enemy-1",
+            name: "golem",
+            position: { x: 100, y: 100 },
+            velocity: 0,
+            acceleration: 0,
+            mods: [],
+          },
         ],
       },
       new Map(),
@@ -876,7 +1038,14 @@ describe("game simulation", () => {
       ),
       curse: { cursedPlayerId: "one", immunity: new Map<string, number>() },
       enemies: [
-        { id: "enemy-1", position: { x: 300, y: 300 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 300, y: 300 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
     };
     const result = advanceGame(waiting, new Map(), 10, random);
@@ -960,7 +1129,14 @@ describe("game simulation", () => {
     const withEnemy = {
       ...separated,
       enemies: [
-        { id: "enemy-1", position: { x: 140, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 140, y: 100 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
     };
     const hit = advanceGame(withEnemy, new Map(), 0, random);
@@ -989,7 +1165,14 @@ describe("game simulation", () => {
         ["two", 1],
       ]),
       enemies: [
-        { id: "enemy-1", position: { x: 123, y: 100 }, velocity: 2, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 123, y: 100 },
+          velocity: 2,
+          acceleration: 0,
+          mods: [],
+        },
       ],
     };
     const inputs = new Map([["one", { x: 1, y: 0 }]]);
@@ -1027,7 +1210,14 @@ describe("game simulation", () => {
         ["three", 1],
       ]),
       enemies: [
-        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 100, y: 100 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
     };
     const result = advanceGame(state, new Map(), 0, random);
@@ -1054,7 +1244,14 @@ describe("game simulation", () => {
         ["two", 1],
       ]),
       enemies: [
-        { id: "enemy-1", position: { x: 8, y: 8 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 8, y: 8 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
     };
     const result = advanceGame(state, new Map(), 0, random);
@@ -1079,7 +1276,14 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       enemies: [
-        { id: "enemy-1", position: { x: 100, y: 100 }, velocity: 0, acceleration: 0, mods: [] },
+        {
+          id: "enemy-1",
+          name: "golem",
+          position: { x: 100, y: 100 },
+          velocity: 0,
+          acceleration: 0,
+          mods: [],
+        },
       ],
     };
     const result = advanceGame(state, new Map(), 0, random);

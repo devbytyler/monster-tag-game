@@ -34,6 +34,7 @@ import { GameRoom } from "./room";
 const DEFAULT_ENEMY_VELOCITY = 45;
 const FEED_CONTEXT = { request: new Request("https://example.test/room?feed=1") };
 const IMMEDIATE_ENEMIES = repeat(5, () => ({
+  name: "golem",
   velocity: ish(50),
   acceleration: ish(2.5),
 }));
@@ -119,6 +120,7 @@ function arrangeHastePickup(collector: "player" | "enemy") {
         : [
             {
               id: "enemy-1",
+              name: "golem",
               position: { x: x - 100, y },
               velocity: 50,
               acceleration: 0,
@@ -170,7 +172,7 @@ describe("worker", () => {
         entries: Array.from(IMMEDIATE_ENEMIES, (_, index) => ({
           id: index + 2,
           type: "enemy_spawned",
-          name: `enemy-${index + 1}`,
+          name: "golem",
         })),
       });
       room.onClose(player);
@@ -189,7 +191,7 @@ describe("worker", () => {
       expect(lastMessage(player)).toMatchObject({
         type: "match_feed",
         entries: [
-          { type: "enemy_spawned", name: "enemy-1" },
+          { type: "enemy_spawned", name: "golem" },
           expect.anything(),
           expect.anything(),
           expect.anything(),
@@ -204,7 +206,7 @@ describe("worker", () => {
       const { createGame } = gameSimulation;
       vi.spyOn(gameSimulation, "createGame").mockImplementationOnce((players, random) =>
         createGame(players, random, {
-          enemies: [every(10, { velocity: 0, acceleration: 0 })],
+          enemies: [every(10, { name: "golem", velocity: 0, acceleration: 0 })],
           mods: [],
         }),
       );
@@ -228,13 +230,13 @@ describe("worker", () => {
       expect(state.enemies.map(({ id }) => id)).toEqual(["enemy-1"]);
       expect(lastMessage(player)).toEqual({
         type: "match_feed",
-        entries: [{ id: 2, type: "enemy_spawned", name: "enemy-1" }],
+        entries: [{ id: 2, type: "enemy_spawned", name: "golem" }],
       });
       expect(writesAtStart).not.toHaveBeenCalled();
       for (let tick = 0; tick < 300; tick++) vi.advanceTimersToNextTimer();
       expect(lastMessage(player)).toEqual({
         type: "match_feed",
-        entries: [{ id: 3, type: "enemy_spawned", name: "enemy-2" }],
+        entries: [{ id: 3, type: "enemy_spawned", name: "golem" }],
       });
       const spectator = makeConnection("late");
       connections.mockReturnValue([player, spectator]);
@@ -243,8 +245,8 @@ describe("worker", () => {
         type: "match_feed",
         entries: [
           { id: 1, type: "player_cursed" },
-          { id: 2, type: "enemy_spawned", name: "enemy-1" },
-          { id: 3, type: "enemy_spawned", name: "enemy-2" },
+          { id: 2, type: "enemy_spawned", name: "golem" },
+          { id: 3, type: "enemy_spawned", name: "golem" },
         ],
       });
       room.onMessage(player, JSON.stringify({ type: "leave_game" }));
@@ -478,6 +480,7 @@ describe("worker", () => {
         arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
         enemies: Array.from(IMMEDIATE_ENEMIES, (_, index) => ({
           id: `enemy-${index + 1}`,
+          name: "golem",
           velocity: 45,
           acceleration: 2.25,
           position: { x: expect.any(Number), y: expect.any(Number) },
@@ -1046,10 +1049,10 @@ describe("worker", () => {
       vi.useFakeTimers();
       arrangeHastePickup("enemy");
       const room = new GameRoom({} as DurableObjectState, {} as Env);
-      const player = makeConnection("one");
+      const player = makeConnection("enemy-1");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
       const broadcast = vi.spyOn(room, "broadcast");
-      room.onConnect(player);
+      room.onConnect(player, FEED_CONTEXT);
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(player, JSON.stringify({ type: "start" }));
       vi.advanceTimersByTime(650);
@@ -1058,6 +1061,12 @@ describe("worker", () => {
       expect(state.arenaMods).toEqual([]);
       expect(state.enemies[0].velocity).toBe(100);
       expect(state.enemies[0].mods).toMatchObject([{ name: "haste" }]);
+      expect(lastMessage(player)).toEqual({
+        type: "match_feed",
+        entries: [
+          { id: 3, type: "pickup_collected", name: "golem", collector: "enemy", pickup: "haste" },
+        ],
+      });
       room.onClose(player);
     });
 

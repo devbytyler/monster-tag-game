@@ -1,6 +1,7 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
 import type { CharacterStats } from "./character";
 import { every, type Every } from "./every";
+import { choiceOptions, resolveChoice, type Choice } from "./sample";
 
 export const MOD_RADIUS = 9;
 
@@ -17,7 +18,8 @@ export type Mod = { name: string; stat: ModStat } & (
 export type ActiveMod = Mod & { time: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
-type ModEntry = Mod | Every<Mod>;
+export type ModChoice = Choice<Mod>;
+type ModEntry = ModChoice | Every<ModChoice>;
 export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
 
 /**
@@ -27,8 +29,8 @@ export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
  * const { immediate, scheduled } = prepareModDefinitions([every(3, life)]);
  */
 export function prepareModDefinitions(entries: ModDefinitions): {
-  immediate: Mod[];
-  scheduled: Every<Mod>[];
+  immediate: ModChoice[];
+  scheduled: Every<ModChoice>[];
   all: Mod[];
 } {
   const flattened: ModEntry[] = [];
@@ -39,29 +41,32 @@ export function prepareModDefinitions(entries: ModDefinitions): {
       flattened.push(entry);
     }
   }
-  const immediate: Mod[] = [];
-  const scheduled: Every<Mod>[] = [];
+  const immediate: ModChoice[] = [];
+  const scheduled: Every<ModChoice>[] = [];
   const all: Mod[] = [];
   const definitions = new Map<string, { stat: ModStat; locked: boolean }>();
   flattened.forEach((entry, index) => {
-    const rule = "kind" in entry ? every(entry.interval, entry.value) : null;
-    const mod = "kind" in entry ? entry.value : entry;
-    const definition = definitions.get(mod.name);
-    if (
-      !mod.name.trim() ||
-      !MOD_STATS.some((stat) => stat === mod.stat) ||
-      (mod.amount !== null && !Number.isFinite(mod.amount)) ||
-      (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
-      (mod.amount === null && mod.time === null) ||
-      (definition !== undefined &&
-        (definition.stat !== mod.stat || definition.locked !== (mod.amount === null)))
-    ) {
-      throw new Error(`Invalid mod at index ${index}.`);
+    const rule =
+      "kind" in entry && entry.kind === "every" ? every(entry.interval, entry.value) : null;
+    const choice = "kind" in entry && entry.kind === "every" ? entry.value : entry;
+    for (const mod of choiceOptions(choice)) {
+      const definition = definitions.get(mod.name);
+      if (
+        !mod.name.trim() ||
+        !MOD_STATS.some((stat) => stat === mod.stat) ||
+        (mod.amount !== null && !Number.isFinite(mod.amount)) ||
+        (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
+        (mod.amount === null && mod.time === null) ||
+        (definition !== undefined &&
+          (definition.stat !== mod.stat || definition.locked !== (mod.amount === null)))
+      ) {
+        throw new Error(`Invalid mod at index ${index}.`);
+      }
+      definitions.set(mod.name, { stat: mod.stat, locked: mod.amount === null });
+      all.push(mod);
     }
-    definitions.set(mod.name, { stat: mod.stat, locked: mod.amount === null });
-    all.push(mod);
     if (rule) scheduled.push(rule);
-    else immediate.push(mod);
+    else immediate.push(choice);
   });
   return { immediate, scheduled, all };
 }
@@ -73,7 +78,8 @@ export function createArenaMods(
 ): ArenaMod[] {
   const prepared = prepareModDefinitions(entries);
   const mods = includeScheduled ? prepared.all : prepared.immediate;
-  return mods.map((mod, index) => {
+  return mods.map((choice, index) => {
+    const mod = resolveChoice(choice, random);
     const x = (ARENA_WIDTH * (index + 0.25 + random() * 0.5)) / mods.length;
     return {
       ...mod,
@@ -92,7 +98,8 @@ export function createArenaMods(
  * @example
  * const pickup = spawnArenaMod(life, "mod-1", () => 0.5);
  */
-export function spawnArenaMod(mod: Mod, id: string, random: () => number): ArenaMod {
+export function spawnArenaMod(choice: ModChoice, id: string, random: () => number): ArenaMod {
+  const mod = resolveChoice(choice, random);
   return {
     ...mod,
     id,

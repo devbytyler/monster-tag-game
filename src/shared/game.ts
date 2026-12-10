@@ -10,7 +10,7 @@ import {
   spawnArenaMod,
   touchesMod,
   type ArenaMod,
-  type Mod,
+  type ModChoice,
   type ModDefinitions,
 } from "./mod";
 import {
@@ -20,7 +20,7 @@ import {
   type MovementInput,
   type Player,
 } from "./player";
-import { repeat } from "./repeat";
+import { choiceOptions, resolveChoice, sample, type Choice } from "./sample";
 
 export interface GameState {
   activePlayers: ReadonlyMap<string, Player>;
@@ -63,37 +63,48 @@ type GamePlayer = {
 };
 
 type EnemyDefinition = {
+  name?: string;
   velocity: number | Ish;
   acceleration?: number | Ish;
 };
+type EnemyChoice = Choice<EnemyDefinition>;
 type EnemySchedule = {
-  readonly definition: EnemyDefinition;
+  readonly definition: EnemyChoice;
   readonly interval: number | Ish;
   readonly remaining: number;
 };
 type ModSchedule = {
-  readonly definition: Mod;
+  readonly definition: ModChoice;
   readonly interval: number | Ish;
   readonly remaining: number;
 };
 
 export interface GameConfig {
-  enemies: Iterable<EnemyDefinition | Every<EnemyDefinition>>;
+  enemies: Iterable<EnemyChoice | Every<EnemyChoice>>;
   mods: ModDefinitions;
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: [every(ish(15), { velocity: ish(50), acceleration: 2.5 })],
+  enemies: [
+    every(
+      ish(5),
+      sample([
+        { name: "golem", velocity: ish(50), acceleration: 2.5 },
+        { name: "demon", velocity: ish(50), acceleration: 2.5 },
+        { name: "creature", velocity: ish(50), acceleration: 2.5 },
+      ]),
+    ),
+  ],
   mods: [
-    repeat(4, () => ({
-      name: "haste",
-      stat: "velocity",
-      amount: 50,
-      time: 10,
-    })),
-    every(ish(30), { name: "life", stat: "health", amount: 1, time: null }),
-    { name: "shield", stat: "health", amount: null, time: 10 },
-    { name: "drag", stat: "velocity", amount: -50, time: 10 },
+    every(
+      ish(3),
+      sample([
+        { name: "life", stat: "health", amount: 1, time: null },
+        { name: "shield", stat: "health", amount: null, time: 10 },
+        { name: "drag", stat: "velocity", amount: -50, time: 10 },
+        { name: "haste", stat: "velocity", amount: 50, time: 10 },
+      ]),
+    ),
   ],
 };
 
@@ -102,6 +113,7 @@ const NO_EVENTS: readonly GameEvent[] = [];
 const NO_IMPACTS: readonly EnemyImpact[] = [];
 
 function validateEnemy({
+  name = "enemy",
   velocity: velocityConfig,
   acceleration: accelerationConfig = 10,
 }: EnemyDefinition) {
@@ -114,6 +126,7 @@ function validateEnemy({
       ? accelerationConfig
       : ish(accelerationConfig.value, accelerationConfig.spread).value - accelerationConfig.spread;
   if (
+    !name.trim() ||
     !Number.isFinite(minVelocity) ||
     minVelocity < 0 ||
     !Number.isFinite(minAcceleration) ||
@@ -123,16 +136,26 @@ function validateEnemy({
   }
 }
 
+function validateEnemyChoice(choice: EnemyChoice) {
+  for (const definition of choiceOptions(choice)) validateEnemy(definition);
+}
+
 function spawnEnemy(
-  { velocity: velocityConfig, acceleration: accelerationConfig = 10 }: EnemyDefinition,
+  choice: EnemyChoice,
   id: string,
   position: Position,
   random: () => number,
 ): Enemy {
+  const {
+    name = "enemy",
+    velocity: velocityConfig,
+    acceleration: accelerationConfig = 10,
+  } = resolveChoice(choice, random);
   const velocity = sampleIsh(velocityConfig, random);
   const acceleration = sampleIsh(accelerationConfig, random);
   return {
     id,
+    name: name.trim(),
     velocity,
     acceleration,
     position,
@@ -148,16 +171,16 @@ function initialEnemies(
   const enemies: Enemy[] = [];
   const enemySchedules: EnemySchedule[] = [];
   for (const entry of definitions) {
-    if ("kind" in entry) {
+    if ("kind" in entry && entry.kind === "every") {
       const { interval, value } = every(entry.interval, entry.value);
-      validateEnemy(value);
+      validateEnemyChoice(value);
       enemySchedules.push({
         definition: value,
         interval,
         remaining: sampleIsh(interval, random),
       });
     } else {
-      validateEnemy(entry);
+      validateEnemyChoice(entry);
       const position = safeSpawn(ENEMY_RADIUS, occupied, random);
       occupied.push({ position, radius: ENEMY_RADIUS });
       enemies.push(spawnEnemy(entry, `enemy-${enemies.length + 1}`, position, random));

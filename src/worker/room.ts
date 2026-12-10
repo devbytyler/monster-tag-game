@@ -229,6 +229,7 @@ export class GameRoom extends Server<Env> {
   private publishEvents(events: readonly GameEvent[], departing?: { id: string; name: string }) {
     if (events.length === 0) return;
     const names = new Map<string, string>();
+    const enemyNames = new Map(this.game?.enemies.map(({ id, name }) => [id, name]));
     const subscribers: Connection<PlayerState>[] = [];
     for (const connection of this.getConnections<PlayerState>()) {
       if (!connection.state || connection.id === departing?.id) continue;
@@ -247,24 +248,15 @@ export class GameRoom extends Server<Env> {
       const name =
         event.type === "enemy_spawned" ||
         (event.type === "pickup_collected" && event.collector === "enemy")
-          ? event.id
+          ? enemyNames.get(event.id)
           : names.get(event.id);
       if (name === undefined) {
-        console.warn(`Missing player name for match event: ${event.type} (${event.id})`);
+        console.warn(`Missing name for match event: ${event.type} (${event.id})`);
         continue;
       }
       id++;
-      if (event.type === "pickup_collected") {
-        entries.push({
-          id,
-          name,
-          type: event.type,
-          collector: event.collector,
-          pickup: event.pickup,
-        });
-      } else {
-        entries.push({ id, name, type: event.type });
-      }
+      const { id: _entityId, ...details } = event;
+      entries.push({ ...details, id, name });
     }
     this.publishFeed(entries, subscribers);
   }

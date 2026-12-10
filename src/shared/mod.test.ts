@@ -10,6 +10,8 @@ import { ENEMY_RADIUS } from "./enemy";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
 import { PLAYER_RADIUS } from "./player";
 import { repeat } from "./repeat";
+import { every } from "./every";
+import { sample } from "./sample";
 
 describe("mods", () => {
   it.each([
@@ -59,6 +61,43 @@ describe("mods", () => {
       createArenaMods([repeat(2, () => haste), { ...haste, stat: "health" }], () => 0.5),
     ).toThrow("Invalid mod at index 2.");
     expect(createArenaMods([repeat(0, () => haste)], () => 0.5)).toEqual([]);
+  });
+
+  it("samples immediate mods and prepares every scheduled choice for rendering", () => {
+    const choices = sample([
+      { name: "life", stat: "health", amount: 1, time: null },
+      { name: "haste", stat: "velocity", amount: 50, time: 10 },
+    ]);
+    const definitions = [repeat(2, () => choices), every(3, choices)];
+    expect(createArenaMods(definitions, () => 0).map(({ name }) => name)).toEqual(["life", "life"]);
+    expect(createArenaMods(definitions, () => 0.999).map(({ name }) => name)).toEqual([
+      "haste",
+      "haste",
+    ]);
+    expect(createArenaMods(definitions, () => 0.5, true).map(({ name }) => name)).toEqual([
+      "life",
+      "haste",
+      "life",
+      "haste",
+      "life",
+      "haste",
+    ]);
+  });
+
+  it("validates all sampled alternatives against the complete mod configuration", () => {
+    const life = { name: "life", stat: "health", amount: 1, time: null } as const;
+    expect(() =>
+      createArenaMods([every(3, sample([life, { ...life, time: 0 }]))], () => 0),
+    ).toThrow("Invalid mod at index 0.");
+    expect(() => createArenaMods([life, sample([{ ...life, stat: "velocity" }])], () => 0)).toThrow(
+      "Invalid mod at index 1.",
+    );
+    expect(() =>
+      createArenaMods([sample([life, { ...life, amount: null, time: 10 }])], () => 0),
+    ).toThrow("Invalid mod at index 0.");
+    expect(() => createArenaMods([{ kind: "sample", choices: [] }], () => 0)).toThrow(
+      "Sample choices must not be empty.",
+    );
   });
 
   it("applies and expires each stat independently without affecting missing stats", () => {
