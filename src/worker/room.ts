@@ -76,8 +76,10 @@ export class GameRoom extends Server<Env> {
       this.matchStartedAt =
         participants.find((connection) => connection.state?.matchStartedAt !== undefined)?.state
           ?.matchStartedAt ?? Date.now();
-      if (this.game.activePlayers.size > 0) this.startLoop();
-      else this.finishGame();
+      if (this.game.activePlayers.size > 0) {
+        this.publishEvents(this.game.enemies.map(({ id }) => ({ type: "enemy_spawned", id })));
+        this.startLoop();
+      } else this.finishGame();
     }
   }
 
@@ -205,6 +207,7 @@ export class GameRoom extends Server<Env> {
     }
     const cursedId = this.game.curse.cursedPlayerId;
     if (cursedId) this.publishEvents([{ type: "player_cursed", id: cursedId }]);
+    this.publishEvents(this.game.enemies.map(({ id }) => ({ type: "enemy_spawned", id })));
     this.startLoop();
   }
 
@@ -222,8 +225,13 @@ export class GameRoom extends Server<Env> {
     let id = this.matchFeed.at(-1)?.id ?? 0;
     const entries: MatchFeedEntry[] = [];
     for (const event of events) {
+      if (event.type === "enemy_spawn_blocked") {
+        console.warn(`No safe spawn position for scheduled enemy (rule ${event.schedule}).`);
+        continue;
+      }
       const name =
-        event.type === "pickup_collected" && event.collector === "enemy"
+        event.type === "enemy_spawned" ||
+        (event.type === "pickup_collected" && event.collector === "enemy")
           ? event.id
           : names.get(event.id);
       if (name === undefined) {

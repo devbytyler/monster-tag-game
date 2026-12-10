@@ -18,11 +18,17 @@ export interface SpawnObstacle {
 const SPAWN_CLEARANCE = 30;
 const SPAWN_ATTEMPTS = 12;
 
-export function safeSpawn(
+/**
+ * Finds a clear position, or returns null when the arena has no safe spot.
+ *
+ * @example
+ * const position = trySafeSpawn(8, [], () => 0.5);
+ */
+export function trySafeSpawn(
   radius: number,
   occupied: readonly SpawnObstacle[],
   random: () => number,
-): Position {
+): Position | null {
   const isSafe = ({ x, y }: Position) =>
     occupied.every(({ position, radius: otherRadius }) => {
       const gap = radius + otherRadius + SPAWN_CLEARANCE;
@@ -41,7 +47,17 @@ export function safeSpawn(
       if (isSafe({ x, y })) return { x, y };
     }
   }
-  throw new Error("Cannot find a safe spawn position.");
+  return null;
+}
+
+export function safeSpawn(
+  radius: number,
+  occupied: readonly SpawnObstacle[],
+  random: () => number,
+): Position {
+  const position = trySafeSpawn(radius, occupied, random);
+  if (!position) throw new Error("Cannot find a safe spawn position.");
+  return position;
 }
 
 export function circlesCollide(

@@ -21,6 +21,9 @@ import {
 } from "../shared/arena";
 import { advancePlayer, PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
 import { ENEMY_RADIUS } from "../shared/enemy";
+import { every } from "../shared/every";
+import { ish } from "../shared/ish";
+import { repeat } from "../shared/repeat";
 import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import * as gameSimulation from "../shared/game";
@@ -30,6 +33,21 @@ import { GameRoom } from "./room";
 
 const DEFAULT_ENEMY_VELOCITY = 45;
 const FEED_CONTEXT = { request: new Request("https://example.test/room?feed=1") };
+const IMMEDIATE_ENEMIES = repeat(5, () => ({
+  velocity: ish(50),
+  acceleration: ish(2.5),
+}));
+
+function useImmediateEnemies() {
+  const { createGame, restoreGame } = gameSimulation;
+  const config = { ...DEFAULT_GAME_CONFIG, enemies: IMMEDIATE_ENEMIES };
+  vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+    createGame(players, rng, config),
+  );
+  vi.spyOn(gameSimulation, "restoreGame").mockImplementation((players, multiplayer, rng) =>
+    restoreGame(players, multiplayer, rng, config),
+  );
+}
 
 type State = {
   name: string;
@@ -39,6 +57,7 @@ type State = {
   velocity?: number;
   health: number;
   matchStartedAt?: number;
+  matchFeed?: boolean;
 };
 
 function makeConnection(id: string) {
@@ -137,7 +156,106 @@ describe("worker", () => {
   });
 
   describe("room players", () => {
+    it("announces enemies present at match start and after restoration", () => {
+      useImmediateEnemies();
+      vi.useFakeTimers();
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player, FEED_CONTEXT);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      expect(lastMessage(player)).toEqual({
+        type: "match_feed",
+        entries: Array.from(IMMEDIATE_ENEMIES, (_, index) => ({
+          id: index + 2,
+          type: "enemy_spawned",
+          name: `enemy-${index + 1}`,
+        })),
+      });
+      room.onClose(player);
+
+      const restored = new GameRoom({} as DurableObjectState, {} as Env);
+      player.setState({
+        name: "One",
+        ready: true,
+        isCursed: true,
+        health: 1,
+        position: { x: 100, y: 100 },
+        matchFeed: true,
+      });
+      vi.spyOn(restored, "getConnections").mockReturnValue([player]);
+      restored.onStart();
+      expect(lastMessage(player)).toMatchObject({
+        type: "match_feed",
+        entries: [
+          { type: "enemy_spawned", name: "enemy-1" },
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+        ],
+      });
+      restored.onClose(player);
+    });
+
+    it("broadcasts scheduled enemy rosters and stops spawning when the game ends", () => {
+      vi.useFakeTimers();
+      const { createGame } = gameSimulation;
+      vi.spyOn(gameSimulation, "createGame").mockImplementationOnce((players, random) =>
+        createGame(players, random, {
+          enemies: [every(10, { velocity: 0, acceleration: 0 })],
+          mods: [],
+        }),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      const connections = vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, {
+        request: new Request("https://example.test/room?snapshot=3&feed=1"),
+      });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
+      const writesAtStart = vi.spyOn(player, "setState");
+      for (let tick = 0; tick < 299; tick++) vi.advanceTimersToNextTimer();
+      expect(broadcast).not.toHaveBeenCalledWith(expect.stringContaining('"id":"enemy-1"'));
+      vi.advanceTimersToNextTimer();
+      const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      expect(state.type).toBe("room_state");
+      if (state.type !== "room_state") throw new Error("Missing roster snapshot");
+      expect(state.enemies.map(({ id }) => id)).toEqual(["enemy-1"]);
+      expect(lastMessage(player)).toEqual({
+        type: "match_feed",
+        entries: [{ id: 2, type: "enemy_spawned", name: "enemy-1" }],
+      });
+      expect(writesAtStart).not.toHaveBeenCalled();
+      for (let tick = 0; tick < 300; tick++) vi.advanceTimersToNextTimer();
+      expect(lastMessage(player)).toEqual({
+        type: "match_feed",
+        entries: [{ id: 3, type: "enemy_spawned", name: "enemy-2" }],
+      });
+      const spectator = makeConnection("late");
+      connections.mockReturnValue([player, spectator]);
+      room.onConnect(spectator, FEED_CONTEXT);
+      expect(lastMessage(spectator)).toMatchObject({
+        type: "match_feed",
+        entries: [
+          { id: 1, type: "player_cursed" },
+          { id: 2, type: "enemy_spawned", name: "enemy-1" },
+          { id: 3, type: "enemy_spawned", name: "enemy-2" },
+        ],
+      });
+      room.onMessage(player, JSON.stringify({ type: "leave_game" }));
+      expect(vi.getTimerCount()).toBe(0);
+      const callsAfterEnd = broadcast.mock.calls.length;
+      vi.advanceTimersByTime(20000);
+      expect(broadcast).toHaveBeenCalledTimes(callsAfterEnd);
+    });
+
     it("broadcasts players joining and excludes a closing connection", () => {
+      useImmediateEnemies();
       vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const first = makeConnection("one");
@@ -358,8 +476,8 @@ describe("worker", () => {
         matchTick: 0,
         connections: 2,
         arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
-        enemies: Array.from(DEFAULT_GAME_CONFIG.enemies, ({ id }) => ({
-          id,
+        enemies: Array.from(IMMEDIATE_ENEMIES, (_, index) => ({
+          id: `enemy-${index + 1}`,
           velocity: 45,
           acceleration: 2.25,
           position: { x: expect.any(Number), y: expect.any(Number) },
@@ -527,6 +645,7 @@ describe("worker", () => {
     });
 
     it("moves only during a started match and stops its timer when the last player leaves", () => {
+      useImmediateEnemies();
       vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
@@ -624,6 +743,7 @@ describe("worker", () => {
     });
 
     it("keeps a solo game solo with late spectators, including after a room restart", () => {
+      useImmediateEnemies();
       vi.useFakeTimers();
       const player = makeConnection("one");
       const spectator = makeConnection("late");
@@ -693,6 +813,7 @@ describe("worker", () => {
     });
 
     it("respawns only the player who survived a hit", () => {
+      useImmediateEnemies();
       vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const first = makeConnection("one");
@@ -746,7 +867,13 @@ describe("worker", () => {
       expect(secondState).not.toHaveBeenCalled();
       const respawn = {
         type: "match_feed",
-        entries: [{ id: 2, type: "player_respawned", name: first.state.name }],
+        entries: [
+          {
+            id: Array.from(IMMEDIATE_ENEMIES).length + 2,
+            type: "player_respawned",
+            name: first.state.name,
+          },
+        ],
       };
       for (const player of [first, second]) {
         expect(
@@ -1189,6 +1316,7 @@ describe("worker", () => {
     });
 
     it("eliminates touched players and returns everyone to the lobby when one survives", () => {
+      useImmediateEnemies();
       vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const players = [makeConnection("one"), makeConnection("two"), makeConnection("three")];

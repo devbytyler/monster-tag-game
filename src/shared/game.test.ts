@@ -12,6 +12,7 @@ import {
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS } from "./arena";
 import { advancePlayer, PLAYER_RADIUS } from "./player";
 import { ish, sampleIsh } from "./ish";
+import { every } from "./every";
 import { repeat } from "./repeat";
 
 const random = () => 0;
@@ -20,6 +21,7 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
   const game = createGame(
     positions.map(([id]) => ({ id, health: 1, velocity: 10 })),
     random,
+    { enemies: [], mods: [] },
   );
   return {
     ...game,
@@ -37,6 +39,143 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("samples each ish interval when the schedule starts and after each spawn", () => {
+    const rng = vi.fn(() => 0);
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], rng, {
+      enemies: [every(ish(10), { velocity: 0, acceleration: 0 })],
+      mods: [],
+    });
+    expect(game.enemySchedules[0].remaining).toBe(9);
+    expect(rng).toHaveBeenCalledTimes(4);
+    rng.mockReturnValue(0.999);
+    const waiting = advanceGame(game, new Map(), 8.999, rng);
+    expect(waiting.state.enemies).toHaveLength(0);
+    expect(rng).toHaveBeenCalledTimes(4);
+    const first = advanceGame(waiting.state, new Map(), 0.001, rng);
+    expect(first.state.enemies).toHaveLength(1);
+    expect(first.state.enemySchedules[0].remaining).toBeCloseTo(10.998);
+    const beforeSecond = advanceGame(first.state, new Map(), 10.997, rng);
+    expect(beforeSecond.state.enemies).toHaveLength(1);
+    const second = advanceGame(beforeSecond.state, new Map(), 0.001, rng);
+    expect(second.state.enemies.map(({ id }) => id)).toEqual(["enemy-1", "enemy-2"]);
+  });
+
+  it("spawns scheduled enemies on fixed ticks with unique IDs and safe positions", () => {
+    const config = {
+      enemies: [{ velocity: 0 }, every(10, { velocity: ish(50), acceleration: 0 })],
+      mods: [],
+    };
+    const player = { id: "one", health: 1, velocity: 150 };
+    const initial = createGame([player], () => 0.5, config);
+    let state = initial;
+    for (let tick = 0; tick < 299; tick++) {
+      state = advanceGame(state, new Map(), TICK_SECONDS, () => 0.5).state;
+    }
+    expect(state.enemies.map(({ id }) => id)).toEqual(["enemy-1"]);
+    const first = advanceGame(state, new Map(), TICK_SECONDS, () => 0.5);
+    expect(first.changed).toBe(true);
+    expect(first.events).toContainEqual({ type: "enemy_spawned", id: "enemy-2" });
+    expect(first.state.enemies.map(({ id }) => id)).toEqual(["enemy-1", "enemy-2"]);
+    expect(first.state.enemies[1].velocity).toBe(50);
+    expect(initial.enemies).toHaveLength(1);
+    state = {
+      ...first.state,
+      enemies: first.state.enemies.map((enemy) => ({ ...enemy, velocity: 0 })),
+    };
+    for (let tick = 0; tick < 300; tick++) {
+      state = advanceGame(state, new Map(), TICK_SECONDS, () => 0.5).state;
+    }
+    expect(state.enemies.map(({ id }) => id)).toEqual(["enemy-1", "enemy-2", "enemy-3"]);
+    const characters = [
+      ...Array.from(state.activePlayers.values(), ({ position }) => ({
+        position,
+        radius: PLAYER_RADIUS,
+      })),
+      ...state.enemies.map(({ position }) => ({ position, radius: ENEMY_RADIUS })),
+    ];
+    const last = characters[characters.length - 1];
+    if (!last) throw new Error("Missing scheduled enemy");
+    for (const other of characters.slice(0, -1)) {
+      expect(
+        Math.hypot(last.position.x - other.position.x, last.position.y - other.position.y),
+      ).toBeGreaterThanOrEqual(last.radius + other.radius + 30);
+    }
+    const restored = restoreGame(
+      [{ ...player, position: { x: 100, y: 100 }, isCursed: true }],
+      false,
+      () => 0.5,
+      config,
+    );
+    expect(restored.enemies).toHaveLength(1);
+    expect(
+      advanceGame(restored, new Map(), 10, () => 0.5).state.enemies.map(({ id }) => id),
+    ).toEqual(["enemy-1", "enemy-2"]);
+  });
+
+  it("rejects unsafe intervals and stops scheduled spawns after a match ends", () => {
+    for (const interval of [0, -1, TICK_SECONDS / 2, NaN, Infinity]) {
+      expect(() => every(interval, { velocity: 0 })).toThrow("Every interval");
+    }
+    expect(() => every(ish(1, 1), { velocity: 0 })).toThrow("Every interval");
+    expect(() => every(ish(TICK_SECONDS, TICK_SECONDS / 2), { velocity: 0 })).toThrow(
+      "Every interval",
+    );
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], random, {
+      enemies: [every(10, { velocity: 0 })],
+      mods: [],
+    });
+    expect(game.enemies).toEqual([]);
+    const ended = removeGamePlayer(game, "one", "forfeit", random);
+    expect(advanceGame(ended, new Map(), 10, random).state.enemies).toEqual([]);
+    expect(() => advanceGame(game, new Map(), NaN, random)).toThrow("Invalid elapsed time");
+  });
+
+  it("catches up multiple schedules without reusing IDs", () => {
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], random, {
+      enemies: [every(10, { velocity: 0 }), every(10, { velocity: 0 })],
+      mods: [],
+    });
+    const result = advanceGame(game, new Map(), 20, random);
+    expect(result.state.enemies.map(({ id }) => id)).toEqual([
+      "enemy-1",
+      "enemy-2",
+      "enemy-3",
+      "enemy-4",
+    ]);
+  });
+
+  it("reports blocked scheduled spawns and retries without accumulating a backlog", () => {
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], random, {
+      enemies: [every(10, { velocity: 0 })],
+      mods: [],
+    });
+    const blocked = {
+      ...game,
+      activePlayers: new Map(
+        Array.from(game.activePlayers, ([id, player]) => [
+          id,
+          { ...player, position: { x: 320, y: 200 } },
+        ]),
+      ),
+      enemies: Array.from({ length: 32 * 20 }, (_, i) => ({
+        id: `block-${i}`,
+        position: { x: 8 + (i % 32) * 20, y: 8 + Math.floor(i / 32) * 20 },
+        velocity: 0,
+        acceleration: 0,
+        mods: [],
+      })).filter(({ position }) => Math.hypot(position.x - 320, position.y - 200) > 20),
+    };
+    const result = advanceGame(blocked, new Map(), 10, random);
+    expect(result.events).toContainEqual({ type: "enemy_spawn_blocked", schedule: 1 });
+    expect(result.events.some(({ type }) => type === "enemy_spawned")).toBe(false);
+    expect(result.state.enemies).toHaveLength(blocked.enemies.length);
+    const cleared = { ...result.state, enemies: [] };
+    expect(advanceGame(cleared, new Map(), 9, random).state.enemies).toHaveLength(0);
+    expect(advanceGame(cleared, new Map(), 10, random).state.enemies.map(({ id }) => id)).toEqual([
+      "enemy-1",
+    ]);
+  });
+
   it("generates repeat entries only as they are requested", () => {
     const define = vi.fn((index: number) => index);
     const entries = repeat(3, define);
@@ -49,8 +188,7 @@ describe("game simulation", () => {
   });
 
   it("lazily defines enemies and reuses the definition for previews, matches, and restoration", () => {
-    const define = vi.fn((index: number) => ({
-      id: `enemy-${index + 1}`,
+    const define = vi.fn(() => ({
       velocity: ish(50),
       acceleration: ish(2.5),
     }));
@@ -59,7 +197,7 @@ describe("game simulation", () => {
     const player = { id: "one", health: 1, velocity: 150 };
     expect(define).not.toHaveBeenCalled();
 
-    const previewIds = Array.from(enemies, ({ id }) => id);
+    const previewIds = Array.from(enemies, (_, index) => `enemy-${index + 1}`);
     expect(previewIds).toEqual(["enemy-1", "enemy-2", "enemy-3", "enemy-4", "enemy-5"]);
     expect(define).toHaveBeenCalledTimes(5);
 
@@ -97,10 +235,17 @@ describe("game simulation", () => {
         return value / 2147483647;
       };
     };
-    const game = createGame(players, seeded());
-    expect(game).toEqual(createGame(players, seeded()));
+    const config = {
+      ...DEFAULT_GAME_CONFIG,
+      enemies: repeat(5, () => ({
+        velocity: ish(50),
+        acceleration: ish(2.5),
+      })),
+    };
+    const game = createGame(players, seeded(), config);
+    expect(game).toEqual(createGame(players, seeded(), config));
     expect(game.enemies.map(({ position }) => position)).not.toEqual(
-      createGame(players, seeded(43)).enemies.map(({ position }) => position),
+      createGame(players, seeded(43), config).enemies.map(({ position }) => position),
     );
     expect(game.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length);
     expect(new Set(game.arenaMods.map((mod) => mod.id)).size).toBe(DEFAULT_GAME_CONFIG.mods.length);
@@ -116,7 +261,7 @@ describe("game simulation", () => {
   it("samples ish values once per enemy when creating or restoring a game", () => {
     const player = { id: "one", health: 1, velocity: 150 };
     const config = {
-      enemies: [{ id: "enemy", velocity: ish(50), acceleration: ish(2.5) }],
+      enemies: [{ velocity: ish(50), acceleration: ish(2.5) }],
       mods: [],
     };
     for (const [sample, velocity, acceleration] of [
@@ -143,13 +288,13 @@ describe("game simulation", () => {
     expect(() => ish(Infinity)).toThrow("Invalid ish");
     expect(() =>
       createGame([player], random, {
-        enemies: [{ id: "bad", velocity: ish(1, 2) }],
+        enemies: [{ velocity: ish(1, 2) }],
         mods: [],
       }),
     ).toThrow("Invalid enemy configuration");
     expect(() =>
       createGame([player], random, {
-        enemies: [{ id: "bad", velocity: 50, acceleration: ish(0.1, 0.2) }],
+        enemies: [{ velocity: 50, acceleration: ish(0.1, 0.2) }],
         mods: [],
       }),
     ).toThrow("Invalid enemy configuration");
@@ -228,16 +373,16 @@ describe("game simulation", () => {
   it("uses each configured enemy's velocity in new and restored games", () => {
     const config = {
       enemies: [
-        { id: "slow", velocity: 20, acceleration: 0 },
-        { id: "fast", velocity: 70, acceleration: 0 },
+        { velocity: 20, acceleration: 0 },
+        { velocity: 70, acceleration: 0 },
       ],
       mods: [],
     };
     const player = { id: "one", health: 1, velocity: 150 };
     const game = createGame([player], random, config);
-    expect(
-      game.enemies.map(({ id, velocity, acceleration }) => ({ id, velocity, acceleration })),
-    ).toEqual(config.enemies);
+    expect(game.enemies.map(({ velocity, acceleration }) => ({ velocity, acceleration }))).toEqual(
+      config.enemies,
+    );
     const moved = advanceGame(game, new Map(), 0.1, random).state;
     for (const [index, enemy] of moved.enemies.entries()) {
       expect(
@@ -255,7 +400,7 @@ describe("game simulation", () => {
       config,
     );
     expect(
-      restored.enemies.map(({ id, velocity, acceleration }) => ({ id, velocity, acceleration })),
+      restored.enemies.map(({ velocity, acceleration }) => ({ velocity, acceleration })),
     ).toEqual(config.enemies);
     expect(restored.activePlayers.get("one")?.position).toEqual(savedPosition);
     for (const { position } of restored.enemies) {
@@ -265,22 +410,13 @@ describe("game simulation", () => {
     }
   });
 
-  it("rejects invalid configured enemy velocities and duplicate ids", () => {
+  it("rejects invalid configured enemy velocities", () => {
     const players = [{ id: "one", health: 1, velocity: 150 }];
     for (const velocity of [-1, Infinity, NaN]) {
-      expect(() =>
-        createGame(players, random, { enemies: [{ id: "enemy", velocity }], mods: [] }),
-      ).toThrow("Invalid enemy configuration");
+      expect(() => createGame(players, random, { enemies: [{ velocity }], mods: [] })).toThrow(
+        "Invalid enemy configuration",
+      );
     }
-    expect(() =>
-      createGame(players, random, {
-        enemies: [
-          { id: "enemy", velocity: 1 },
-          { id: "enemy", velocity: 2 },
-        ],
-        mods: [],
-      }),
-    ).toThrow("Invalid enemy configuration");
   });
 
   it("preserves configured player acceleration through movement and restoration", () => {
@@ -304,7 +440,7 @@ describe("game simulation", () => {
     );
     expect(() =>
       createGame([player], random, {
-        enemies: [{ id: "bad", velocity: 1, acceleration: Infinity }],
+        enemies: [{ velocity: 1, acceleration: Infinity }],
         mods: [],
       }),
     ).toThrow("Invalid enemy configuration");

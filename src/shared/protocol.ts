@@ -139,6 +139,7 @@ const MatchFeedEntrySchema = z.discriminatedUnion("type", [
   z.object({ ...feedEntryFields, type: z.literal("player_cursed") }),
   z.object({ ...feedEntryFields, type: z.literal("player_eliminated") }),
   z.object({ ...feedEntryFields, type: z.literal("player_respawned") }),
+  z.object({ ...feedEntryFields, type: z.literal("enemy_spawned") }),
   z.object({
     id: feedEntryFields.id,
     type: z.literal("game_over"),

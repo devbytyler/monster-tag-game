@@ -1,10 +1,10 @@
-import { safeSpawn, type Position, type SpawnObstacle } from "./arena";
+import { safeSpawn, trySafeSpawn, type Position, type SpawnObstacle } from "./arena";
 import { addCharacterMod, isStatLocked } from "./character";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
+import { every, type Every } from "./every";
 import { ish, sampleIsh, type Ish } from "./ish";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
-import { repeat } from "./repeat";
 import {
   advancePlayer,
   PLAYER_ACCELERATION,
@@ -18,11 +18,21 @@ export interface GameState {
   health: ReadonlyMap<string, number>;
   enemies: readonly Enemy[];
   arenaMods: readonly ArenaMod[];
+  enemySchedules: readonly EnemySchedule[];
+  nextEnemyId: number;
   curse: CurseState;
   multiplayer: boolean;
 }
 
 export type GameEvent =
+  | {
+      type: "enemy_spawned";
+      id: string;
+    }
+  | {
+      type: "enemy_spawn_blocked";
+      schedule: number;
+    }
   | {
       type: "pickup_collected";
       collector: "player" | "enemy";
@@ -41,17 +51,23 @@ type GamePlayer = {
   acceleration?: number;
 };
 
+type EnemyDefinition = {
+  velocity: number | Ish;
+  acceleration?: number | Ish;
+};
+type EnemySchedule = {
+  readonly definition: EnemyDefinition;
+  readonly interval: number | Ish;
+  readonly remaining: number;
+};
+
 export interface GameConfig {
-  enemies: Iterable<{ id: string; velocity: number | Ish; acceleration?: number | Ish }>;
+  enemies: Iterable<EnemyDefinition | Every<EnemyDefinition>>;
   mods: readonly Mod[];
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: repeat(5, (i) => ({
-    id: `enemy-${i + 1}`,
-    velocity: ish(50),
-    acceleration: ish(2.5),
-  })),
+  enemies: [every(ish(20), { velocity: ish(50), acceleration: 2.5 })],
   mods: [
     { name: "haste", stat: "velocity", amount: 50, time: 10 },
     { name: "haste", stat: "velocity", amount: 50, time: 10 },
@@ -67,48 +83,69 @@ const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 const NO_EVENTS: readonly GameEvent[] = [];
 const NO_IMPACTS: readonly EnemyImpact[] = [];
 
+function validateEnemy({
+  velocity: velocityConfig,
+  acceleration: accelerationConfig = 10,
+}: EnemyDefinition) {
+  const minVelocity =
+    typeof velocityConfig === "number"
+      ? velocityConfig
+      : ish(velocityConfig.value, velocityConfig.spread).value - velocityConfig.spread;
+  const minAcceleration =
+    typeof accelerationConfig === "number"
+      ? accelerationConfig
+      : ish(accelerationConfig.value, accelerationConfig.spread).value - accelerationConfig.spread;
+  if (
+    !Number.isFinite(minVelocity) ||
+    minVelocity < 0 ||
+    !Number.isFinite(minAcceleration) ||
+    minAcceleration < 0
+  ) {
+    throw new Error("Invalid enemy configuration.");
+  }
+}
+
+function spawnEnemy(
+  { velocity: velocityConfig, acceleration: accelerationConfig = 10 }: EnemyDefinition,
+  id: string,
+  position: Position,
+  random: () => number,
+): Enemy {
+  const velocity = sampleIsh(velocityConfig, random);
+  const acceleration = sampleIsh(accelerationConfig, random);
+  return {
+    id,
+    velocity,
+    acceleration,
+    position,
+    mods: [],
+  };
+}
+
 function initialEnemies(
   definitions: GameConfig["enemies"],
   occupied: SpawnObstacle[],
   random: () => number,
-): Enemy[] {
-  const ids = new Set<string>();
-  return Array.from(
-    definitions,
-    ({ id, velocity: velocityConfig, acceleration: accelerationConfig = 10 }) => {
-      const minVelocity =
-        typeof velocityConfig === "number"
-          ? velocityConfig
-          : ish(velocityConfig.value, velocityConfig.spread).value - velocityConfig.spread;
-      const minAcceleration =
-        typeof accelerationConfig === "number"
-          ? accelerationConfig
-          : ish(accelerationConfig.value, accelerationConfig.spread).value -
-            accelerationConfig.spread;
-      if (
-        !id ||
-        ids.has(id) ||
-        !Number.isFinite(minVelocity) ||
-        minVelocity < 0 ||
-        !Number.isFinite(minAcceleration) ||
-        minAcceleration < 0
-      ) {
-        throw new Error(`Invalid enemy configuration for ${id}.`);
-      }
-      ids.add(id);
+): { enemies: Enemy[]; enemySchedules: EnemySchedule[]; nextEnemyId: number } {
+  const enemies: Enemy[] = [];
+  const enemySchedules: EnemySchedule[] = [];
+  for (const entry of definitions) {
+    if ("kind" in entry) {
+      const { interval, value } = every(entry.interval, entry.value);
+      validateEnemy(value);
+      enemySchedules.push({
+        definition: value,
+        interval,
+        remaining: sampleIsh(interval, random),
+      });
+    } else {
+      validateEnemy(entry);
       const position = safeSpawn(ENEMY_RADIUS, occupied, random);
       occupied.push({ position, radius: ENEMY_RADIUS });
-      const velocity = sampleIsh(velocityConfig, random);
-      const acceleration = sampleIsh(accelerationConfig, random);
-      return {
-        id,
-        velocity,
-        acceleration,
-        position,
-        mods: [],
-      };
-    },
-  );
+      enemies.push(spawnEnemy(entry, `enemy-${enemies.length + 1}`, position, random));
+    }
+  }
+  return { enemies, enemySchedules, nextEnemyId: enemies.length + 1 };
 }
 
 function randomPlayerId(ids: readonly string[], random: () => number): string | null {
@@ -149,7 +186,7 @@ export function createGame(
   return {
     activePlayers,
     health,
-    enemies: initialEnemies(config.enemies, occupied, random),
+    ...initialEnemies(config.enemies, occupied, random),
     arenaMods: createArenaMods(config.mods, random),
     curse: { cursedPlayerId, immunity: new Map() },
     multiplayer: players.length > 1,
@@ -193,7 +230,7 @@ export function restoreGame(
   return {
     activePlayers,
     health,
-    enemies: initialEnemies(config.enemies, occupied, random),
+    ...initialEnemies(config.enemies, occupied, random),
     arenaMods: createArenaMods(config.mods, random),
     curse: {
       cursedPlayerId:
@@ -252,6 +289,9 @@ export function advanceGame(
   events: readonly GameEvent[];
   impacts: readonly EnemyImpact[];
 } {
+  if (state.enemySchedules.length > 0 && (!Number.isFinite(dt) || dt < 0)) {
+    throw new Error("Invalid elapsed time for enemy schedules.");
+  }
   const activePlayers = new Map(state.activePlayers);
   const health = new Map(state.health);
   let changed = false;
@@ -410,12 +450,48 @@ export function advanceGame(
     if (curse.cursedPlayerId)
       (events ??= []).push({ type: "player_cursed", id: curse.cursedPlayerId });
   }
+  let enemySchedules = state.enemySchedules;
+  let nextEnemyId = state.nextEnemyId;
+  if (enemySchedules.length > 0 && !gameOutcome({ ...state, activePlayers })) {
+    const occupied: SpawnObstacle[] = [
+      ...Array.from(activePlayers.values(), ({ position }) => ({
+        position,
+        radius: PLAYER_RADIUS,
+      })),
+      ...enemies.map(({ position }) => ({ position, radius: ENEMY_RADIUS })),
+    ];
+    enemySchedules = enemySchedules.map((schedule, index) => {
+      let remaining = schedule.remaining - dt;
+      while (remaining <= 1e-9) {
+        const position = trySafeSpawn(ENEMY_RADIUS, occupied, random);
+        if (!position) {
+          (events ??= []).push({
+            type: "enemy_spawn_blocked",
+            schedule: index + 1,
+          });
+          remaining = sampleIsh(schedule.interval, random);
+          break;
+        }
+        if (nextEnemyId >= Number.MAX_SAFE_INTEGER)
+          throw new Error("Enemy spawn ID limit exceeded.");
+        const id = `enemy-${nextEnemyId++}`;
+        occupied.push({ position, radius: ENEMY_RADIUS });
+        enemies = [...enemies, spawnEnemy(schedule.definition, id, position, random)];
+        (events ??= []).push({ type: "enemy_spawned", id });
+        remaining += sampleIsh(schedule.interval, random);
+        changed = true;
+      }
+      return { ...schedule, remaining };
+    });
+  }
   return {
     state: {
       ...state,
       activePlayers,
       health,
       enemies,
+      enemySchedules,
+      nextEnemyId,
       arenaMods: arenaMods ?? state.arenaMods,
       curse,
     },

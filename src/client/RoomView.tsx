@@ -47,6 +47,8 @@ function formatMatchEvent(entry: MatchFeedEntry): string {
       return `${entry.name} is eliminated`;
     case "player_respawned":
       return `${entry.name} respawned`;
+    case "enemy_spawned":
+      return `${entry.name} spawned`;
     case "game_over":
       return entry.winner ? `${entry.winner} wins!` : "Game over.";
   }

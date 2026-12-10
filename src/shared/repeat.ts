@@ -2,7 +2,7 @@
  * Lazily defines a fixed number of values. Each iteration starts again at index zero.
  *
  * @example
- * const enemies = repeat(5, (i) => ({ id: `enemy-${i + 1}` }));
+ * const enemies = repeat(5, () => ({ velocity: 50 }));
  * Array.from(enemies); // Five distinct enemy definitions.
  */
 export function repeat<T>(count: number, create: (index: number) => T): Iterable<T> {

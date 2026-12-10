@@ -375,6 +375,10 @@ describe("room WebSocket integration", () => {
       alice.next((m) => m.type === "match_live"),
       blake.next((m) => m.type === "match_live"),
     ]);
+    const aliceIndex = spawn.players.findIndex((player) => player.id === "alice");
+    const alicePosition = spawn.players[aliceIndex]?.position;
+    if (!alicePosition) throw new Error("Missing Alice's spawn position");
+    alice.send({ type: "move", x: alicePosition.x < 320 ? 1 : -1, y: 0 });
     let before = { ...spawn, matchElapsedMs: 0, matchTick: 0 };
     let delta = await alice.next((m) => m.type === "d" || preparing(m));
     while (delta.type === "room_state") {
@@ -384,11 +388,9 @@ describe("room WebSocket integration", () => {
       delta = await alice.next((m) => m.type === "d" || preparing(m));
     }
     if (delta.type !== "d") throw new Error("Missing movement frame");
-    expect(delta.p).toBeUndefined();
-    expect(delta.e?.length).toBeGreaterThan(0);
+    expect(delta.p?.some(([index]) => index === aliceIndex)).toBe(true);
     const state = applyRoomDelta(before, delta);
-    expect(state?.players.map((p) => p.position)).toEqual(before.players.map((p) => p.position));
-    expect(state?.enemies[0].position).not.toEqual(before.enemies[0].position);
+    expect(state?.players[aliceIndex].position).not.toEqual(before.players[aliceIndex].position);
     alice.send({ type: "resync" });
     const resynced = await alice.next(preparing);
     expect(resynced).toMatchObject({
