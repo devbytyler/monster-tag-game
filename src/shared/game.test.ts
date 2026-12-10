@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ENEMY_RADIUS } from "./enemy";
 import {
   advanceGame,
@@ -12,6 +12,7 @@ import {
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS } from "./arena";
 import { advancePlayer, PLAYER_RADIUS } from "./player";
 import { ish, sampleIsh } from "./ish";
+import { repeat } from "./repeat";
 
 const random = () => 0;
 
@@ -36,6 +37,55 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("generates repeat entries only as they are requested", () => {
+    const define = vi.fn((index: number) => index);
+    const entries = repeat(3, define);
+    const first = entries[Symbol.iterator]();
+    expect(define).not.toHaveBeenCalled();
+    expect(first.next().value).toBe(0);
+    expect(define).toHaveBeenCalledTimes(1);
+    expect(Array.from(entries)).toEqual([0, 1, 2]);
+    expect(first.next().value).toBe(1);
+  });
+
+  it("lazily defines enemies and reuses the definition for previews, matches, and restoration", () => {
+    const define = vi.fn((index: number) => ({
+      id: `enemy-${index + 1}`,
+      velocity: ish(50),
+      acceleration: ish(2.5),
+    }));
+    const enemies = repeat(5, define);
+    const config = { enemies, mods: [] };
+    const player = { id: "one", health: 1, velocity: 150 };
+    expect(define).not.toHaveBeenCalled();
+
+    const previewIds = Array.from(enemies, ({ id }) => id);
+    expect(previewIds).toEqual(["enemy-1", "enemy-2", "enemy-3", "enemy-4", "enemy-5"]);
+    expect(define).toHaveBeenCalledTimes(5);
+
+    const game = createGame([player], random, config);
+    const rematch = createGame([player], random, config);
+    const restored = restoreGame(
+      [{ ...player, position: { x: 100, y: 100 }, isCursed: true }],
+      false,
+      random,
+      config,
+    );
+    for (const state of [game, rematch, restored]) {
+      expect(state.enemies.map(({ id }) => id)).toEqual(previewIds);
+      expect(
+        state.enemies.every(
+          ({ velocity, acceleration }) => velocity === 45 && acceleration === 2.25,
+        ),
+      ).toBe(true);
+    }
+    expect(define).toHaveBeenCalledTimes(20);
+    expect(Array.from(repeat(0, define))).toEqual([]);
+    for (const count of [-1, 1.5, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => repeat(count, define)).toThrow("Repeat count");
+    }
+  });
+
   it("uses injected randomness for deterministic initial state", () => {
     const players = [
       { id: "one", health: 1, velocity: 150 },

@@ -4,6 +4,7 @@ import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { ish, sampleIsh, type Ish } from "./ish";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
+import { repeat } from "./repeat";
 import {
   advancePlayer,
   PLAYER_ACCELERATION,
@@ -41,18 +42,16 @@ type GamePlayer = {
 };
 
 export interface GameConfig {
-  enemies: readonly { id: string; velocity: number | Ish; acceleration?: number | Ish }[];
+  enemies: Iterable<{ id: string; velocity: number | Ish; acceleration?: number | Ish }>;
   mods: readonly Mod[];
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: [
-    { id: "enemy-1", velocity: ish(50), acceleration: ish(2.5) },
-    { id: "enemy-2", velocity: ish(50), acceleration: ish(2.5) },
-    { id: "enemy-3", velocity: ish(50), acceleration: ish(2.5) },
-    { id: "enemy-4", velocity: ish(50), acceleration: ish(2.5) },
-    { id: "enemy-5", velocity: ish(50), acceleration: ish(2.5) },
-  ],
+  enemies: repeat(5, (i) => ({
+    id: `enemy-${i + 1}`,
+    velocity: ish(50),
+    acceleration: ish(2.5),
+  })),
   mods: [
     { name: "haste", stat: "velocity", amount: 50, time: 10 },
     { name: "haste", stat: "velocity", amount: 50, time: 10 },
@@ -74,7 +73,8 @@ function initialEnemies(
   random: () => number,
 ): Enemy[] {
   const ids = new Set<string>();
-  return definitions.map(
+  return Array.from(
+    definitions,
     ({ id, velocity: velocityConfig, acceleration: accelerationConfig = 10 }) => {
       const minVelocity =
         typeof velocityConfig === "number"

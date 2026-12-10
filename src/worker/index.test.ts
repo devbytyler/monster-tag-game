@@ -358,7 +358,7 @@ describe("worker", () => {
         matchTick: 0,
         connections: 2,
         arenaMods: createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0),
-        enemies: DEFAULT_GAME_CONFIG.enemies.map(({ id }) => ({
+        enemies: Array.from(DEFAULT_GAME_CONFIG.enemies, ({ id }) => ({
           id,
           velocity: 45,
           acceleration: 2.25,

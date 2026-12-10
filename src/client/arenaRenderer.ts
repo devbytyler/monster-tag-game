@@ -187,7 +187,7 @@ export async function createArenaRenderer(useGolem: boolean) {
   stage.addChild(pickups.container, players.container, enemies.container, impacts);
 
   const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5);
-  const enemyLayout = DEFAULT_GAME_CONFIG.enemies.map(({ id }) => ({
+  const enemyLayout = Array.from(DEFAULT_GAME_CONFIG.enemies, ({ id }) => ({
     id,
     position: { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 },
   }));
