@@ -1,5 +1,5 @@
 import type { Position } from "./arena";
-import type { ActiveMod, Mod, ModStat } from "./mod";
+import { modStat, type ActiveMod, type Mod, type ModStat } from "./mod";
 
 export interface CharacterStats {
   velocity: number;
@@ -35,29 +35,37 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
       mods.push({ ...mod, time });
       continue;
     }
-    if (mod.amount === null) continue;
-    updated = addToStat(updated, mod.stat, -mod.amount);
+    const stat = modStat(mod);
+    const amount = mod[stat];
+    if (amount === null) continue;
+    if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
+    updated = addToStat(updated, stat, -amount);
   }
   return { ...updated, mods };
 }
 
 export function addCharacterMod<T extends Character>(character: T, mod: Mod): T {
-  const value = character[mod.stat];
+  const stat = modStat(mod);
+  const amount = mod[stat];
+  if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
+  const value = character[stat];
   if (value === undefined) return character;
-  const updated = mod.amount === null ? character : addToStat(character, mod.stat, mod.amount);
+  const updated = amount === null ? character : addToStat(character, stat, amount);
   if (mod.time === null) return updated;
   const existing = character.mods.find((active) => active.name === mod.name);
   if (!existing) return { ...updated, mods: [...character.mods, { ...mod }] };
-  if (existing.stat !== mod.stat || (existing.amount === null) !== (mod.amount === null)) {
+  const existingStat = modStat(existing);
+  const existingAmount = existing[existingStat];
+  if (existingStat !== stat || (existingAmount === null) !== (amount === null)) {
     throw new Error(`Conflicting mod name ${mod.name}.`);
   }
   const time = existing.time + mod.time;
-  const amount =
-    existing.amount === null || mod.amount === null ? null : existing.amount + mod.amount;
-  if (!Number.isFinite(time) || (amount !== null && !Number.isFinite(amount))) {
+  if (existingAmount === undefined) throw new Error(`Mod ${existing.name} is missing ${stat}.`);
+  const mergedAmount = existingAmount === null || amount === null ? null : existingAmount + amount;
+  if (!Number.isFinite(time) || (mergedAmount !== null && !Number.isFinite(mergedAmount))) {
     throw new Error(`Mod ${mod.name} exceeded numeric limits.`);
   }
-  const merged: ActiveMod = { name: mod.name, stat: mod.stat, amount, time };
+  const merged = { ...existing, [stat]: mergedAmount, time };
   return {
     ...updated,
     mods: character.mods.map((active) => (active === existing ? merged : active)),
@@ -65,7 +73,7 @@ export function addCharacterMod<T extends Character>(character: T, mod: Mod): T 
 }
 
 export function isStatLocked(character: Character, stat: ModStat): boolean {
-  return character.mods.some((mod) => mod.stat === stat && mod.amount === null);
+  return character.mods.some((mod) => mod[stat] === null);
 }
 
 export function advanceCharacterMotion<T extends Character>(
@@ -81,7 +89,7 @@ export function advanceCharacterMotion<T extends Character>(
     let velocityLocked = false;
     for (const mod of updated.mods) {
       duration = Math.min(duration, mod.time);
-      if (mod.stat === "velocity" && mod.amount === null) velocityLocked = true;
+      if (mod.velocity === null) velocityLocked = true;
     }
     let traveled = 0;
     if (distance < maxDistance && updated.velocity > 0) {

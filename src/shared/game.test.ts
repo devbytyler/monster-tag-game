@@ -88,7 +88,7 @@ describe("game simulation", () => {
   });
 
   it("spawns timed mods at tick deadlines, catches up, and never reuses IDs", () => {
-    const life = { name: "life", stat: "health" as const, amount: 1, time: null };
+    const life = { name: "life", health: 1, time: null };
     const config = { enemies: [], mods: [life, every(3, life)] };
     const player = { id: "one", health: 1, velocity: 0 };
     const initial = createGame([player], () => 0.5, config);
@@ -123,8 +123,8 @@ describe("game simulation", () => {
 
   it("resamples scheduled mods on each spawn and after restoration", () => {
     const choices = sample([
-      { name: "life", stat: "health", amount: 1, time: null },
-      { name: "haste", stat: "velocity", amount: 50, time: 10 },
+      { name: "life", health: 1, time: null },
+      { name: "haste", velocity: 50, time: 10 },
     ]);
     const config = { enemies: [], mods: [choices, every(3, choices)] };
     const player = { id: "one", health: 1, velocity: 0 };
@@ -168,7 +168,7 @@ describe("game simulation", () => {
   });
 
   it("resamples ish mod intervals, stops after game over, and validates schedules", () => {
-    const life = { name: "life", stat: "health" as const, amount: 1, time: null };
+    const life = { name: "life", health: 1, time: null };
     const config = { enemies: [], mods: [every(ish(10), life)] };
     const game = createGame([{ id: "one", health: 1, velocity: 0 }], () => 0, config);
     expect(game.modSchedules[0].remaining).toBe(9);
@@ -181,7 +181,7 @@ describe("game simulation", () => {
     expect(() =>
       createGame([{ id: "one", health: 1, velocity: 0 }], random, {
         enemies: [],
-        mods: [life, every(3, { ...life, stat: "velocity" })],
+        mods: [life, every(3, { name: "life", velocity: 1, time: 10 })],
       }),
     ).toThrow("Invalid mod at index 1");
   });
@@ -393,14 +393,10 @@ describe("game simulation", () => {
   it("lazily defines mixed mods for previews, matches, and restoration", () => {
     const define = vi.fn(() => ({
       name: "haste",
-      stat: "velocity" as const,
-      amount: 50,
+      velocity: 50,
       time: 10,
     }));
-    const mods = [
-      repeat(2, define),
-      { name: "life", stat: "health" as const, amount: 1, time: null },
-    ];
+    const mods = [repeat(2, define), { name: "life", health: 1, time: null }];
     const config = { enemies: [], mods };
     const player = { id: "one", health: 1, velocity: 150 };
     expect(define).not.toHaveBeenCalled();
@@ -441,8 +437,8 @@ describe("game simulation", () => {
         acceleration: ish(2.5),
       })),
       mods: [
-        repeat(2, () => ({ name: "haste", stat: "velocity" as const, amount: 50, time: 10 })),
-        every(3, { name: "life", stat: "health" as const, amount: 1, time: null }),
+        repeat(2, () => ({ name: "haste", velocity: 50, time: 10 })),
+        every(3, { name: "life", health: 1, time: null }),
       ],
     };
     const game = createGame(players, seeded(), config);
@@ -533,19 +529,17 @@ describe("game simulation", () => {
 
   it("accepts a match-specific array of different mods", () => {
     const mods = [
-      { name: "haste", stat: "velocity" as const, amount: 10, time: 10 },
-      { name: "haste", stat: "velocity" as const, amount: 11, time: 20 },
-      { name: "life", stat: "health" as const, amount: 1, time: null },
-      { name: "life", stat: "health" as const, amount: 1, time: 10 },
+      { name: "haste", velocity: 10, time: 10 },
+      { name: "haste", velocity: 11, time: 20 },
+      { name: "life", health: 1, time: null },
+      { name: "life", health: 1, time: 10 },
     ];
     const game = createGame([{ id: "one", health: 1, velocity: 150 }], random, {
       enemies: [],
       mods,
     });
 
-    expect(
-      game.arenaMods.map(({ name, stat, amount, time }) => ({ name, stat, amount, time })),
-    ).toEqual(mods);
+    expect(game.arenaMods.map(({ id: _id, position: _position, ...mod }) => mod)).toEqual(mods);
   });
 
   it("collects drag and haste as independent mods and restores velocity as each expires", () => {
@@ -553,8 +547,7 @@ describe("game simulation", () => {
     const pickup = (id: string, name: string, amount: number, time: number) => ({
       id,
       name,
-      stat: "velocity" as const,
-      amount,
+      velocity: amount,
       time,
       position: { x: 100, y: 100 },
     });
@@ -658,8 +651,7 @@ describe("game simulation", () => {
       id: "pickup",
       position: { x: 100, y: 100 },
       name: "haste",
-      stat: "velocity" as const,
-      amount: 50,
+      velocity: 50,
       time: 10,
     };
     const collected = advanceGame({ ...initial, arenaMods: [mod] }, new Map(), 0, random);
@@ -670,7 +662,7 @@ describe("game simulation", () => {
     ]);
     expect(collected.state.arenaMods).toEqual([]);
     expect(collected.state.activePlayers.get("one")?.mods).toEqual([
-      { name: "haste", stat: "velocity", amount: 50, time: 10 },
+      { name: "haste", velocity: 50, time: 10 },
     ]);
     expect(collected.state.activePlayers.get("two")?.mods).toEqual([]);
     expect(initial.activePlayers.get("one")?.mods).toEqual([]);
@@ -698,7 +690,7 @@ describe("game simulation", () => {
           {
             ...player,
             velocity: 80,
-            mods: [{ name: "haste", stat: "velocity" as const, amount: 50, time: 0.5 }],
+            mods: [{ name: "haste", velocity: 50, time: 0.5 }],
           },
         ],
       ]),
@@ -714,8 +706,7 @@ describe("game simulation", () => {
       id: "pickup",
       position: { x: 118, y: 100 },
       name: "haste",
-      stat: "velocity" as const,
-      amount: 50,
+      velocity: 50,
       time: 10,
     };
     const state = {
@@ -737,9 +728,7 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "enemy", id: "enemy-1", pickup: "haste" },
     ]);
     expect(collected.state.enemies[0].position).toEqual({ x: 108, y: 100 });
-    expect(collected.state.enemies[0].mods).toEqual([
-      { name: "haste", stat: "velocity", amount: 50, time: 10 },
-    ]);
+    expect(collected.state.enemies[0].mods).toEqual([{ name: "haste", velocity: 50, time: 10 }]);
     expect(collected.state.arenaMods).toEqual([]);
     expect(state.enemies[0].mods).toEqual([]);
     const boosted = advanceGame(collected.state, new Map(), 1, random);
@@ -789,8 +778,7 @@ describe("game simulation", () => {
           id: "pickup",
           position: { x: 108, y: 100 },
           name: "haste",
-          stat: "velocity" as const,
-          amount: 50,
+          velocity: 50,
           time: 10,
         },
       ],
@@ -819,13 +807,12 @@ describe("game simulation", () => {
         {
           id: "untouched",
           name: "life",
-          stat: "health",
-          amount: 1,
+          health: 1,
           time: null,
           position: { x: 80, y: 100 },
         },
-        { id: "damage", name: "damage", stat: "health", amount: -1, time: null, position },
-        { id: "life", name: "life", stat: "health", amount: 1, time: null, position },
+        { id: "damage", name: "damage", health: -1, time: null, position },
+        { id: "life", name: "life", health: 1, time: null, position },
       ],
     };
     const result = advanceGame(initial, new Map(), TICK_SECONDS, random);
@@ -850,8 +837,7 @@ describe("game simulation", () => {
       id: "health",
       position: { x: 100, y: 100 },
       name: "life",
-      stat: "health" as const,
-      amount: 1 as const,
+      health: 1 as const,
       time: null,
     };
     const collected = advanceGame({ ...initial, arenaMods: [health] }, new Map(), 0, random);
@@ -922,16 +908,14 @@ describe("game simulation", () => {
           id: "health",
           position: { x: 300, y: 300 },
           name: "life",
-          stat: "health" as const,
-          amount: 1 as const,
+          health: 1 as const,
           time: null,
         },
         {
           id: "shield",
           position: { x: 300, y: 300 },
           name: "shield",
-          stat: "health" as const,
-          amount: null,
+          health: null,
           time: 10,
         },
       ],
@@ -945,8 +929,8 @@ describe("game simulation", () => {
 
   it("stacks shields, ignores hits, and keeps collected lives after protection expires", () => {
     const initial = playersAt([["one", 100, 100]]);
-    const shield = { name: "shield", stat: "health" as const, amount: null, time: 10 };
-    const life = { name: "life", stat: "health" as const, amount: 1, time: null };
+    const shield = { name: "shield", health: null, time: 10 };
+    const life = { name: "life", health: 1, time: null };
     const pickups = [
       { ...shield, id: "shield-1", position: { x: 100, y: 100 } },
       { ...shield, id: "shield-2", position: { x: 100, y: 100 } },
@@ -993,8 +977,7 @@ describe("game simulation", () => {
           id: "temporary-health",
           position: { x: 100, y: 100 },
           name: "life",
-          stat: "health" as const,
-          amount: 1,
+          health: 1,
           time: 10,
         },
       ],
@@ -1028,10 +1011,7 @@ describe("game simulation", () => {
           id === "one"
             ? {
                 ...player,
-                mods: [
-                  ...player.mods,
-                  { name: "shield", stat: "health" as const, amount: null, time: 20 },
-                ],
+                mods: [...player.mods, { name: "shield", health: null, time: 20 }],
               }
             : player,
         ]),
@@ -1071,8 +1051,7 @@ describe("game simulation", () => {
             id: "harm",
             position: { x: 100, y: 100 },
             name: "harm",
-            stat: "health",
-            amount: -1,
+            health: -1,
             time: null,
           },
         ],
@@ -1099,8 +1078,7 @@ describe("game simulation", () => {
           id: "health",
           position: { x: 100, y: 100 },
           name: "life",
-          stat: "health" as const,
-          amount: 1,
+          health: 1,
           time: 10,
         },
       ],

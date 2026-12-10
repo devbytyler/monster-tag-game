@@ -59,7 +59,7 @@ describe("enemies", () => {
     const boosted = {
       ...enemy,
       velocity: enemy.velocity + 70,
-      mods: [{ name: "haste", stat: "velocity" as const, amount: 50, time: 0.5 }],
+      mods: [{ name: "haste", velocity: 50, time: 0.5 }],
     };
     const result = advanceEnemies(
       [boosted],

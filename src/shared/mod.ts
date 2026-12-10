@@ -5,22 +5,36 @@ import { choiceOptions, resolveChoice, type Choice } from "./sample";
 
 export const MOD_RADIUS = 9;
 
-export const MOD_STATS = [
+const MOD_STATS = [
   "velocity",
   "acceleration",
   "health",
 ] as const satisfies readonly (keyof CharacterStats)[];
 export type ModStat = (typeof MOD_STATS)[number];
-export type Mod = { name: string; stat: ModStat } & (
-  | { amount: number; time: number | null }
-  | { amount: null; time: number }
-);
+type ModEffect = {
+  [S in ModStat]:
+    | (Record<S, number> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number | null })
+    | (Record<S, null> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number });
+}[ModStat];
+export type Mod = { name: string } & ModEffect;
 export type ActiveMod = Mod & { time: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
 export type ModChoice = Choice<Mod>;
 type ModEntry = ModChoice | Every<ModChoice>;
 export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
+
+/**
+ * Returns the stat affected by a mod.
+ *
+ * @example
+ * modStat({ name: "haste", velocity: 50, time: 10 }); // "velocity"
+ */
+export function modStat(mod: Mod): ModStat {
+  const stat = MOD_STATS.find((key) => Object.prototype.hasOwnProperty.call(mod, key));
+  if (!stat) throw new Error(`Mod ${mod.name} has no stat.`);
+  return stat;
+}
 
 /**
  * Validates and separates immediate and scheduled pickup definitions.
@@ -50,19 +64,25 @@ export function prepareModDefinitions(entries: ModDefinitions): {
       "kind" in entry && entry.kind === "every" ? every(entry.interval, entry.value) : null;
     const choice = "kind" in entry && entry.kind === "every" ? entry.value : entry;
     for (const mod of choiceOptions(choice)) {
+      const stats = MOD_STATS.filter((stat) => Object.prototype.hasOwnProperty.call(mod, stat));
+      const stat = stats[0];
+      const amount = stat === undefined ? undefined : mod[stat];
       const definition = definitions.get(mod.name);
       if (
         !mod.name.trim() ||
-        !MOD_STATS.some((stat) => stat === mod.stat) ||
-        (mod.amount !== null && !Number.isFinite(mod.amount)) ||
+        Object.keys(mod).some(
+          (key) => key !== "name" && key !== "time" && !MOD_STATS.some((stat) => stat === key),
+        ) ||
+        stats.length !== 1 ||
+        (amount !== null && (typeof amount !== "number" || !Number.isFinite(amount))) ||
         (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
-        (mod.amount === null && mod.time === null) ||
+        (amount === null && mod.time === null) ||
         (definition !== undefined &&
-          (definition.stat !== mod.stat || definition.locked !== (mod.amount === null)))
+          (definition.stat !== stat || definition.locked !== (amount === null)))
       ) {
         throw new Error(`Invalid mod at index ${index}.`);
       }
-      definitions.set(mod.name, { stat: mod.stat, locked: mod.amount === null });
+      definitions.set(mod.name, { stat, locked: amount === null });
       all.push(mod);
     }
     if (rule) scheduled.push(rule);

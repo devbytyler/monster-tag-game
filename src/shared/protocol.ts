@@ -1,23 +1,35 @@
 import { z } from "zod";
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
-import { MOD_RADIUS, MOD_STATS } from "./mod";
+import { MOD_RADIUS } from "./mod";
 import { PLAYER_RADIUS } from "./player";
 
 const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
-const NumericModSchema = z.object({
+const NumericModSchema = z.strictObject({
   name: ModNameSchema,
-  stat: z.enum(MOD_STATS),
-  amount: z.number().finite(),
+  velocity: z.never().optional(),
+  acceleration: z.never().optional(),
+  health: z.never().optional(),
   time: z.number().finite().positive().nullable(),
 });
 const LockModSchema = NumericModSchema.extend({
-  amount: z.null(),
   time: z.number().finite().positive(),
 });
+const numericMods = [
+  NumericModSchema.extend({ velocity: z.number().finite() }),
+  NumericModSchema.extend({ acceleration: z.number().finite() }),
+  NumericModSchema.extend({ health: z.number().finite() }),
+] as const;
+const lockMods = [
+  LockModSchema.extend({ velocity: z.null() }),
+  LockModSchema.extend({ acceleration: z.null() }),
+  LockModSchema.extend({ health: z.null() }),
+] as const;
 const ActiveModSchema = z.union([
-  NumericModSchema.extend({ time: z.number().finite().positive() }),
-  LockModSchema,
+  numericMods[0].extend({ time: z.number().finite().positive() }),
+  numericMods[1].extend({ time: z.number().finite().positive() }),
+  numericMods[2].extend({ time: z.number().finite().positive() }),
+  ...lockMods,
 ]);
 const arenaFields = {
   id: z.string().min(1),
@@ -33,8 +45,12 @@ const arenaFields = {
   }),
 };
 const ArenaModSchema = z.union([
-  NumericModSchema.extend(arenaFields),
-  LockModSchema.extend(arenaFields),
+  numericMods[0].extend(arenaFields),
+  numericMods[1].extend(arenaFields),
+  numericMods[2].extend(arenaFields),
+  lockMods[0].extend(arenaFields),
+  lockMods[1].extend(arenaFields),
+  lockMods[2].extend(arenaFields),
 ]);
 
 export const PlayerNameSchema = z

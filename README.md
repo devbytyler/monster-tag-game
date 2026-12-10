@@ -52,7 +52,7 @@ The arena view scales down to fit the browser without changing the playfield's p
 The clock at the top of the sidebar shows your time survived as minutes, seconds, and milliseconds (for example, `1:02.345`). It keeps counting through respawns, freezes when you are eliminated or the match ends, and resets on rematch.
 Each player and enemy has a server-controlled `velocity` in arena pixels per second, initially 150 for players and 45 to 55 for each default enemy. Their `acceleration` is the percentage by which speed grows per second while moving: 0% for players and 2.5% for default enemies. Enemy stats are sampled independently when they spawn. Growth compounds over time; gained speed remains when movement stops or a player respawns. Movement speed is floored at zero. A temporary velocity boost contributes to acceleration while active, and its original amount is removed when it expires. Acceleration values must be finite and nonnegative; acceleration mods add or subtract percentage points.
 One randomly chosen life, shield, drag, or haste pickup spawns approximately every three seconds, including the first. Haste grants players or monsters +50 velocity for 10 seconds; drag subtracts 50 for 10 seconds. Haste and drag have independent timers. Velocity can fall below zero, so excess drag still offsets boosts until it expires; characters never move backwards as a result. Life permanently adds one health for the current game; shield prevents monster hits for 10 seconds, without blocking life pickups. Monsters consume health pickups without an effect and do not seek them out.
-Matches can supply a config to `createGame(players, random, config)` with an `enemies` iterable (each enemy has a `velocity` and optional `name` and `acceleration`) and a `mods` iterable. Enemy names default to `enemy`, may be shared, and cannot be blank; the message board uses them for spawn and pickup announcements. Each mod has a `name`, a target `stat` (`velocity`, `acceleration`, or `health`), an `amount`, and a `time` in seconds. The message board uses that name for pickup announcements. A numeric amount adds to the stat (negative values subtract); `time: null` applies the change permanently without tracking an active mod. Temporary mods with the same name merge: their remaining times and numeric amounts add. An `amount: null` locks the stat against gameplay changes until the mod expires; lock durations stack without an amount. Permanent locks are not supported. Mod applications and expirations bypass locks, so a life pickup works under a shield, but a temporary health mod expiring to zero still eliminates the player. A mod name must consistently target the same stat and use either numeric amounts or a lock. A character without the target stat consumes the pickup without an effect. Pickup appearance is configured separately in the client.
+Matches can supply a config to `createGame(players, random, config)` with an `enemies` iterable (each enemy has a `velocity` and optional `name` and `acceleration`) and a `mods` iterable. Enemy names default to `enemy`, may be shared, and cannot be blank; the message board uses them for spawn and pickup announcements. Each mod has a `name`, exactly one stat property (`velocity`, `acceleration`, or `health`), and a `time` in seconds. The message board uses that name for pickup announcements. A numeric value adds to the stat (negative values subtract); setting or scaling stats is not supported. `time: null` applies the change permanently without tracking an active mod. Temporary mods with the same name merge: their remaining times and numeric values add. A `null` stat value locks that stat against gameplay changes until the mod expires; lock durations stack. Permanent locks are not supported. Mod applications and expirations bypass locks, so a life pickup works under a shield, but a temporary health mod expiring to zero still eliminates the player. A mod name must consistently target the same stat and use either numeric values or a lock. A character without the target stat consumes the pickup without an effect. Pickup appearance is configured separately in the client.
 Enemy velocity and acceleration can instead use `ish(value, spread)` from `src/shared/ish.ts`. The spread defaults to 10% of the absolute value, so `ish(50)` samples uniformly from 45 inclusive to 55 exclusive; `ish(2.5)` samples from 2.25% inclusive to 2.75% exclusive. A zero spread returns the exact value. The entire range must satisfy the stat's limits. Sampling uses the injected random source when enemies are created, not on each tick; restored games resample enemies.
 For enemies that spawn immediately, use `repeat()` from `src/shared/repeat.ts`:
 
@@ -70,8 +70,8 @@ Mods can mix individual definitions with `repeat()`:
 
 ```ts
 mods: [
-  repeat(4, () => ({ name: "haste", stat: "velocity", amount: 50, time: 10 })),
-  { name: "life", stat: "health", amount: 1, time: null },
+  repeat(4, () => ({ name: "haste", velocity: 50, time: 10 })),
+  { name: "life", health: 1, time: null },
 ],
 ```
 
@@ -80,7 +80,7 @@ These are also defined lazily but all spawn at the start. Mod iterables and call
 Use `every()` for timed pickups, for example:
 
 ```ts
-mods: [every(3, { name: "life", stat: "health", amount: 1, time: null })],
+mods: [every(3, { name: "life", health: 1, time: null })],
 ```
 
 The first pickup appears after three seconds; further pickups appear every three seconds whether previous ones were collected or not. `every(ish(3), ...)` independently varies each delay. Scheduled pickups appear at random positions and can be collected starting on the next tick. Like enemy schedules, they stop at match end and reset on room restoration.
@@ -89,8 +89,8 @@ Use `sample` for immediate or scheduled pickups, just as for enemies:
 
 ```ts
 mods: [every(ish(3), sample([
-  { name: "life", stat: "health", amount: 1, time: null },
-  { name: "haste", stat: "velocity", amount: 50, time: 10 },
+  { name: "life", health: 1, time: null },
+  { name: "haste", velocity: 50, time: 10 },
 ]))],
 ```
 

@@ -44,8 +44,7 @@ describe("protocol schemas", () => {
         {
           id: "pickup",
           name: "haste",
-          stat: "velocity",
-          amount: 50,
+          velocity: 50,
           time: 10,
           position: { x: 10, y: 50 },
         },
@@ -62,7 +61,7 @@ describe("protocol schemas", () => {
       velocity: -20,
       position: { x: 51.123456789, y: 50 },
     };
-    const activeMod = { name: "drag", stat: "velocity", amount: -50, time: 10 } as const;
+    const activeMod = { name: "drag", velocity: -50, time: 10 } as const;
     const tick = ServerMessageSchema.parse({
       type: "room_tick",
       enemies: [],
@@ -129,7 +128,7 @@ describe("protocol schemas", () => {
       health: 1,
       velocity: 150,
       acceleration: 0,
-      mods: [{ name: "shield", stat: "health" as const, amount: null, time: 5 }],
+      mods: [{ name: "shield", health: null, time: 5 }],
       respawnVersion: 0,
       position: { x: 50, y: 50 },
     };
@@ -395,7 +394,7 @@ describe("protocol schemas", () => {
   });
 
   it("validates arena pickups and temporary or permanent player mods", () => {
-    const stats = { stat: "velocity", amount: 50, time: 10 };
+    const stats = { velocity: 50, time: 10 };
     const mod = { name: "haste", ...stats };
     const position = { x: 100, y: 100 };
     const enemy = {
@@ -446,14 +445,14 @@ describe("protocol schemas", () => {
         arenaMods: [{ id: "mod-1", position: { x: 100, y: 100 }, mod }],
       }).success,
     ).toBe(false);
-    const health = { name: "life", stat: "health", amount: 1, time: null };
+    const health = { name: "life", health: 1, time: null };
     const healthState = {
       ...state,
       arenaMods: [{ id: "health", position, ...health }],
       players: [{ ...state.players[0], mods: [] }],
     };
     expect(ServerMessageSchema.parse(healthState)).toEqual(healthState);
-    const acceleration = { name: "focus", stat: "acceleration", amount: 0.1, time: 10 };
+    const acceleration = { name: "focus", acceleration: 0.1, time: 10 };
     expect(
       ServerMessageSchema.safeParse({
         ...state,
@@ -461,7 +460,7 @@ describe("protocol schemas", () => {
         players: [{ ...state.players[0], mods: [acceleration] }],
       }).success,
     ).toBe(true);
-    const shield = { name: "shield", stat: "health", amount: null, time: 10 };
+    const shield = { name: "shield", health: null, time: 10 };
     expect(
       ServerMessageSchema.safeParse({
         ...state,
@@ -487,9 +486,28 @@ describe("protocol schemas", () => {
         arenaMods: [{ ...healthState.arenaMods[0], stat: "lives" }],
       }).success,
     ).toBe(false);
+    for (const invalid of [
+      { name: "missing", time: 10 },
+      { name: "multiple", health: 1, velocity: 50, time: 10 },
+      { name: "invalid", velocity: Infinity, time: 10 },
+      { name: "old shape", stat: "velocity", amount: 50, time: 10 },
+    ]) {
+      expect(
+        ServerMessageSchema.safeParse({
+          ...state,
+          arenaMods: [{ id: "invalid", position, ...invalid }],
+        }).success,
+      ).toBe(false);
+      expect(
+        ServerMessageSchema.safeParse({
+          ...state,
+          players: [{ ...state.players[0], mods: [invalid] }],
+        }).success,
+      ).toBe(false);
+    }
     for (const valid of [
       { ...health, time: 10 },
-      { ...health, amount: 2 },
+      { ...health, health: 2 },
     ]) {
       expect(
         ServerMessageSchema.safeParse({

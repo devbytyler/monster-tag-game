@@ -89,9 +89,9 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
     every(
       ish(5),
       sample([
-        { name: "golem", velocity: ish(50), acceleration: 2.5 },
-        { name: "demon", velocity: ish(50), acceleration: 2.5 },
-        { name: "creature", velocity: ish(50), acceleration: 2.5 },
+        { name: "golem", velocity: ish(50), acceleration: 2 },
+        { name: "demon", velocity: ish(50), acceleration: 2 },
+        { name: "creature", velocity: ish(50), acceleration: 2 },
       ]),
     ),
   ],
@@ -99,10 +99,10 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
     every(
       ish(3),
       sample([
-        { name: "life", stat: "health", amount: 1, time: null },
-        { name: "shield", stat: "health", amount: null, time: 10 },
-        { name: "drag", stat: "velocity", amount: -50, time: 10 },
-        { name: "haste", stat: "velocity", amount: 50, time: 10 },
+        { name: "life", health: 1, time: null },
+        { name: "shield", health: null, time: 10 },
+        { name: "drag", velocity: -50, time: 10 },
+        { name: "haste", velocity: 50, time: 10 },
       ]),
     ),
   ],

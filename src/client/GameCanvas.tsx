@@ -112,7 +112,7 @@ export function GameCanvas({
       value?.players.map((player) => ({
         player,
         isLocal: player.id === currentPlayerId,
-        shielded: player.mods.some((mod) => mod.stat === "health" && mod.amount === null),
+        shielded: player.mods.some((mod) => mod.health === null),
       })) ?? [];
     let renderPlayers = preparePlayers(lastSnapshot);
     let localPlayer = smoothing

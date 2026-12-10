@@ -135,8 +135,7 @@ function arrangeHastePickup(collector: "player" | "enemy") {
         {
           id: "mod-1",
           name: "haste",
-          stat: "velocity",
-          amount: 50,
+          velocity: 50,
           time: 10,
           position: { x: pickupX, y },
         },
@@ -1076,7 +1075,7 @@ describe("worker", () => {
       vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
         createGame(players, rng, {
           enemies: [every(3, { velocity: 0 })],
-          mods: [every(3, { name: "life", stat: "health", amount: 1, time: null })],
+          mods: [every(3, { name: "life", health: 1, time: null })],
         }),
       );
       const room = new GameRoom({} as DurableObjectState, {} as Env);
@@ -1104,7 +1103,7 @@ describe("worker", () => {
       vi.useFakeTimers();
       const { createGame } = gameSimulation;
       vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) => {
-        const life = { name: "life", stat: "health" as const, amount: 1, time: null };
+        const life = { name: "life", health: 1, time: null };
         const game = createGame(players, rng, {
           enemies: [],
           mods: [life, every(TICK_SECONDS, life)],
@@ -1139,7 +1138,7 @@ describe("worker", () => {
       vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
         createGame(players, rng, {
           ...DEFAULT_GAME_CONFIG,
-          mods: [{ name: "life", stat: "health", amount: 1, time: null }],
+          mods: [{ name: "life", health: 1, time: null }],
         }),
       );
       const room = new GameRoom({} as DurableObjectState, {} as Env);
@@ -1173,7 +1172,7 @@ describe("worker", () => {
     it("broadcasts signed velocity for correct client-side prediction", () => {
       vi.useFakeTimers();
       const { createGame } = gameSimulation;
-      const mods = [{ name: "drag", stat: "velocity" as const, amount: -50, time: 10 }];
+      const mods = [{ name: "drag", velocity: -50, time: 10 }];
       vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
         createGame(players, rng, { enemies: [], mods }),
       );
