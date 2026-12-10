@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
+import { PLAYER_SPEED } from "../shared/player";
 import { choiceOptions } from "../shared/sample";
 import { createArenaRenderer } from "./arenaRenderer";
 import { enemySkins } from "./enemySkins";
@@ -28,6 +29,10 @@ vi.mock("pixi.js", () => {
     }
   }
   class Graphics extends Container {
+    strokes: { from: number[]; to: number[] }[] = [];
+    clearCalls = 0;
+    from: number[] = [];
+    to: number[] = [];
     circle() {
       return this;
     }
@@ -35,14 +40,33 @@ vi.mock("pixi.js", () => {
       return this;
     }
     stroke() {
+      if (this.from.length && this.to.length) this.strokes.push({ from: this.from, to: this.to });
+      this.from = [];
+      this.to = [];
       return this;
     }
-    clear() {}
+    moveTo(x: number, y: number) {
+      this.from = [x, y];
+      return this;
+    }
+    lineTo(x: number, y: number) {
+      this.to = [x, y];
+      return this;
+    }
+    clear() {
+      this.clearCalls++;
+      this.strokes = [];
+    }
   }
   class FillGradient {
     destroy() {}
   }
-  class Text extends Container {}
+  class Text extends Container {
+    text = "";
+    width = 8;
+    height = 4;
+    anchor = { y: 0 };
+  }
   return {
     Container,
     Graphics,
@@ -56,6 +80,46 @@ vi.mock("pixi.js", () => {
       destroy: vi.fn(),
     }),
   };
+});
+
+describe("player trails", () => {
+  it("draws behind moving players and clears for respawns and reduced motion", async () => {
+    const preference = { matches: false };
+    vi.stubGlobal("window", { matchMedia: () => preference });
+    const arena = await createArenaRenderer();
+    arena.prepareRoster([{ id: "1", name: "Player" }]);
+    const player = {
+      id: "1",
+      name: "Player",
+      position: { x: 50, y: 50 },
+      velocity: PLAYER_SPEED,
+      respawnVersion: 0,
+      isLocal: true,
+      isCursed: false,
+      shielded: false,
+    };
+    arena.draw(100, [player], [], [], []);
+    const stage = mocks.render.mock.lastCall?.[0];
+    const trail = stage.children[1].children[0].children[0];
+    expect(trail.strokes).toEqual([]);
+    arena.draw(133, [{ ...player, position: { x: 55, y: 50 } }], [], [], []);
+    expect(trail.strokes).toEqual([]);
+    const calls = trail.clearCalls;
+    arena.draw(150, [{ ...player, position: { x: 55, y: 50 } }], [], [], []);
+    expect(trail.clearCalls).toBe(calls);
+    arena.draw(155, [{ ...player, velocity: 300, position: { x: 55, y: 50 } }], [], [], []);
+    expect(trail.clearCalls).toBe(calls + 1);
+    expect(trail.strokes).toEqual([{ from: [0, 0], to: [-5, 0] }]);
+    arena.draw(166, [{ ...player, position: { x: 100, y: 100 }, respawnVersion: 1 }], [], [], []);
+    expect(trail.strokes).toEqual([]);
+    preference.matches = true;
+    arena.draw(199, [{ ...player, position: { x: 105, y: 100 }, respawnVersion: 1 }], [], [], []);
+    expect(trail.strokes).toEqual([]);
+    const reducedCalls = trail.clearCalls;
+    arena.draw(232, [{ ...player, position: { x: 110, y: 100 }, respawnVersion: 1 }], [], [], []);
+    expect(trail.clearCalls).toBe(reducedCalls);
+    arena.destroy();
+  });
 });
 
 vi.mock("./characterPreview", async () => {

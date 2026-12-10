@@ -3,9 +3,11 @@ import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
 import type { EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
+import { PLAYER_SPEED } from "../shared/player";
 import { loadCharacterPreview } from "./characterPreview";
 import { enemySkins } from "./enemySkins";
 import { getModAppearance } from "./modAppearance";
+import { createVelocityTrail } from "./velocityTrail";
 
 const MARKER_RADIUS = 7;
 const IMPACT_RADIUS = 5;
@@ -26,6 +28,8 @@ interface PlayerMarker extends PositionedMarker {
   isLocal: boolean;
   isCursed: boolean;
   shielded: boolean;
+  velocity: number;
+  respawnVersion: number;
 }
 
 interface EnemyMarker extends PositionedMarker {
@@ -70,6 +74,10 @@ function createCurse(gradient: FillGradient) {
 
 function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient, name: string) {
   const preview = soldier?.create();
+  const trail = new Graphics();
+  const trailPath = createVelocityTrail();
+  let renderedTrail: readonly Position[] | null = null;
+  let trailDisabled = false;
   const body = preview ? null : new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xffffff);
   const shield = new Graphics()
     .circle(0, 0, SHIELD_RADIUS)
@@ -88,11 +96,62 @@ function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient, 
     anchor: { x: 0.5, y: 0 },
   });
   const container = new Container();
-  container.addChild(curse.container);
+  container.addChild(trail, curse.container);
   if (body) container.addChild(body);
   if (preview) container.addChild(preview.sprite);
   container.addChild(shield, label);
-  return Object.assign(container, { body, shield, curse, preview, label });
+  return Object.assign(container, {
+    body,
+    shield,
+    curse,
+    preview,
+    label,
+    resetTrail() {
+      trailPath.reset();
+      if (renderedTrail?.length) trail.clear();
+      renderedTrail = null;
+    },
+    updateTrail(player: PlayerMarker, now: number, reducedMotion: boolean) {
+      if (reducedMotion) {
+        if (!trailDisabled) this.resetTrail();
+        trailDisabled = true;
+        return;
+      }
+      trailDisabled = false;
+      const points = trailPath.update(player.position, player.velocity, player.respawnVersion, now);
+      if (points === renderedTrail) return;
+      if (!points.length) {
+        if (renderedTrail?.length) trail.clear();
+        renderedTrail = points;
+        return;
+      }
+      trail.clear();
+      renderedTrail = points;
+      let total = 0;
+      for (let index = 1; index < points.length; index++) {
+        total += Math.hypot(
+          points[index].x - points[index - 1].x,
+          points[index].y - points[index - 1].y,
+        );
+      }
+      let traveled = 0;
+      for (let index = 1; index < points.length; index++) {
+        const from = points[index - 1];
+        const to = points[index];
+        const progress = traveled / total;
+        trail
+          .moveTo(from.x - player.position.x, from.y - player.position.y)
+          .lineTo(to.x - player.position.x, to.y - player.position.y)
+          .stroke({
+            color: 0xffffff,
+            alpha: 0.28 * (1 - progress),
+            width: 4 - 3 * progress,
+            cap: "round",
+          });
+        traveled += Math.hypot(to.x - from.x, to.y - from.y);
+      }
+    },
+  });
 }
 
 function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPreview) {
@@ -242,27 +301,35 @@ export async function createArenaRenderer() {
       // These offscreen positions just exercise the render paths; the first snapshot supplies the real layout.
       pickups.sync(pickupLayout);
       enemies.sync(enemyLayout, (view) => view.reset());
-      players.sync(
-        roster.map((player, index) => ({
-          ...player,
-          position: { x: ((index + 1) * ARENA_WIDTH) / (roster.length + 1), y: ARENA_HEIGHT / 3 },
-          isLocal: false,
-          isCursed: false,
-          shielded: false,
-        })),
-        (view, player) => {
-          view.label.text = player.name;
-          view.label.position.set(0, SOLDIER_LABEL_OFFSET);
-          view.label.anchor.y = 0;
-          view.curse.container.visible = true;
-          view.shield.visible = true;
-          view.preview?.reset();
-        },
-      );
+      const playerLayout = roster.map((player, index) => ({
+        ...player,
+        position: { x: ((index + 1) * ARENA_WIDTH) / (roster.length + 1), y: ARENA_HEIGHT / 3 },
+        isLocal: false,
+        isCursed: false,
+        shielded: false,
+        velocity: PLAYER_SPEED + 50,
+        respawnVersion: 0,
+      }));
+      players.sync(playerLayout, (view, player) => {
+        view.label.text = player.name;
+        view.label.position.set(0, SOLDIER_LABEL_OFFSET);
+        view.label.anchor.y = 0;
+        view.curse.container.visible = true;
+        view.shield.visible = true;
+        view.preview?.reset();
+        view.resetTrail();
+        view.updateTrail(
+          { ...player, position: { x: player.position.x - 8, y: player.position.y } },
+          0,
+          false,
+        );
+        view.updateTrail(player, 33, false);
+      });
       impacts.clear();
       impacts.visible = false;
       renderer.render(stage);
       renderer.clear();
+      players.sync(playerLayout, (view) => view.resetTrail());
       preparedRoster = signature;
     },
     draw(
@@ -291,6 +358,7 @@ export async function createArenaRenderer() {
         view.curse.container.visible = player.isCursed;
         if (player.isCursed) view.curse.update(now, reducedMotion.matches);
         view.preview?.update(player.position, now);
+        view.updateTrail(player, now, reducedMotion.matches);
       });
       enemies.sync(visibleEnemies, (view, enemy) => view.update(enemy, now));
 

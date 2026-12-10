@@ -27,11 +27,12 @@ import { repeat } from "../shared/repeat";
 import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import * as gameSimulation from "../shared/game";
-import { createArenaMods } from "../shared/mod";
+import { createArenaMods, MOD_RADIUS } from "../shared/mod";
 import { applyRoomTick, MATCH_FEED_LIMIT, ServerMessageSchema } from "../shared/protocol";
 import { GameRoom } from "./room";
 
 const DEFAULT_ENEMY_VELOCITY = 45;
+const PICKUP_OFFSET = 20;
 const FEED_CONTEXT = { request: new Request("https://example.test/room?feed=1") };
 const IMMEDIATE_ENEMIES = repeat(5, () => ({
   name: "golem",
@@ -127,7 +128,7 @@ function arrangeHastePickup(collector: "player" | "enemy") {
               mods: [],
             },
           ];
-    const pickupX = (enemies[0]?.position.x ?? x) + 20;
+    const pickupX = (enemies[0]?.position.x ?? x) + PICKUP_OFFSET;
     return {
       ...game,
       enemies,
@@ -1014,8 +1015,14 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "start" }));
       broadcast.mockClear();
       room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0 }));
-      vi.advanceTimersToNextTimer();
-      expect(broadcast).not.toHaveBeenCalled();
+      const ticksToPickup = Math.ceil(
+        (PICKUP_OFFSET - (PLAYER_RADIUS + MOD_RADIUS - COLLISION_OVERLAP)) /
+          (PLAYER_SPEED * TICK_SECONDS),
+      );
+      for (let tick = 1; tick < ticksToPickup; tick++) {
+        vi.advanceTimersToNextTimer();
+        expect(broadcast).not.toHaveBeenCalled();
+      }
       vi.advanceTimersToNextTimer();
       const pickup = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (pickup.type !== "room_state") throw new Error("Missing pickup refresh");
@@ -1247,11 +1254,22 @@ describe("worker", () => {
       room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
       vi.spyOn(Math, "random").mockReturnValue(0);
       room.onMessage(first, JSON.stringify({ type: "start" }));
+      const initial = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (
+        initial.type !== "room_state" ||
+        !initial.players[0].position ||
+        !initial.players[1].position
+      )
+        throw new Error("Missing initial player positions");
+      const distance = initial.players[1].position.x - initial.players[0].position.x;
+      const ticksToContact = Math.ceil(
+        (distance - (2 * PLAYER_RADIUS - COLLISION_OVERLAP)) / (PLAYER_SPEED * TICK_SECONDS),
+      );
       const firstState = vi.spyOn(first, "setState");
       const secondState = vi.spyOn(second, "setState");
 
       room.onMessage(second, JSON.stringify({ type: "move", x: -1, y: 0 }));
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(Math.ceil((ticksToContact + 1) * TICK_SECONDS * 1000));
       room.onMessage(second, JSON.stringify({ type: "move", x: 0, y: 0 }));
       const transfer = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (transfer.type !== "room_state") throw new Error("Missing transfer snapshot");

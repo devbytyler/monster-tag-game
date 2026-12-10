@@ -6,7 +6,7 @@ export interface Player extends Character {
 }
 
 export const PLAYER_RADIUS = 6.5;
-export const PLAYER_SPEED = 150;
+export const PLAYER_SPEED = 100;
 export const PLAYER_ACCELERATION = 0;
 export const PLAYER_DEFAULT_HEALTH = 1;
 

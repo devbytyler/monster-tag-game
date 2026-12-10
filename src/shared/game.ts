@@ -111,6 +111,8 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
         { name: "shield", health: null, time: 10 },
         { name: "drag", velocity: -50, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
+        { name: "haste", velocity: 50, time: 10 },
+        { name: "haste", velocity: 50, time: 10 },
       ]),
     ),
   ],

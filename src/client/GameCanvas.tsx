@@ -168,9 +168,11 @@ export function GameCanvas({
         const visiblePlayers = renderPlayers.flatMap(({ player, isLocal, shielded }, index) => {
           if (player.health === 0) return [];
           let position = isLocal && smoothing ? localPosition : player.position;
+          let respawnVersion = player.respawnVersion;
           if (sample && !isLocal) {
             const from = findEntity(sample.from.players, index, player.id);
             const to = findEntity(sample.to.players, index, player.id);
+            respawnVersion = from?.respawnVersion ?? player.respawnVersion;
             position =
               from?.position && to?.position && from.respawnVersion === to.respawnVersion
                 ? interpolatePosition(from.position, to.position, sample.progress)
@@ -182,6 +184,8 @@ export function GameCanvas({
                   id: player.id,
                   name: player.name,
                   position,
+                  velocity: player.velocity,
+                  respawnVersion,
                   isLocal,
                   shielded,
                   isCursed: player.isCursed,
