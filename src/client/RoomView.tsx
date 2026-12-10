@@ -19,6 +19,7 @@ import {
   type RoomState,
 } from "../shared/protocol";
 import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
+import { HealthHearts } from "./HealthHearts";
 import type { createArenaRenderer } from "./arenaRenderer";
 import { getModAppearance } from "./modAppearance";
 import { createSnapshotBuffer } from "./snapshotBuffer";
@@ -523,19 +524,25 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               currentPlayer &&
               (currentPlayer.health > 0 ? (
                 <div className="space-y-2 text-sm text-zinc-300">
-                  <p>Health: {currentPlayer.health}</p>
+                  <HealthHearts health={currentPlayer.health} />
                   {currentPlayer.mods.length > 0 && (
                     <ul aria-label="Active mods" className="flex flex-wrap gap-2">
                       {currentPlayer.mods.map(({ name }) => {
-                        const { color, textColor, symbol } = getModAppearance(name);
+                        const { color, textColor, symbol, sprite } = getModAppearance(name);
                         return (
                           <li
                             key={name}
                             title={name}
                             className="grid size-5 place-items-center rounded-full font-sans text-xs font-bold"
-                            style={{ backgroundColor: color, color: textColor }}
+                            style={
+                              sprite ? undefined : { backgroundColor: color, color: textColor }
+                            }
                           >
-                            <span aria-hidden="true">{symbol}</span>
+                            {sprite ? (
+                              <img src={sprite} alt="" className="size-full object-contain" />
+                            ) : (
+                              <span aria-hidden="true">{symbol}</span>
+                            )}
                             <span className="sr-only">{name}</span>
                           </li>
                         );

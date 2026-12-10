@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { PLAYER_SPEED } from "../shared/player";
 import { choiceOptions } from "../shared/sample";
 import { createArenaRenderer } from "./arenaRenderer";
 import { enemySkins } from "./enemySkins";
+import { HealthHearts } from "./HealthHearts";
+import { getModAppearance } from "./modAppearance";
 
 const mocks = vi.hoisted(() => ({
   render: vi.fn(),
   initSource: vi.fn(),
   load: vi.fn(),
+  loadTexture: vi.fn(async (url: string) => ({ source: { url } })),
 }));
 
 vi.mock("pixi.js", () => {
@@ -67,10 +72,17 @@ vi.mock("pixi.js", () => {
     height = 4;
     anchor = { y: 0 };
   }
+  class Sprite extends Container {
+    constructor(public options: { texture: unknown; tint?: string }) {
+      super();
+    }
+  }
   return {
+    Assets: { load: mocks.loadTexture },
     Container,
     Graphics,
     FillGradient,
+    Sprite,
     Text,
     autoDetectRenderer: async () => ({
       canvas: { className: "", setAttribute: vi.fn() },
@@ -163,7 +175,7 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(10);
+    expect(mocks.initSource).toHaveBeenCalledTimes(14);
 
     const enemy = (id: string, name: string) => ({ id, name, position: { x: 10, y: 10 } });
     arena.draw(0, [], [enemy("1", "golem-1"), enemy("2", "ogre"), enemy("3", "unknown")], [], []);
@@ -180,6 +192,120 @@ describe("enemy skins", () => {
     arena.draw(1, [], [enemy("1", "goblin"), enemy("3", "unknown")], [], []);
     expect(bodies().map((body: { skin?: string }) => body.skin)).toEqual(["goblin", undefined]);
     expect(warn).toHaveBeenCalledOnce();
+    arena.destroy();
+  });
+});
+
+describe("potion pickups", () => {
+  it("warms pickup artwork and uses sprites or tinted potions by mod name", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    arena.prepareRoster([]);
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(4);
+    const mods = ["haste", "drag", "life", "shield", "other"].map((name) => ({
+      id: name,
+      name,
+      position: { x: 10, y: 10 },
+      velocity: 50,
+      time: 10,
+    }));
+    arena.draw(0, [], [], mods, []);
+    const stage = mocks.render.mock.lastCall?.[0];
+    const markers = stage.children[0].children;
+    for (const [index, name] of [
+      [0, "haste"],
+      [1, "drag"],
+      [4, "other"],
+    ] as const) {
+      expect(markers[index].children).toHaveLength(2);
+      expect(markers[index].children[0].options).toMatchObject({
+        tint: getModAppearance(name).color,
+        texture: { source: { url: expect.stringContaining("potion-tint") } },
+      });
+      expect(markers[index].children[1].options).toMatchObject({
+        texture: { source: { url: expect.stringContaining("potion-base") } },
+      });
+    }
+    for (const [index, name] of [
+      [2, "life"],
+      [3, "shield"],
+    ] as const) {
+      expect(markers[index].children).toHaveLength(1);
+      expect(markers[index].children[0].options).toMatchObject({
+        texture: { source: { url: getModAppearance(name).sprite } },
+      });
+      expect(markers[index].children[0].options.tint).toBeUndefined();
+    }
+    expect(markers[2].children[0].options.width).toBeLessThan(markers[3].children[0].options.width);
+    arena.destroy();
+  });
+
+  describe("health hearts", () => {
+    it("shows a heart per point with the exact accessible health", () => {
+      const markup = renderToStaticMarkup(createElement(HealthHearts, { health: 2 }));
+      expect(markup.match(/<img /g)).toHaveLength(2);
+      expect(markup).toContain('aria-label="Health: 2"');
+      expect(markup).not.toContain("×");
+    });
+
+    it("shows fractional health as a partial heart", () => {
+      const markup = renderToStaticMarkup(createElement(HealthHearts, { health: 2.5 }));
+      expect(markup.match(/<img /g)).toHaveLength(3);
+      expect(markup).toContain('aria-label="Health: 2.5"');
+      expect(markup).toContain("clip-path:inset(0 50% 0 0)");
+    });
+
+    it("keeps very large health values visible without rendering an unbounded number of hearts", () => {
+      const markup = renderToStaticMarkup(createElement(HealthHearts, { health: 1000 }));
+      expect(markup.match(/<img /g)).toHaveLength(1);
+      expect(markup).toContain("× 1000");
+      expect(markup).toContain('aria-label="Health: 1000"');
+    });
+  });
+
+  it("falls back to colored markers when artwork cannot load", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const arena = await createArenaRenderer();
+    arena.draw(
+      0,
+      [],
+      [],
+      [{ id: "1", name: "haste", position: { x: 10, y: 10 }, velocity: 50, time: 10 }],
+      [],
+    );
+    const stage = mocks.render.mock.lastCall?.[0];
+    expect(stage.children[0].children[0].children).toHaveLength(2);
+    expect(warn).toHaveBeenCalledWith(
+      "Could not load potion artwork; using pickup markers.",
+      expect.any(Error),
+    );
+    arena.destroy();
+  });
+
+  it("falls back to the potion when a pickup sprite cannot load", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    mocks.loadTexture
+      .mockImplementationOnce(async (url) => ({ source: { url } }))
+      .mockImplementationOnce(async (url) => ({ source: { url } }))
+      .mockRejectedValueOnce(new Error("load failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const arena = await createArenaRenderer();
+    arena.draw(
+      0,
+      [],
+      [],
+      [{ id: "1", name: "life", position: { x: 10, y: 10 }, health: 1, time: null }],
+      [],
+    );
+    const marker = mocks.render.mock.lastCall?.[0].children[0].children[0];
+    expect(marker.children).toHaveLength(2);
+    expect(marker.children[0].options.tint).toBe(getModAppearance("life").color);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("Could not load pickup artwork"),
+      expect.any(Error),
+    );
     arena.destroy();
   });
 });
