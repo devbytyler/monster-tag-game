@@ -1,5 +1,6 @@
 import { ARENA_HEIGHT, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
 import type { CharacterStats } from "./character";
+import { every, type Every } from "./every";
 
 export const MOD_RADIUS = 9;
 
@@ -16,10 +17,35 @@ export type Mod = { name: string; stat: ModStat } & (
 export type ActiveMod = Mod & { time: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
+type ModEntry = Mod | Every<Mod>;
+export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
 
-export function createArenaMods(mods: readonly Mod[], random: () => number): ArenaMod[] {
+/**
+ * Validates and separates immediate and scheduled pickup definitions.
+ *
+ * @example
+ * const { immediate, scheduled } = prepareModDefinitions([every(3, life)]);
+ */
+export function prepareModDefinitions(entries: ModDefinitions): {
+  immediate: Mod[];
+  scheduled: Every<Mod>[];
+  all: Mod[];
+} {
+  const flattened: ModEntry[] = [];
+  for (const entry of entries) {
+    if (Symbol.iterator in entry) {
+      for (const mod of entry) flattened.push(mod);
+    } else {
+      flattened.push(entry);
+    }
+  }
+  const immediate: Mod[] = [];
+  const scheduled: Every<Mod>[] = [];
+  const all: Mod[] = [];
   const definitions = new Map<string, { stat: ModStat; locked: boolean }>();
-  return mods.map((mod, index) => {
+  flattened.forEach((entry, index) => {
+    const rule = "kind" in entry ? every(entry.interval, entry.value) : null;
+    const mod = "kind" in entry ? entry.value : entry;
     const definition = definitions.get(mod.name);
     if (
       !mod.name.trim() ||
@@ -33,6 +59,21 @@ export function createArenaMods(mods: readonly Mod[], random: () => number): Are
       throw new Error(`Invalid mod at index ${index}.`);
     }
     definitions.set(mod.name, { stat: mod.stat, locked: mod.amount === null });
+    all.push(mod);
+    if (rule) scheduled.push(rule);
+    else immediate.push(mod);
+  });
+  return { immediate, scheduled, all };
+}
+
+export function createArenaMods(
+  entries: ModDefinitions,
+  random: () => number,
+  includeScheduled = false,
+): ArenaMod[] {
+  const prepared = prepareModDefinitions(entries);
+  const mods = includeScheduled ? prepared.all : prepared.immediate;
+  return mods.map((mod, index) => {
     const x = (ARENA_WIDTH * (index + 0.25 + random() * 0.5)) / mods.length;
     return {
       ...mod,
@@ -43,6 +84,23 @@ export function createArenaMods(mods: readonly Mod[], random: () => number): Are
       },
     };
   });
+}
+
+/**
+ * Places one pickup uniformly inside the arena.
+ *
+ * @example
+ * const pickup = spawnArenaMod(life, "mod-1", () => 0.5);
+ */
+export function spawnArenaMod(mod: Mod, id: string, random: () => number): ArenaMod {
+  return {
+    ...mod,
+    id,
+    position: {
+      x: MOD_RADIUS + random() * (ARENA_WIDTH - MOD_RADIUS * 2),
+      y: MOD_RADIUS + random() * (ARENA_HEIGHT - MOD_RADIUS * 2),
+    },
+  };
 }
 
 export function touchesMod(position: Position, radius: number, mod: ArenaMod): boolean {

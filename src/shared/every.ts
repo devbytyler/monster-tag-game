@@ -14,6 +14,7 @@ export interface Every<T> {
  * @example
  * const enemies = [every(10, { velocity: 50 })];
  * const varied = [every(ish(10), { velocity: 50 })];
+ * const mods = [every(3, { name: "life", stat: "health", amount: 1, time: null })];
  */
 export function every<T>(interval: number | Ish, value: T): Every<T> {
   const minimum =

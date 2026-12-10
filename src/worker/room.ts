@@ -60,7 +60,7 @@ export class GameRoom extends Server<Env> {
   private pendingArena = new Set<string>();
   private arenaReadyTimer: ReturnType<typeof setTimeout> | null = null;
   private inputs = new Map<string, MovementInput>();
-  private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private tickTimer: ReturnType<typeof setTimeout> | null = null;
   private inputChanged = false;
   private compactFrames = FULL_SNAPSHOT_INTERVAL - 1;
   private matchFeed: MatchFeedEntry[] = [];
@@ -85,9 +85,22 @@ export class GameRoom extends Server<Env> {
 
   private startLoop() {
     if (this.tickTimer !== null) return;
-    this.tickTimer = setInterval(() => {
+    let loopStartedAt = Date.now();
+    const scheduleTick = () => {
+      const deadline = loopStartedAt + ((this.matchTick + 1) * 1000) / TICK_RATE;
+      this.tickTimer = setTimeout(tick, Math.max(1, Math.ceil(deadline - Date.now())));
+    };
+    const tick = () => {
       if (!this.game) throw new Error("Game loop running without a game.");
-      const pickupCount = this.game.arenaMods.length;
+      if (Date.now() - loopStartedAt < ((this.matchTick + 1) * 1000) / TICK_RATE) {
+        scheduleTick();
+        return;
+      }
+      // Discard long stalls rather than running an unbounded catch-up burst.
+      if (Date.now() - loopStartedAt > ((this.matchTick + 2) * 1000) / TICK_RATE) {
+        loopStartedAt = Date.now() - ((this.matchTick + 1) * 1000) / TICK_RATE;
+      }
+      const previousPickups = this.game.arenaMods;
       const result = advanceGame(this.game, this.inputs, TICK_SECONDS, Math.random);
       this.game = result.state;
       this.matchTick++;
@@ -104,13 +117,15 @@ export class GameRoom extends Server<Env> {
       this.inputChanged = false;
       if (gameOutcome(this.game)) this.finishGame(undefined, impacts);
       else if (changed) {
-        if (eliminated || result.state.arenaMods.length !== pickupCount) {
+        if (eliminated || result.state.arenaMods !== previousPickups) {
           this.broadcastRoomState(undefined, impacts);
         } else {
           this.broadcastGameTick(result.events.length > 0, impacts);
         }
       }
-    }, 1000 / TICK_RATE);
+      if (this.tickTimer !== null) scheduleTick();
+    };
+    scheduleTick();
   }
 
   private finishGame(excludeId?: string, impacts?: readonly EnemyImpact[]) {
@@ -143,7 +158,7 @@ export class GameRoom extends Server<Env> {
   }
 
   private stopLoop() {
-    if (this.tickTimer !== null) clearInterval(this.tickTimer);
+    if (this.tickTimer !== null) clearTimeout(this.tickTimer);
     this.clearArenaWait();
     this.tickTimer = null;
     this.game = null;

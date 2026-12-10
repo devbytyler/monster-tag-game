@@ -4,7 +4,15 @@ import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { every, type Every } from "./every";
 import { ish, sampleIsh, type Ish } from "./ish";
-import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
+import {
+  createArenaMods,
+  prepareModDefinitions,
+  spawnArenaMod,
+  touchesMod,
+  type ArenaMod,
+  type Mod,
+  type ModDefinitions,
+} from "./mod";
 import {
   advancePlayer,
   PLAYER_ACCELERATION,
@@ -12,6 +20,7 @@ import {
   type MovementInput,
   type Player,
 } from "./player";
+import { repeat } from "./repeat";
 
 export interface GameState {
   activePlayers: ReadonlyMap<string, Player>;
@@ -20,6 +29,8 @@ export interface GameState {
   arenaMods: readonly ArenaMod[];
   enemySchedules: readonly EnemySchedule[];
   nextEnemyId: number;
+  modSchedules: readonly ModSchedule[];
+  nextModId: number;
   curse: CurseState;
   multiplayer: boolean;
 }
@@ -60,20 +71,27 @@ type EnemySchedule = {
   readonly interval: number | Ish;
   readonly remaining: number;
 };
+type ModSchedule = {
+  readonly definition: Mod;
+  readonly interval: number | Ish;
+  readonly remaining: number;
+};
 
 export interface GameConfig {
   enemies: Iterable<EnemyDefinition | Every<EnemyDefinition>>;
-  mods: readonly Mod[];
+  mods: ModDefinitions;
 }
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: [every(ish(20), { velocity: ish(50), acceleration: 2.5 })],
+  enemies: [every(ish(15), { velocity: ish(50), acceleration: 2.5 })],
   mods: [
-    { name: "haste", stat: "velocity", amount: 50, time: 10 },
-    { name: "haste", stat: "velocity", amount: 50, time: 10 },
-    { name: "haste", stat: "velocity", amount: 50, time: 10 },
-    { name: "haste", stat: "velocity", amount: 50, time: 10 },
-    { name: "life", stat: "health", amount: 1, time: null },
+    repeat(4, () => ({
+      name: "haste",
+      stat: "velocity",
+      amount: 50,
+      time: 10,
+    })),
+    every(ish(30), { name: "life", stat: "health", amount: 1, time: null }),
     { name: "shield", stat: "health", amount: null, time: 10 },
     { name: "drag", stat: "velocity", amount: -50, time: 10 },
   ],
@@ -152,6 +170,17 @@ function randomPlayerId(ids: readonly string[], random: () => number): string | 
   return ids.length ? ids[Math.floor(random() * ids.length)] : null;
 }
 
+function initialMods(definitions: ModDefinitions, random: () => number) {
+  const { immediate, scheduled } = prepareModDefinitions(definitions);
+  const arenaMods = createArenaMods(immediate, random);
+  const modSchedules = scheduled.map(({ interval, value }) => ({
+    definition: value,
+    interval,
+    remaining: sampleIsh(interval, random),
+  }));
+  return { arenaMods, modSchedules, nextModId: arenaMods.length + 1 };
+}
+
 export function createGame(
   players: readonly GamePlayer[],
   random: () => number,
@@ -187,7 +216,7 @@ export function createGame(
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
-    arenaMods: createArenaMods(config.mods, random),
+    ...initialMods(config.mods, random),
     curse: { cursedPlayerId, immunity: new Map() },
     multiplayer: players.length > 1,
   };
@@ -231,7 +260,7 @@ export function restoreGame(
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
-    arenaMods: createArenaMods(config.mods, random),
+    ...initialMods(config.mods, random),
     curse: {
       cursedPlayerId:
         survivors.find((player) => player.isCursed)?.id ??
@@ -289,8 +318,11 @@ export function advanceGame(
   events: readonly GameEvent[];
   impacts: readonly EnemyImpact[];
 } {
-  if (state.enemySchedules.length > 0 && (!Number.isFinite(dt) || dt < 0)) {
-    throw new Error("Invalid elapsed time for enemy schedules.");
+  if (
+    (state.enemySchedules.length > 0 || state.modSchedules.length > 0) &&
+    (!Number.isFinite(dt) || dt < 0)
+  ) {
+    throw new Error("Invalid elapsed time for spawn schedules.");
   }
   const activePlayers = new Map(state.activePlayers);
   const health = new Map(state.health);
@@ -484,6 +516,22 @@ export function advanceGame(
       return { ...schedule, remaining };
     });
   }
+  let modSchedules = state.modSchedules;
+  let nextModId = state.nextModId;
+  if (modSchedules.length > 0 && !gameOutcome({ ...state, activePlayers })) {
+    modSchedules = modSchedules.map((schedule) => {
+      let remaining = schedule.remaining - dt;
+      while (remaining <= 1e-9) {
+        if (nextModId >= Number.MAX_SAFE_INTEGER) throw new Error("Mod spawn ID limit exceeded.");
+        (arenaMods ??= [...state.arenaMods]).push(
+          spawnArenaMod(schedule.definition, `mod-${nextModId++}`, random),
+        );
+        remaining += sampleIsh(schedule.interval, random);
+        changed = true;
+      }
+      return { ...schedule, remaining };
+    });
+  }
   return {
     state: {
       ...state,
@@ -492,6 +540,8 @@ export function advanceGame(
       enemies,
       enemySchedules,
       nextEnemyId,
+      modSchedules,
+      nextModId,
       arenaMods: arenaMods ?? state.arenaMods,
       curse,
     },

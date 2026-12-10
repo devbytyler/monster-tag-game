@@ -3,7 +3,6 @@ import { ENEMY_RADIUS } from "./enemy";
 import {
   advanceGame,
   createGame,
-  DEFAULT_GAME_CONFIG,
   gameOutcome,
   removeGamePlayer,
   restoreGame,
@@ -13,6 +12,7 @@ import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS } from "./arena";
 import { advancePlayer, PLAYER_RADIUS } from "./player";
 import { ish, sampleIsh } from "./ish";
 import { every } from "./every";
+import { createArenaMods } from "./mod";
 import { repeat } from "./repeat";
 
 const random = () => 0;
@@ -39,6 +39,59 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("spawns timed mods at tick deadlines, catches up, and never reuses IDs", () => {
+    const life = { name: "life", stat: "health" as const, amount: 1, time: null };
+    const config = { enemies: [], mods: [life, every(3, life)] };
+    const player = { id: "one", health: 1, velocity: 0 };
+    const initial = createGame([player], () => 0.5, config);
+    expect(initial.arenaMods.map(({ id }) => id)).toEqual(["mod-1"]);
+    const cleared = {
+      ...initial,
+      arenaMods: [],
+      activePlayers: new Map(
+        Array.from(initial.activePlayers, ([id, player]) => [
+          id,
+          { ...player, position: { x: 20, y: 20 } },
+        ]),
+      ),
+    };
+    const waiting = advanceGame(cleared, new Map(), 2.99, () => 0.5);
+    expect(waiting.state.arenaMods).toEqual([]);
+    const spawned = advanceGame(waiting.state, new Map(), 0.01, () => 0.5);
+    expect(spawned.changed).toBe(true);
+    expect(spawned.state.arenaMods.map(({ id }) => id)).toEqual(["mod-2"]);
+    expect(initial.arenaMods).toHaveLength(1);
+    const caughtUp = advanceGame(spawned.state, new Map(), 6, () => 0.25);
+    expect(caughtUp.state.arenaMods.map(({ id }) => id)).toEqual(["mod-2", "mod-3", "mod-4"]);
+    const restored = restoreGame(
+      [{ ...player, position: { x: 100, y: 100 }, isCursed: true }],
+      false,
+      () => 0.5,
+      config,
+    );
+    expect(restored.arenaMods).toHaveLength(1);
+    expect(restored.modSchedules[0].remaining).toBe(3);
+  });
+
+  it("resamples ish mod intervals, stops after game over, and validates schedules", () => {
+    const life = { name: "life", stat: "health" as const, amount: 1, time: null };
+    const config = { enemies: [], mods: [every(ish(10), life)] };
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], () => 0, config);
+    expect(game.modSchedules[0].remaining).toBe(9);
+    const spawned = advanceGame(game, new Map(), 9, () => 0.999);
+    expect(spawned.state.arenaMods).toHaveLength(1);
+    expect(spawned.state.modSchedules[0].remaining).toBeCloseTo(10.998);
+    const ended = removeGamePlayer(game, "one", "forfeit", random);
+    expect(advanceGame(ended, new Map(), 30, random).state.arenaMods).toEqual([]);
+    expect(() => advanceGame(game, new Map(), NaN, random)).toThrow("Invalid elapsed time");
+    expect(() =>
+      createGame([{ id: "one", health: 1, velocity: 0 }], random, {
+        enemies: [],
+        mods: [life, every(3, { ...life, stat: "velocity" })],
+      }),
+    ).toThrow("Invalid mod at index 1");
+  });
+
   it("samples each ish interval when the schedule starts and after each spawn", () => {
     const rng = vi.fn(() => 0);
     const game = createGame([{ id: "one", health: 1, velocity: 0 }], rng, {
@@ -224,6 +277,40 @@ describe("game simulation", () => {
     }
   });
 
+  it("lazily defines mixed mods for previews, matches, and restoration", () => {
+    const define = vi.fn(() => ({
+      name: "haste",
+      stat: "velocity" as const,
+      amount: 50,
+      time: 10,
+    }));
+    const mods = [
+      repeat(2, define),
+      { name: "life", stat: "health" as const, amount: 1, time: null },
+    ];
+    const config = { enemies: [], mods };
+    const player = { id: "one", health: 1, velocity: 150 };
+    expect(define).not.toHaveBeenCalled();
+
+    const preview = createArenaMods(mods, random);
+    const game = createGame([player], random, config);
+    const rematch = createGame([player], random, config);
+    const restored = restoreGame(
+      [{ ...player, position: { x: 100, y: 100 }, isCursed: true }],
+      false,
+      random,
+      config,
+    );
+    for (const pickups of [preview, game.arenaMods, rematch.arenaMods, restored.arenaMods]) {
+      expect(pickups.map(({ id, name }) => [id, name])).toEqual([
+        ["mod-1", "haste"],
+        ["mod-2", "haste"],
+        ["mod-3", "life"],
+      ]);
+    }
+    expect(define).toHaveBeenCalledTimes(8);
+  });
+
   it("uses injected randomness for deterministic initial state", () => {
     const players = [
       { id: "one", health: 1, velocity: 150 },
@@ -236,20 +323,23 @@ describe("game simulation", () => {
       };
     };
     const config = {
-      ...DEFAULT_GAME_CONFIG,
       enemies: repeat(5, () => ({
         velocity: ish(50),
         acceleration: ish(2.5),
       })),
+      mods: [
+        repeat(2, () => ({ name: "haste", stat: "velocity" as const, amount: 50, time: 10 })),
+        every(3, { name: "life", stat: "health" as const, amount: 1, time: null }),
+      ],
     };
     const game = createGame(players, seeded(), config);
     expect(game).toEqual(createGame(players, seeded(), config));
     expect(game.enemies.map(({ position }) => position)).not.toEqual(
       createGame(players, seeded(43), config).enemies.map(({ position }) => position),
     );
-    expect(game.arenaMods).toHaveLength(DEFAULT_GAME_CONFIG.mods.length);
-    expect(new Set(game.arenaMods.map((mod) => mod.id)).size).toBe(DEFAULT_GAME_CONFIG.mods.length);
-    expect(game.arenaMods.filter((mod) => mod.name === "life")).toHaveLength(1);
+    expect(game.arenaMods).toHaveLength(2);
+    expect(new Set(game.arenaMods.map((mod) => mod.id)).size).toBe(2);
+    expect(game.arenaMods.filter((mod) => mod.name === "life")).toHaveLength(0);
     expect(game.activePlayers.get("one")?.acceleration).toBe(0);
     expect(game.enemies.every((enemy) => enemy.velocity >= 45 && enemy.velocity < 55)).toBe(true);
     expect(
@@ -336,7 +426,7 @@ describe("game simulation", () => {
       { name: "life", stat: "health" as const, amount: 1, time: 10 },
     ];
     const game = createGame([{ id: "one", health: 1, velocity: 150 }], random, {
-      ...DEFAULT_GAME_CONFIG,
+      enemies: [],
       mods,
     });
 

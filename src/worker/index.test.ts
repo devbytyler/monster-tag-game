@@ -869,7 +869,7 @@ describe("worker", () => {
         type: "match_feed",
         entries: [
           {
-            id: Array.from(IMMEDIATE_ENEMIES).length + 2,
+            id: expect.any(Number),
             type: "player_respawned",
             name: first.state.name,
           },
@@ -1061,8 +1061,78 @@ describe("worker", () => {
       room.onClose(player);
     });
 
+    it("does not spawn timed enemies or pickups before their wall-clock deadline", () => {
+      vi.useFakeTimers();
+      const { createGame } = gameSimulation;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, {
+          enemies: [every(3, { velocity: 0 })],
+          mods: [every(3, { name: "life", stat: "health", amount: 1, time: null })],
+        }),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      vi.advanceTimersByTime(2999);
+      room.onMessage(player, JSON.stringify({ type: "resync" }));
+      const before = lastMessage(player);
+      if (before.type !== "room_state") throw new Error("Missing room state");
+      expect(before.arenaMods).toEqual([]);
+      expect(before.enemies).toEqual([]);
+      vi.advanceTimersByTime(1);
+      room.onMessage(player, JSON.stringify({ type: "resync" }));
+      const after = lastMessage(player);
+      if (after.type !== "room_state") throw new Error("Missing room state");
+      expect(after.arenaMods.map((mod) => mod.name)).toEqual(["life"]);
+      expect(after.enemies.map((enemy) => enemy.id)).toEqual(["enemy-1"]);
+      room.onClose(player);
+    });
+
+    it("broadcasts a full snapshot when a pickup is replaced in the same tick", () => {
+      vi.useFakeTimers();
+      const { createGame } = gameSimulation;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) => {
+        const life = { name: "life", stat: "health" as const, amount: 1, time: null };
+        const game = createGame(players, rng, {
+          enemies: [],
+          mods: [life, every(TICK_SECONDS, life)],
+        });
+        const player = game.activePlayers.get(players[0].id);
+        if (!player) throw new Error("Missing player");
+        return {
+          ...game,
+          arenaMods: [{ ...game.arenaMods[0], position: player.position }],
+        };
+      });
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, { request: new Request("https://example.test/room?snapshot=2") });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      broadcast.mockClear();
+      vi.advanceTimersToNextTimer();
+      const message = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (message.type !== "room_state") throw new Error("Missing pickup refresh");
+      expect(message.arenaMods.map(({ id }) => id)).toEqual(["mod-2"]);
+      expect(message.players[0].health).toBe(2);
+      room.onClose(player);
+    });
+
     it("broadcasts extra health without changing player speed", () => {
       vi.useFakeTimers();
+      const { createGame } = gameSimulation;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, {
+          ...DEFAULT_GAME_CONFIG,
+          mods: [{ name: "life", stat: "health", amount: 1, time: null }],
+        }),
+      );
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
@@ -1071,7 +1141,7 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       vi.spyOn(Math, "random")
         .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(0.645)
+        .mockReturnValueOnce(0.5)
         .mockReturnValueOnce(0.5)
         .mockReturnValue(0.5);
       room.onMessage(player, JSON.stringify({ type: "start" }));
@@ -1093,6 +1163,11 @@ describe("worker", () => {
 
     it("broadcasts signed velocity for correct client-side prediction", () => {
       vi.useFakeTimers();
+      const { createGame } = gameSimulation;
+      const mods = [{ name: "drag", stat: "velocity" as const, amount: -50, time: 10 }];
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, { enemies: [], mods }),
+      );
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const player = makeConnection("one");
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
@@ -1101,9 +1176,7 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       if (!player.state) throw new Error("Missing player state");
       player.setState({ ...player.state, velocity: 30 });
-      const drag = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5).find(
-        (mod) => mod.name === "drag",
-      );
+      const drag = createArenaMods(mods, () => 0.5)[0];
       if (!drag) throw new Error("Missing drag pickup");
       const spawnRandom = (drag.position.x - PLAYER_RADIUS) / (ARENA_WIDTH - 2 * PLAYER_RADIUS);
       vi.spyOn(Math, "random")

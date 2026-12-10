@@ -75,7 +75,7 @@ The project targets **$0/month** on the **Cloudflare Workers Free plan** (~28.2 
   - **Inbound WebSocket messages are metered at 20:1** (20 incoming messages = 1 billed request).
   - Primary cost meter is active wall-clock room duration (`128 MB × seconds`).
 - **Mandatory Cost Rules:**
-  1. **No zombie timers:** Always `clearInterval` the game loop when a match ends or when the last player disconnects (`connections === 0`) so the Durable Object hibernates and stops consuming `GB-s`.
+  1. **No zombie timers:** Always `clearTimeout` the game loop when a match ends or when the last player disconnects (`connections === 0`) so the Durable Object hibernates and stops consuming `GB-s`.
   2. **No storage writes in the tick loop:** Keep active match state purely in memory; only write to SQLite/D1 at match end (e.g., recording wins/stats).
   3. **Keep inbound traffic lean:** Send input deltas on key press/release rather than continuous 60Hz client streams.
 

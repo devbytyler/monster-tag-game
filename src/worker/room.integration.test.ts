@@ -1,6 +1,6 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   applyRoomDelta,
   applyRoomTick,
@@ -23,15 +23,17 @@ class TestClient {
 
   async next(predicate: (message: ServerMessage) => boolean): Promise<ServerMessage> {
     const deadline = Date.now() + 5000;
+    const timeoutError = () =>
+      new Error(`Timed out waiting for a room message matching ${predicate.toString()}`);
     for (;;) {
       const index = this.messages.findIndex(predicate);
       if (index !== -1) return this.messages.splice(index, 1)[0];
       const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error("Timed out waiting for a room message");
+      if (remaining <= 0) throw timeoutError();
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.notify = undefined;
-          reject(new Error("Timed out waiting for a room message"));
+          reject(timeoutError());
         }, remaining);
         this.notify = () => {
           clearTimeout(timer);
@@ -73,8 +75,11 @@ describe("room WebSocket integration", () => {
     url = `ws://127.0.0.1:${address.port}/parties/game-room/INTEGRATION`;
   }, 30000);
 
+  afterEach(async () => {
+    await Promise.all(clients.splice(0).map((client) => client.close()));
+  });
+
   afterAll(async () => {
-    await Promise.all(clients.map((client) => client.close()));
     await server?.close();
   });
 
@@ -119,16 +124,6 @@ describe("room WebSocket integration", () => {
       type: "pong",
       connections: 2,
     });
-    expect(started.arenaMods).toHaveLength(7);
-    expect(started.arenaMods[0]).toEqual({
-      id: expect.any(String),
-      position: { x: expect.any(Number), y: expect.any(Number) },
-      name: "haste",
-      stat: "velocity",
-      amount: 50,
-      time: 10,
-    });
-    expect(started.arenaMods.filter((mod) => mod.name === "life")).toHaveLength(1);
     expect(started.players.every((player) => player.mods.length === 0)).toBe(true);
     const firstSpawn = started.players.find((player) => player.id === "one")?.position;
     const secondSpawn = started.players.find((player) => player.id === "two")?.position;

@@ -9,6 +9,7 @@ import {
 import { ENEMY_RADIUS } from "./enemy";
 import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
 import { PLAYER_RADIUS } from "./player";
+import { repeat } from "./repeat";
 
 describe("mods", () => {
   it.each([
@@ -50,6 +51,14 @@ describe("mods", () => {
     expect(createArenaMods(mods, () => 0)[0].position.x).toBe(9);
     const right = createArenaMods(mods, () => 1 - Number.EPSILON);
     expect(right[right.length - 1].position.x).toBe(ARENA_WIDTH - 9);
+  });
+
+  it("validates repeated mods together with individual definitions", () => {
+    const haste: Mod = { name: "haste", stat: "velocity", amount: 50, time: 10 };
+    expect(() =>
+      createArenaMods([repeat(2, () => haste), { ...haste, stat: "health" }], () => 0.5),
+    ).toThrow("Invalid mod at index 2.");
+    expect(createArenaMods([repeat(0, () => haste)], () => 0.5)).toEqual([]);
   });
 
   it("applies and expires each stat independently without affecting missing stats", () => {
