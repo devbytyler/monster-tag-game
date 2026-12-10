@@ -62,55 +62,63 @@ function App() {
       {roomCode ? (
         <RoomView key={roomCode} roomCode={roomCode} onLeave={leaveRoom} />
       ) : (
-        <div className="w-full max-w-md space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl">
-          <header className="space-y-2 text-center">
-            <h1 className="text-4xl font-black tracking-tight text-red-500">Cursed!</h1>
-            <p className="text-sm text-zinc-400">Real-time multiplayer tag &amp; survival</p>
+        <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/70 shadow-2xl">
+          <header>
+            <img
+              src="/assets/cursed-title.png"
+              alt="Cursed! monster chase"
+              className="block aspect-[16/9] w-full object-cover"
+            />
+            <p className="px-6 pt-4 text-center text-sm text-zinc-400">
+              Real-time multiplayer tag &amp; survival
+            </p>
           </header>
 
-          <button
-            type="button"
-            onClick={handleCreateRoom}
-            className="w-full cursor-pointer rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-500"
-          >
-            Create Room
-          </button>
+          <div className="space-y-6 p-6">
+            <button
+              type="button"
+              onClick={handleCreateRoom}
+              className="w-full cursor-pointer rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-500"
+            >
+              Create Room
+            </button>
 
-          <div className="relative flex items-center">
-            <div className="grow border-t border-zinc-800" />
-            <span className="mx-3 text-xs tracking-wider text-zinc-500 uppercase">or join</span>
-            <div className="grow border-t border-zinc-800" />
-          </div>
-
-          <form onSubmit={handleJoinSubmit} className="space-y-3">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={joinInput}
-                onChange={(e) => {
-                  const lettersOnly = e.target.value
-                    .replace(/[^a-zA-Z]/g, "")
-                    .slice(0, ROOM_CODE_LENGTH);
-                  setJoinInput(lettersOnly.toUpperCase());
-                  if (joinError) setJoinError(null);
-                }}
-                placeholder="ABCDEF"
-                maxLength={ROOM_CODE_LENGTH}
-                autoComplete="off"
-                spellCheck={false}
-                aria-label="Room code"
-                className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-center font-mono text-base tracking-[0.25em] text-zinc-100 uppercase placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={joinInput.length !== ROOM_CODE_LENGTH}
-                className="h-11 cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-5 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Join
-              </button>
+            <div className="relative flex items-center">
+              <div className="grow border-t border-zinc-800" />
+              <span className="mx-3 text-xs tracking-wider text-zinc-500 uppercase">or join</span>
+              <div className="grow border-t border-zinc-800" />
             </div>
-            {joinError && <p className="text-center text-xs text-rose-400">{joinError}</p>}
-          </form>
+
+            <form onSubmit={handleJoinSubmit} className="space-y-3">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={joinInput}
+                  onChange={(e) => {
+                    const lettersOnly = e.target.value
+                      .replace(/[^a-zA-Z]/g, "")
+                      .slice(0, ROOM_CODE_LENGTH);
+                    setJoinInput(lettersOnly.toUpperCase());
+                    if (joinError) setJoinError(null);
+                  }}
+                  placeholder="ABCDEF"
+                  maxLength={ROOM_CODE_LENGTH}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Room code"
+                  className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-center font-mono text-base tracking-[0.25em] text-zinc-100 uppercase placeholder:text-zinc-600 focus:border-red-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={joinInput.length !== ROOM_CODE_LENGTH}
+                  className="h-11 cursor-pointer rounded-lg border border-zinc-700 bg-zinc-800 px-5 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Join
+                </button>
+              </div>
+              {joinError && <p className="text-center text-xs text-rose-400">{joinError}</p>}
+            </form>
+          </div>
         </div>
       )}
     </main>

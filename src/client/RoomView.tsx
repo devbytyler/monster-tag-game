@@ -272,7 +272,10 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       const now = performance.now();
       setSurvivalTime((time) =>
         time && time.receivedAt !== null
-          ? { elapsedMs: time.elapsedMs + now - time.receivedAt, receivedAt: null }
+          ? {
+              elapsedMs: time.elapsedMs + now - time.receivedAt,
+              receivedAt: null,
+            }
           : time,
       );
       updateDebug("Disconnected.");
@@ -318,7 +321,12 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               : message.type === "d"
                 ? applyRoomDelta(base, message)
                 : base?.started && base.matchElapsedMs === undefined
-                  ? { ...base, matchElapsedMs: 0, matchTick: 0, arenaStartId: undefined }
+                  ? {
+                      ...base,
+                      matchElapsedMs: 0,
+                      matchTick: 0,
+                      arenaStartId: undefined,
+                    }
                   : null;
         if (!next) {
           resync(MISSING_SNAPSHOT);
@@ -343,7 +351,10 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           const isAlive = alive(next);
           const wasAlive = alive(previous);
           if (isAlive && !wasAlive && next.matchElapsedMs !== undefined) {
-            setSurvivalTime({ elapsedMs: next.matchElapsedMs, receivedAt: now });
+            setSurvivalTime({
+              elapsedMs: next.matchElapsedMs,
+              receivedAt: now,
+            });
           } else if (!isAlive && wasAlive) {
             const elapsedMs = next.started ? next.matchElapsedMs : previous?.matchElapsedMs;
             if (elapsedMs !== undefined) setSurvivalTime({ elapsedMs, receivedAt: null });
@@ -358,7 +369,10 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           gameSnapshot.push(next, now, next.matchElapsedMs);
           if (next.impacts) {
             const cues = impactCues.current.filter(({ expiresAt }) => expiresAt > now);
-            cues.push({ impacts: next.impacts, expiresAt: now + IMPACT_CUE_MS });
+            cues.push({
+              impacts: next.impacts,
+              expiresAt: now + IMPACT_CUE_MS,
+            });
             impactCues.current = cues;
           }
         }
@@ -680,7 +694,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
                 onClick={onLeave}
                 className="w-full cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-zinc-400 transition hover:bg-zinc-800/60 hover:text-zinc-200"
               >
-                Leave Room
+                Exit room
               </button>
             </div>
           </section>
@@ -690,7 +704,6 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
       <details
         ref={detailsRef}
-        open={!showingGame}
         onToggle={() =>
           updateDebug(status === "disconnected" ? "Disconnected." : "Waiting for room state...")
         }
