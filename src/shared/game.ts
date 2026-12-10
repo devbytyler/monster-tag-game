@@ -88,11 +88,19 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [
     every(
       ish(5),
-      sample([
-        { name: "golem", velocity: ish(50), acceleration: 2 },
-        { name: "demon", velocity: ish(50), acceleration: 2 },
-        { name: "creature", velocity: ish(50), acceleration: 2 },
-      ]),
+      sample(
+        [
+          "golem-1",
+          "golem-2",
+          "golem-3",
+          "skeleton-1",
+          "skeleton-2",
+          "skeleton-3",
+          "orc",
+          "ogre",
+          "goblin",
+        ].map((name) => ({ name, velocity: ish(50), acceleration: ish(2) })),
+      ),
     ),
   ],
   mods: [

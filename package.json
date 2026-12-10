@@ -20,7 +20,8 @@
     "typecheck": "tsc -b --noEmit",
     "validate": "pnpm run --parallel '/^(fmt:check|lint|typecheck|knip|test)$/'",
     "knip": "knip",
-    "prepare": "husky"
+    "prepare": "husky",
+    "sprites:prepare": "node scripts/prepare-sprite.mjs"
   },
   "dependencies": {
     "hono": "4.11.1",
@@ -46,6 +47,7 @@
     "lint-staged": "^17.6.3",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
+    "sharp": "0.35.2",
     "typescript": "5.9.3",
     "vite": "^7.0.0",
     "vitest": "^5.1.2",

@@ -197,11 +197,10 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   useEffect(() => {
     let disposed = false;
     let arena: typeof renderer = null;
-    const useGolem = new URLSearchParams(window.location.search).get("monster") === "golem";
     void import("./arenaRenderer")
       .then(async ({ createArenaRenderer }) => {
         if (disposed) return;
-        const prepared = await createArenaRenderer(useGolem);
+        const prepared = await createArenaRenderer();
         if (disposed) {
           prepared.destroy();
           return;

@@ -4,6 +4,7 @@ import type { EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
 import { loadCharacterPreview } from "./characterPreview";
+import { enemySkins } from "./enemySkins";
 import { getModAppearance } from "./modAppearance";
 
 const MARKER_RADIUS = 7;
@@ -25,6 +26,10 @@ interface PlayerMarker extends PositionedMarker {
   isLocal: boolean;
   isCursed: boolean;
   shielded: boolean;
+}
+
+interface EnemyMarker extends PositionedMarker {
+  name: string;
 }
 
 type CharacterPreview = Awaited<ReturnType<typeof loadCharacterPreview>>;
@@ -90,11 +95,29 @@ function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient, 
   return Object.assign(container, { body, shield, curse, preview, label });
 }
 
-function createEnemyMarker(monster: CharacterPreview) {
-  const preview = monster?.create();
+function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPreview) {
+  let currentName = name;
+  let preview = getSkin(name)?.create();
+  let body: Container =
+    preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc);
   const container = new Container();
-  container.addChild(preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc));
-  return Object.assign(container, { preview });
+  container.addChild(body);
+  return Object.assign(container, {
+    reset() {
+      preview?.reset();
+    },
+    update(enemy: EnemyMarker, now: number) {
+      if (currentName !== enemy.name) {
+        currentName = enemy.name;
+        container.removeChild(body);
+        body.destroy();
+        preview = getSkin(currentName)?.create();
+        body = preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc);
+        container.addChild(body);
+      }
+      preview?.update(enemy.position, now);
+    },
+  });
 }
 
 function createPickupMarker(mod: ArenaMod) {
@@ -142,8 +165,8 @@ function markerLayer<Marker extends PositionedMarker, View extends Container>(
   };
 }
 
-export async function createArenaRenderer(useGolem: boolean) {
-  const [renderer, [soldier, monster]] = await Promise.all([
+export async function createArenaRenderer() {
+  const [renderer, [soldier, monsters]] = await Promise.all([
     autoDetectRenderer({
       width: ARENA_WIDTH,
       height: ARENA_HEIGHT,
@@ -154,11 +177,22 @@ export async function createArenaRenderer(useGolem: boolean) {
     }),
     Promise.all([
       loadPreview("Soldier"),
-      useGolem
-        ? loadPreview("Golem_1").then((preview) => preview ?? loadPreview("Blood Monster_A"))
-        : loadPreview("Blood Monster_A"),
+      Promise.all(
+        (Object.keys(enemySkins) as (keyof typeof enemySkins)[]).map(
+          async (name) => [name, await loadPreview(name)] as const,
+        ),
+      ),
     ]),
   ]);
+  const skins = new Map<string, CharacterPreview>(monsters);
+  const unknownSkins = new Set<string>();
+  const getSkin = (name: string) => {
+    if (!skins.has(name) && !unknownSkins.has(name)) {
+      console.warn(`No enemy skin is registered for "${name}".`);
+      unknownSkins.add(name);
+    }
+    return skins.get(name) ?? null;
+  };
   renderer.canvas.className = "block h-auto w-full";
   renderer.canvas.setAttribute("aria-label", ARENA_LABEL);
   const curseGlow = new FillGradient({
@@ -179,8 +213,8 @@ export async function createArenaRenderer(useGolem: boolean) {
   const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>((player) =>
     createPlayerMarker(soldier, curseGlow, player.name),
   );
-  const enemies = markerLayer<PositionedMarker, ReturnType<typeof createEnemyMarker>>(() =>
-    createEnemyMarker(monster),
+  const enemies = markerLayer<EnemyMarker, ReturnType<typeof createEnemyMarker>>((enemy) =>
+    createEnemyMarker(enemy.name, getSkin),
   );
   const impacts = new Graphics();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -190,11 +224,12 @@ export async function createArenaRenderer(useGolem: boolean) {
     ...mod,
     id: `preview-${mod.id}`,
   }));
-  const enemyLayout = Array.from(DEFAULT_GAME_CONFIG.enemies, (_, index) => ({
+  const enemyLayout = monsters.map(([name], index) => ({
     id: `enemy-${index + 1}`,
+    name,
     position: { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 },
   }));
-  for (const preview of [soldier, monster]) {
+  for (const preview of [soldier, ...monsters.map(([, skin]) => skin)]) {
     for (const sheet of preview?.sheets ?? []) renderer.texture.initSource(sheet.source);
   }
   let preparedRoster: string | null = null;
@@ -206,7 +241,7 @@ export async function createArenaRenderer(useGolem: boolean) {
       if (signature === preparedRoster) return;
       // These offscreen positions just exercise the render paths; the first snapshot supplies the real layout.
       pickups.sync(pickupLayout);
-      enemies.sync(enemyLayout, (view) => view.preview?.reset());
+      enemies.sync(enemyLayout, (view) => view.reset());
       players.sync(
         roster.map((player, index) => ({
           ...player,
@@ -233,7 +268,7 @@ export async function createArenaRenderer(useGolem: boolean) {
     draw(
       now: number,
       visiblePlayers: readonly PlayerMarker[],
-      visibleEnemies: readonly PositionedMarker[],
+      visibleEnemies: readonly EnemyMarker[],
       arenaMods: readonly ArenaMod[],
       cues: readonly { impacts: readonly EnemyImpact[] }[],
     ) {
@@ -257,7 +292,7 @@ export async function createArenaRenderer(useGolem: boolean) {
         if (player.isCursed) view.curse.update(now, reducedMotion.matches);
         view.preview?.update(player.position, now);
       });
-      enemies.sync(visibleEnemies, (view, enemy) => view.preview?.update(enemy.position, now));
+      enemies.sync(visibleEnemies, (view, enemy) => view.update(enemy, now));
 
       if (cues.length || impacts.visible) {
         impacts.clear();
@@ -276,7 +311,7 @@ export async function createArenaRenderer(useGolem: boolean) {
       stage.destroy({ children: true });
       curseGlow.destroy();
       soldier?.destroy();
-      monster?.destroy();
+      for (const [, monster] of monsters) monster?.destroy();
       renderer.destroy({ removeView: true });
     },
   };

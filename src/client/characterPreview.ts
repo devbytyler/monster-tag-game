@@ -1,17 +1,16 @@
 import { Assets, Rectangle, Sprite, Texture } from "pixi.js";
 import type { Position } from "../shared/arena";
-import golemSheet from "./assets/Golem_1.webp?no-inline";
+import { enemySkins } from "./enemySkins";
 
-const SHEETS = import.meta.glob<string>(
-  ["./assets/Soldier_{Idle,Walk}.png", "./assets/Blood Monster_A_{Idle,Walk}.png"],
-  { eager: true, import: "default", query: "?inline" },
-);
+const SHEETS = import.meta.glob<string>("./assets/Soldier_{Idle,Walk}.png", {
+  eager: true,
+  import: "default",
+  query: "?inline",
+});
 const FRAME_SIZE = 100;
-const GOLEM_FRAME_SIZE = 48;
-const GOLEM_IDLE_FRAMES = 9;
-const GOLEM_WALK_FRAMES = 8;
-// Center the opaque art on the collision position, not the transparent frame.
-const ANCHOR_X = { Soldier: 0.5, "Blood Monster_A": 0.52 };
+const ENEMY_FRAME_SIZE = 48;
+const ENEMY_IDLE_FRAMES = 9;
+const ENEMY_WALK_FRAMES = 8;
 
 function sliceFrames(sheet: Texture, size: number) {
   sheet.source.scaleMode = "nearest";
@@ -79,20 +78,20 @@ function createPreview(
   };
 }
 
-export async function loadCharacterPreview(name: keyof typeof ANCHOR_X | "Golem_1") {
-  if (name === "Golem_1") {
-    const sheet = await Assets.load<Texture>(golemSheet);
+export async function loadCharacterPreview(name: "Soldier" | keyof typeof enemySkins) {
+  if (name !== "Soldier") {
+    const sheet = await Assets.load<Texture>(enemySkins[name]);
     if (
-      sheet.height !== GOLEM_FRAME_SIZE ||
-      sheet.width !== GOLEM_FRAME_SIZE * (GOLEM_IDLE_FRAMES + GOLEM_WALK_FRAMES)
+      sheet.height !== ENEMY_FRAME_SIZE ||
+      sheet.width !== ENEMY_FRAME_SIZE * (ENEMY_IDLE_FRAMES + ENEMY_WALK_FRAMES)
     ) {
-      throw new Error("Golem_1 sheet must contain 9 idle and 8 walking frames of 48×48 pixels.");
+      throw new Error(`${name} sheet must contain 9 idle and 8 walking frames of 48×48 pixels.`);
     }
-    const frames = sliceFrames(sheet, GOLEM_FRAME_SIZE);
+    const frames = sliceFrames(sheet, ENEMY_FRAME_SIZE);
     return createPreview(
       [sheet],
-      frames.slice(0, GOLEM_IDLE_FRAMES),
-      frames.slice(GOLEM_IDLE_FRAMES),
+      frames.slice(0, ENEMY_IDLE_FRAMES),
+      frames.slice(ENEMY_IDLE_FRAMES),
       0.5,
       0.5,
     );
@@ -115,5 +114,5 @@ export async function loadCharacterPreview(name: keyof typeof ANCHOR_X | "Golem_
     throw new Error(`${name} sheets must contain one row of 100×100 frames.`);
   }
   const [idleFrames, walkFrames] = textures.map((sheet) => sliceFrames(sheet, FRAME_SIZE));
-  return createPreview(textures, idleFrames, walkFrames, ANCHOR_X[name]);
+  return createPreview(textures, idleFrames, walkFrames, 0.5);
 }

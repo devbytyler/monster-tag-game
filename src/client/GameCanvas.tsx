@@ -194,6 +194,7 @@ export function GameCanvas({
               const to = findEntity(sample.to.enemies, index, from.id);
               return {
                 id: from.id,
+                name: from.name,
                 position: to
                   ? interpolatePosition(from.position, to.position, sample.progress)
                   : from.position,
