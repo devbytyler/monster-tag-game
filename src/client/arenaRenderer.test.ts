@@ -175,7 +175,7 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(14);
+    expect(mocks.initSource).toHaveBeenCalledTimes(16);
 
     const enemy = (id: string, name: string) => ({ id, name, position: { x: 10, y: 10 } });
     arena.draw(0, [], [enemy("1", "golem-1"), enemy("2", "ogre"), enemy("3", "unknown")], [], []);
@@ -201,7 +201,7 @@ describe("potion pickups", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.loadTexture).toHaveBeenCalledTimes(4);
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(6);
     const mods = ["haste", "drag", "life", "shield", "other"].map((name) => ({
       id: name,
       name,
@@ -212,21 +212,17 @@ describe("potion pickups", () => {
     arena.draw(0, [], [], mods, []);
     const stage = mocks.render.mock.lastCall?.[0];
     const markers = stage.children[0].children;
+    expect(markers[4].children).toHaveLength(2);
+    expect(markers[4].children[0].options).toMatchObject({
+      tint: getModAppearance("other").color,
+      texture: { source: { url: expect.stringContaining("potion-tint") } },
+    });
+    expect(markers[4].children[1].options).toMatchObject({
+      texture: { source: { url: expect.stringContaining("potion-base") } },
+    });
     for (const [index, name] of [
       [0, "haste"],
       [1, "drag"],
-      [4, "other"],
-    ] as const) {
-      expect(markers[index].children).toHaveLength(2);
-      expect(markers[index].children[0].options).toMatchObject({
-        tint: getModAppearance(name).color,
-        texture: { source: { url: expect.stringContaining("potion-tint") } },
-      });
-      expect(markers[index].children[1].options).toMatchObject({
-        texture: { source: { url: expect.stringContaining("potion-base") } },
-      });
-    }
-    for (const [index, name] of [
       [2, "life"],
       [3, "shield"],
     ] as const) {
@@ -236,6 +232,8 @@ describe("potion pickups", () => {
       });
       expect(markers[index].children[0].options.tint).toBeUndefined();
     }
+    expect(getModAppearance("haste").sprite).toContain("haste.webp");
+    expect(getModAppearance("drag").sprite).toContain("drag.webp");
     expect(markers[2].children[0].options.width).toBeLessThan(markers[3].children[0].options.width);
     arena.destroy();
   });
@@ -272,7 +270,7 @@ describe("potion pickups", () => {
       0,
       [],
       [],
-      [{ id: "1", name: "haste", position: { x: 10, y: 10 }, velocity: 50, time: 10 }],
+      [{ id: "1", name: "other", position: { x: 10, y: 10 }, velocity: 50, time: 10 }],
       [],
     );
     const stage = mocks.render.mock.lastCall?.[0];

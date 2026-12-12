@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "./arena";
 import { ENEMY_RADIUS } from "./enemy";
 import { MOD_RADIUS } from "./mod";
-import { PLAYER_RADIUS } from "./player";
+import { EXHAUSTION_SECONDS, MAX_STAMINA, PLAYER_RADIUS } from "./player";
 
 const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
 const NumericModSchema = z.strictObject({
@@ -101,6 +101,9 @@ const PlayerTickSchema = z.object({
   acceleration: z.number().finite().min(0),
   mods: z.array(ActiveModSchema),
   respawnVersion: z.number().int().nonnegative(),
+  stamina: z.number().finite().min(0).max(MAX_STAMINA),
+  exhaustion: z.number().finite().min(0).max(EXHAUSTION_SECONDS),
+  movementSpeed: z.number().finite().nonnegative(),
   position: PlayerPositionSchema.nullable(),
 });
 const RoomStateSchema = z.object({
@@ -134,6 +137,16 @@ const RoomDeltaSchema = z.object({
     .optional(),
   e: z
     .array(z.tuple([rosterIndex, EnemyPositionSchema.shape.x, EnemyPositionSchema.shape.y]))
+    .optional(),
+  s: z
+    .array(
+      z.tuple([
+        rosterIndex,
+        z.number().min(0).max(MAX_STAMINA),
+        z.number().min(0).max(EXHAUSTION_SECONDS),
+        z.number().finite().nonnegative(),
+      ]),
+    )
     .optional(),
 });
 const MatchLiveSchema = z.object({ type: z.literal("match_live") });
@@ -187,6 +200,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("move"),
     x: z.number().int().min(-1).max(1),
     y: z.number().int().min(-1).max(1),
+    sprint: z.boolean().optional(),
   }),
 ]);
 
@@ -237,6 +251,7 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
 
 // Subpixel precision for display and prediction only; collisions use the full-precision server state.
 const wireCoordinate = (value: number) => Math.round(value * 10) / 10;
+const wireExhaustion = (value: number) => Math.ceil(value * 10) / 10;
 
 type MovingEntity = RoomState["enemies"][number] | RoomState["players"][number];
 type Move = [index: number, x: number, y: number];
@@ -276,7 +291,28 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
   // Enemy movement is never predicted on the client; only keyframes carry its stats.
   const e = entityMoves(previous.enemies, current.enemies, false);
   if (!p || !e) return null;
-  return { type: "d", t, n, ...(p.length && { p }), ...(e.length && { e }) };
+  const s: [number, number, number, number][] = [];
+  for (const [index, player] of current.players.entries()) {
+    const old = previous.players[index];
+    const stamina = wireCoordinate(player.stamina);
+    const exhaustion = wireExhaustion(player.exhaustion);
+    const movementSpeed = player.movementSpeed;
+    if (
+      stamina !== wireCoordinate(old.stamina) ||
+      exhaustion !== wireExhaustion(old.exhaustion) ||
+      movementSpeed !== old.movementSpeed
+    ) {
+      s.push([index, stamina, exhaustion, movementSpeed]);
+    }
+  }
+  return {
+    type: "d",
+    t,
+    n,
+    ...(p.length && { p }),
+    ...(e.length && { e }),
+    ...(s.length && { s }),
+  };
 }
 
 function applyMoves<T extends MovingEntity>(entities: T[], moves: Move[] | undefined, dt: number) {
@@ -313,9 +349,17 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
   )
     return null;
   const dt = (delta.n - base.matchTick) * TICK_SECONDS;
-  const players = applyMoves(base.players, delta.p, dt);
+  let players = applyMoves(base.players, delta.p, dt);
   const enemies = applyMoves(base.enemies, delta.e, dt);
   if (!players || !enemies) return null;
+  let previousIndex = -1;
+  for (const [index, stamina, exhaustion, movementSpeed] of delta.s ?? []) {
+    const player = players[index];
+    if (!player || index <= previousIndex) return null;
+    if (players === base.players) players = players.slice();
+    players[index] = { ...player, stamina, exhaustion, movementSpeed };
+    previousIndex = index;
+  }
   return {
     ...base,
     matchElapsedMs: delta.t,

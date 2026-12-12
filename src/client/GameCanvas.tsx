@@ -37,6 +37,8 @@ const movementKeys = new Set([
   "KeyA",
   "KeyS",
   "KeyD",
+  "ShiftLeft",
+  "ShiftRight",
 ]);
 
 function findEntity<T extends { id: string }>(entities: readonly T[], index: number, id: string) {
@@ -68,7 +70,7 @@ export function GameCanvas({
 
   useEffect(() => {
     const keys = new Set<string>();
-    let input: MovementInput = { x: 0, y: 0 };
+    let input: MovementInput = { x: 0, y: 0, sprint: false };
     const updateInput = () => {
       const next = {
         x:
@@ -77,8 +79,9 @@ export function GameCanvas({
         y:
           Number(keys.has("ArrowDown") || keys.has("KeyS")) -
           Number(keys.has("ArrowUp") || keys.has("KeyW")),
+        sprint: keys.has("ShiftLeft") || keys.has("ShiftRight"),
       };
-      if (next.x !== input.x || next.y !== input.y) {
+      if (next.x !== input.x || next.y !== input.y || next.sprint !== input.sprint) {
         input = next;
         onInputChange(input);
       }
@@ -184,7 +187,7 @@ export function GameCanvas({
                   id: player.id,
                   name: player.name,
                   position,
-                  velocity: player.velocity,
+                  velocity: player.movementSpeed,
                   respawnVersion,
                   isLocal,
                   shielded,

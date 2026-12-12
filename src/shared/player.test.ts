@@ -1,9 +1,115 @@
 import { describe, expect, it } from "vitest";
 import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
-import { PLAYER_RADIUS, PLAYER_SPEED, advancePlayer, movePlayer } from "./player";
+import {
+  PLAYER_RADIUS,
+  PLAYER_SPEED,
+  advancePlayer,
+  movePlayer,
+  playerMovementSpeed,
+} from "./player";
 
 describe("player", () => {
   describe("player movement", () => {
+    it("reports the computed speed used by sprinting, stat changes, and exhaustion", () => {
+      const player = {
+        position: { x: 100, y: 100 },
+        velocity: 150,
+        acceleration: 0,
+        mods: [{ name: "haste", velocity: 50, time: 10 }],
+        respawnVersion: 0,
+        stamina: 100,
+        exhaustion: 0,
+      };
+      const input = { x: 1, y: 0, sprint: true };
+      const sprinted = advancePlayer(player, input, 0.1);
+      expect(playerMovementSpeed(player, input)).toBe(225);
+      expect((sprinted.position.x - player.position.x) / 0.1).toBeCloseTo(225);
+      const exhausted = { ...player, stamina: 80, exhaustion: 1 };
+      expect(playerMovementSpeed(exhausted, input)).toBe(112.5);
+      expect(
+        (advancePlayer(exhausted, input, 0.1).position.x - exhausted.position.x) / 0.1,
+      ).toBeCloseTo(112.5);
+      expect(playerMovementSpeed(exhausted, { x: 1, y: 0 })).toBe(112.5);
+      expect(playerMovementSpeed({ ...player, velocity: -50 }, input)).toBe(0);
+      expect(playerMovementSpeed(player, { x: 0, y: 0, sprint: true })).toBe(0);
+      const atWall = { ...player, position: { x: ARENA_WIDTH - PLAYER_RADIUS, y: 100 } };
+      expect(playerMovementSpeed(atWall, input)).toBe(0);
+      expect(playerMovementSpeed(atWall, { x: 1, y: 1, sprint: true })).toBeCloseTo(
+        225 / Math.SQRT2,
+      );
+    });
+
+    it("prevents sprinting until exhausted stamina is completely restored", () => {
+      const player = {
+        position: { x: 100, y: 100 },
+        velocity: 20,
+        acceleration: 0,
+        mods: [],
+        respawnVersion: 0,
+        stamina: 25,
+        exhaustion: 0,
+      };
+      const input = { x: 1, y: 0, sprint: true };
+      const exhausted = advancePlayer(player, input, 1);
+      expect(exhausted.position.x).toBeCloseTo(130);
+      expect(exhausted.velocity).toBe(20);
+      expect(exhausted.stamina).toBe(0);
+      expect(exhausted.exhaustion).toBe(5);
+      const cooling = advancePlayer(exhausted, input, 1);
+      expect(cooling.position.x).toBeCloseTo(145);
+      expect(cooling.stamina).toBeCloseTo(20);
+      expect(cooling.exhaustion).toBeCloseTo(4);
+      const almostRecovered = advancePlayer(cooling, input, 3.99);
+      expect(almostRecovered.position.x).toBeCloseTo(204.85);
+      expect(almostRecovered.stamina).toBeCloseTo(99.8);
+      expect(almostRecovered.exhaustion).toBeGreaterThan(0);
+      const resumed = advancePlayer(almostRecovered, input, 0.51);
+      expect(resumed.position.x).toBeCloseTo(220);
+      expect(resumed.stamina).toBeCloseTo(87.5);
+      expect(resumed.exhaustion).toBe(0);
+      const recovered = advancePlayer(resumed, { x: 0, y: 0, sprint: true }, 10);
+      expect(recovered.stamina).toBe(100);
+      expect(recovered.position).toEqual(resumed.position);
+    });
+
+    it("gives the same result across sprint and cooldown boundaries at different timesteps", () => {
+      const player = {
+        position: { x: 50, y: 100 },
+        velocity: 20,
+        acceleration: 10,
+        mods: [{ name: "haste", velocity: 10, time: 1.5 }],
+        respawnVersion: 0,
+        stamina: 25,
+        exhaustion: 0,
+      };
+      const input = { x: 1, y: 0, sprint: true };
+      const whole = advancePlayer(player, input, 6.5);
+      let stepped = player;
+      for (let i = 0; i < 65; i++) stepped = advancePlayer(stepped, input, 0.1);
+      expect(stepped.position.x).toBeCloseTo(whole.position.x);
+      expect(stepped.velocity).toBeCloseTo(whole.velocity);
+      expect(stepped.stamina).toBeCloseTo(whole.stamina);
+      expect(stepped.exhaustion).toBeCloseTo(whole.exhaustion);
+      expect(stepped.mods).toEqual(whole.mods);
+    });
+
+    it("clears exhaustion at full stamina after fixed simulation ticks", () => {
+      let player = {
+        position: { x: 100, y: 100 },
+        velocity: 20,
+        acceleration: 0,
+        mods: [],
+        respawnVersion: 0,
+        stamina: 0,
+        exhaustion: 5,
+      };
+      for (let tick = 0; tick < 150; tick++) {
+        player = advancePlayer(player, { x: 0, y: 0 }, 1 / 30);
+      }
+      expect(player.stamina).toBe(100);
+      expect(player.exhaustion).toBe(0);
+    });
+
     it("uses elapsed time and normalizes diagonal movement", () => {
       const start = { x: 320, y: 200 };
       const right = movePlayer(start, { x: 1, y: 0 }, PLAYER_SPEED, 0.5);
@@ -41,6 +147,8 @@ describe("player", () => {
         acceleration: 10,
         mods: [],
         respawnVersion: 0,
+        stamina: 100,
+        exhaustion: 0,
       };
       const input = { x: 1, y: 0 };
       const whole = advancePlayer(player, input, 1);
@@ -62,6 +170,8 @@ describe("player", () => {
         acceleration: 2.5,
         mods: [],
         respawnVersion: 0,
+        stamina: 100,
+        exhaustion: 0,
       };
       const input = { x: 1, y: 0 };
       const afterOneSecond = advancePlayer(player, input, 1);
@@ -76,6 +186,8 @@ describe("player", () => {
         acceleration: 10,
         mods: [],
         respawnVersion: 0,
+        stamina: 100,
+        exhaustion: 0,
       };
       const result = advancePlayer(player, { x: 1, y: 0 }, 1);
       expect(result.position.x).toBe(ARENA_WIDTH - PLAYER_RADIUS);

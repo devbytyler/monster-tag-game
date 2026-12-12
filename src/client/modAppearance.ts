@@ -1,7 +1,9 @@
 import heartUrl from "./assets/heart.webp";
 import shieldUrl from "./assets/shield.webp";
+import hasteUrl from "./assets/haste.webp";
+import dragUrl from "./assets/drag.webp";
 
-export const modSprites = { life: heartUrl, shield: shieldUrl };
+export const modSprites = { life: heartUrl, shield: shieldUrl, haste: hasteUrl, drag: dragUrl };
 
 interface ModAppearance {
   color: string;
@@ -11,8 +13,8 @@ interface ModAppearance {
 }
 
 const modAppearances = new Map<string, ModAppearance>([
-  ["haste", { color: "#44DDFF", textColor: "#052e16", symbol: "S" }],
-  ["drag", { color: "#77EE33", textColor: "#431407", symbol: "D" }],
+  ["haste", { color: "#44DDFF", textColor: "#052e16", symbol: "S", sprite: modSprites.haste }],
+  ["drag", { color: "#77EE33", textColor: "#431407", symbol: "D", sprite: modSprites.drag }],
   ["life", { color: "#FF4444", textColor: "#4c0519", symbol: "+", sprite: modSprites.life }],
   ["shield", { color: "#FFD700", textColor: "#172554", symbol: "O", sprite: modSprites.shield }],
 ]);

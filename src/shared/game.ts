@@ -15,6 +15,7 @@ import {
 } from "./mod";
 import {
   advancePlayer,
+  MAX_STAMINA,
   PLAYER_ACCELERATION,
   PLAYER_RADIUS,
   type MovementInput,
@@ -87,7 +88,7 @@ export interface GameConfig {
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [
     every(
-      ish(5),
+      ish(15),
       sample(
         [
           "golem-1",
@@ -99,19 +100,17 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
           "orc",
           "ogre",
           "goblin",
-        ].map((name) => ({ name, velocity: ish(30), acceleration: ish(2) })),
+        ].map((name) => ({ name, velocity: ish(25), acceleration: ish(1) })),
       ),
     ),
   ],
   mods: [
     every(
-      ish(3),
+      ish(7),
       sample([
         { name: "life", health: 1, time: null },
         { name: "shield", health: null, time: 10 },
         { name: "drag", velocity: -50, time: 10 },
-        { name: "haste", velocity: 50, time: 10 },
-        { name: "haste", velocity: 50, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
       ]),
     ),
@@ -243,6 +242,8 @@ export function createGame(
       acceleration: player.acceleration ?? PLAYER_ACCELERATION,
       mods: [],
       respawnVersion: 0,
+      stamina: MAX_STAMINA,
+      exhaustion: 0,
     });
   }
   return {
@@ -281,6 +282,8 @@ export function restoreGame(
         acceleration: player.acceleration ?? PLAYER_ACCELERATION,
         mods: [],
         respawnVersion: 0,
+        stamina: MAX_STAMINA,
+        exhaustion: 0,
       });
     }
   }
@@ -389,6 +392,8 @@ export function advanceGame(
       changed = true;
     }
     if (character.mods.length !== player.mods.length || character.velocity !== player.velocity)
+      changed = true;
+    if (character.stamina !== player.stamina || character.exhaustion !== player.exhaustion)
       changed = true;
     activePlayers.set(id, updatedPlayer);
   }

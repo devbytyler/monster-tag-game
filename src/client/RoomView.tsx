@@ -2,7 +2,7 @@ import { PartySocket } from "partysocket";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import usePartySocket from "partysocket/react";
 import { ARENA_HEIGHT, ARENA_WIDTH } from "../shared/arena";
-import type { MovementInput } from "../shared/player";
+import { MAX_STAMINA, type MovementInput } from "../shared/player";
 import {
   DELTA_SNAPSHOT_VERSION,
   MATCH_FEED_LIMIT,
@@ -194,6 +194,8 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const debugRef = useRef<HTMLPreElement>(null);
   const debugTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputAllowed = useRef(false);
+  const staminaRef = useRef<HTMLProgressElement>(null);
+  const exhaustionRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -342,6 +344,11 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         if (previous?.arenaStartId !== next.arenaStartId) acknowledgedStartId.current = undefined;
         snapshot.current = next;
         const localPlayerId = peer.id;
+        const staminaPlayer = next.players.find((player) => player.id === localPlayerId);
+        if (staminaPlayer && staminaRef.current && exhaustionRef.current) {
+          staminaRef.current.value = staminaPlayer.stamina;
+          exhaustionRef.current.textContent = staminaPlayer.exhaustion > 0 ? "Exhausted" : "";
+        }
         const now = performance.now();
         if (message.type === "room_state" || message.type === "match_live") {
           const alive = (state: RoomState | null) =>
@@ -525,6 +532,36 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               (currentPlayer.health > 0 ? (
                 <div className="space-y-2 text-sm text-zinc-300">
                   <HealthHearts health={currentPlayer.health} />
+                  <div className="space-y-1">
+                    <div className="flex justify-between">
+                      <label htmlFor="stamina">Stamina</label>
+                      <span
+                        ref={(element) => {
+                          exhaustionRef.current = element;
+                          const player = snapshot.current?.players.find(
+                            (item) => item.id === socket.id,
+                          );
+                          if (element)
+                            element.textContent =
+                              player && player.exhaustion > 0 ? "Exhausted" : "";
+                        }}
+                        className="text-amber-400"
+                      />
+                    </div>
+                    <progress
+                      ref={(element) => {
+                        staminaRef.current = element;
+                        const player = snapshot.current?.players.find(
+                          (item) => item.id === socket.id,
+                        );
+                        if (element) element.value = player?.stamina ?? MAX_STAMINA;
+                      }}
+                      id="stamina"
+                      max={MAX_STAMINA}
+                      defaultValue={MAX_STAMINA}
+                      className="h-2 w-full accent-emerald-400"
+                    />
+                  </div>
                   {currentPlayer.mods.length > 0 && (
                     <ul aria-label="Active mods" className="flex flex-wrap gap-2">
                       {currentPlayer.mods.map(({ name }) => {

@@ -34,6 +34,9 @@ describe("protocol schemas", () => {
       acceleration: 0,
       mods: [],
       respawnVersion: 0,
+      stamina: 100,
+      exhaustion: 0,
+      movementSpeed: 0,
       position: { x: 50, y: 50 },
     };
     const base: RoomState = {
@@ -130,6 +133,9 @@ describe("protocol schemas", () => {
       acceleration: 0,
       mods: [{ name: "shield", health: null, time: 5 }],
       respawnVersion: 0,
+      stamina: 100,
+      exhaustion: 0,
+      movementSpeed: 0,
       position: { x: 50, y: 50 },
     };
     const enemy = {
@@ -192,6 +198,42 @@ describe("protocol schemas", () => {
         players: [player, { ...player, id: "two", mods: [] }],
       }),
     ).toBeNull();
+    const staminaState = {
+      ...current,
+      players: [player, { ...current.players[1], stamina: 0, exhaustion: 1.5, movementSpeed: 150 }],
+    };
+    const staminaDelta = createRoomDelta(current, staminaState);
+    expect(staminaDelta?.s).toEqual([[1, 0, 1.5, 150]]);
+    if (!staminaDelta) throw new Error("Missing stamina delta");
+    const staminaMerged = applyRoomDelta(before, staminaDelta);
+    expect(staminaMerged?.players[1]).toMatchObject({
+      stamina: 0,
+      exhaustion: 1.5,
+      movementSpeed: 150,
+    });
+    expect(applyRoomDelta(before, { ...staminaDelta, s: [[2, 0, 1, 0]] })).toBeNull();
+    expect(
+      applyRoomDelta(before, {
+        ...staminaDelta,
+        s: [
+          [0, 0, 1, 0],
+          [0, 0, 1, 0],
+        ],
+      }),
+    ).toBeNull();
+    expect(ServerMessageSchema.safeParse({ ...staminaDelta, s: [[0, 101, 0, 0]] }).success).toBe(
+      false,
+    );
+    expect(ServerMessageSchema.safeParse({ ...staminaDelta, s: [[0, 50, 0, -1]] }).success).toBe(
+      false,
+    );
+    const speedOnly = createRoomDelta(current, {
+      ...current,
+      players: [player, { ...current.players[1], movementSpeed: 225 }],
+    });
+    expect(speedOnly?.s).toEqual([[1, 100, 0, 225]]);
+    if (!speedOnly) throw new Error("Missing speed delta");
+    expect(applyRoomDelta(before, speedOnly)?.players[1].movementSpeed).toBe(225);
   });
 
   it("accepts only bounded whole-number movement directions", () => {
@@ -204,6 +246,12 @@ describe("protocol schemas", () => {
       expect(ClientMessageSchema.safeParse({ type: "move", x, y: 0 }).success).toBe(false);
     }
     expect(ClientMessageSchema.safeParse({ type: "move", x: 0 }).success).toBe(false);
+    expect(ClientMessageSchema.safeParse({ type: "move", x: 0, y: 1, sprint: true }).success).toBe(
+      true,
+    );
+    expect(ClientMessageSchema.safeParse({ type: "move", x: 0, y: 1, sprint: 1 }).success).toBe(
+      false,
+    );
   });
 
   it("parses named players in room state and rejects invalid players", () => {
@@ -224,6 +272,9 @@ describe("protocol schemas", () => {
           acceleration: 0,
           mods: [],
           respawnVersion: 0,
+          stamina: 100,
+          exhaustion: 0,
+          movementSpeed: 0,
           position: null,
         },
         {
@@ -236,6 +287,9 @@ describe("protocol schemas", () => {
           acceleration: 0,
           mods: [],
           respawnVersion: 0,
+          stamina: 100,
+          exhaustion: 0,
+          movementSpeed: 0,
           position: null,
         },
       ],
@@ -261,6 +315,9 @@ describe("protocol schemas", () => {
             acceleration: 0,
             mods: [],
             respawnVersion: 0,
+            stamina: 100,
+            exhaustion: 0,
+            movementSpeed: 0,
             position: null,
           },
         ],
@@ -281,6 +338,9 @@ describe("protocol schemas", () => {
             acceleration: 0,
             mods: [],
             respawnVersion: 0,
+            stamina: 100,
+            exhaustion: 0,
+            movementSpeed: 0,
             position: { x: -1, y: 20 },
           },
         ],
@@ -299,6 +359,9 @@ describe("protocol schemas", () => {
       acceleration: 0,
       mods: [],
       respawnVersion: 0,
+      stamina: 100,
+      exhaustion: 0,
+      movementSpeed: 0,
       position: { x: 50, y: 50 },
     };
     const enemy = {
@@ -359,6 +422,9 @@ describe("protocol schemas", () => {
       acceleration: 0,
       mods: [],
       respawnVersion: 0,
+      stamina: 100,
+      exhaustion: 0,
+      movementSpeed: 0,
       position: { x: 50, y: 50 },
     };
     const state = {
@@ -423,6 +489,9 @@ describe("protocol schemas", () => {
           position: { x: 50, y: 50 },
           mods: [mod],
           respawnVersion: 0,
+          stamina: 100,
+          exhaustion: 0,
+          movementSpeed: 0,
         },
       ],
     };

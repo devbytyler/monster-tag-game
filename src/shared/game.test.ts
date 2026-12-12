@@ -30,7 +30,15 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
     activePlayers: new Map(
       positions.map(([id, x, y]) => [
         id,
-        { position: { x, y }, velocity: 10, acceleration: 0, mods: [], respawnVersion: 0 },
+        {
+          position: { x, y },
+          velocity: 10,
+          acceleration: 0,
+          mods: [],
+          respawnVersion: 0,
+          stamina: 100,
+          exhaustion: 0,
+        },
       ]),
     ),
     enemies: [

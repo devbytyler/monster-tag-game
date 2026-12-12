@@ -102,6 +102,7 @@ export function advanceCharacterMotion<T extends Character>(
   character: T,
   dt: number,
   maxDistance: number,
+  speedMultiplier = 1,
 ): { character: T; distance: number } {
   let updated = character;
   let remaining = dt;
@@ -117,17 +118,15 @@ export function advanceCharacterMotion<T extends Character>(
     if (distance < maxDistance && updated.velocity > 0) {
       const rate = velocityLocked ? 0 : Math.log1p(updated.acceleration / 100);
       const available = maxDistance - distance;
+      const speed = updated.velocity * speedMultiplier;
       const timeToTarget =
         rate === 0
-          ? available / updated.velocity
-          : rate < 0 && available * -rate >= updated.velocity
+          ? available / speed
+          : rate < 0 && available * -rate >= speed
             ? Infinity
-            : Math.log1p((available * rate) / updated.velocity) / rate;
+            : Math.log1p((available * rate) / speed) / rate;
       const movingTime = Math.min(duration, timeToTarget);
-      traveled =
-        rate === 0
-          ? updated.velocity * movingTime
-          : (updated.velocity * Math.expm1(rate * movingTime)) / rate;
+      traveled = rate === 0 ? speed * movingTime : (speed * Math.expm1(rate * movingTime)) / rate;
       if (rate !== 0 || !Number.isFinite(updated.velocity)) {
         const velocity = updated.velocity * Math.exp(rate * movingTime);
         if (!Number.isFinite(velocity))

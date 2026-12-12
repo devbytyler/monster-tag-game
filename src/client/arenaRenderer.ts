@@ -27,7 +27,7 @@ const SHIELD_RADIUS = 13;
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Speed potions are cyan, drag potions are green, health pickups are red hearts, and shield pickups are blue shields.";
+  "Game arena. Each visible player is labeled with their name. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, drag pickups are balls and chains, health pickups are red hearts, and shield pickups are blue shields.";
 
 interface PositionedMarker {
   id: string;

@@ -286,6 +286,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
           ],
@@ -314,6 +317,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
             {
@@ -326,6 +332,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
           ],
@@ -367,6 +376,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
             {
@@ -379,6 +391,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
           ],
@@ -411,6 +426,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
             {
@@ -423,6 +441,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
           ],
@@ -497,6 +518,9 @@ describe("worker", () => {
             acceleration: 0,
             mods: [],
             respawnVersion: 0,
+            stamina: 100,
+            exhaustion: 0,
+            movementSpeed: 0,
             position: firstPosition,
           },
           {
@@ -509,6 +533,9 @@ describe("worker", () => {
             acceleration: 0,
             mods: [],
             respawnVersion: 0,
+            stamina: 100,
+            exhaustion: 0,
+            movementSpeed: 0,
             position: secondPosition,
           },
         ],
@@ -579,6 +606,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
           ],
@@ -617,6 +647,9 @@ describe("worker", () => {
               acceleration: 0,
               mods: [],
               respawnVersion: 0,
+              stamina: 100,
+              exhaustion: 0,
+              movementSpeed: 0,
               position: null,
             },
           ],
@@ -645,6 +678,107 @@ describe("worker", () => {
       });
       room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("sends sprint stamina changes even while recovering without movement", () => {
+      vi.useFakeTimers();
+      const createGame = gameSimulation.createGame;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, { enemies: [], mods: [] }),
+      );
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0, sprint: true }));
+      vi.advanceTimersByTime(1000);
+      const sprinted = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (sprinted.type !== "room_state" || !sprinted.players[0].position)
+        throw new Error("Missing sprint snapshot");
+      expect(sprinted.players[0].position.x).toBeCloseTo(470);
+      expect(sprinted.players[0].stamina).toBeCloseTo(75);
+      expect(sprinted.players[0].movementSpeed).toBe(150);
+      room.onMessage(player, JSON.stringify({ type: "move", x: 0, y: 0, sprint: false }));
+      vi.advanceTimersByTime(1000);
+      const recovered = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (recovered.type !== "room_state") throw new Error("Missing recovery snapshot");
+      expect(recovered.players[0].stamina).toBeCloseTo(95);
+      expect(recovered.players[0].movementSpeed).toBe(0);
+      expect(recovered.players[0].position).toEqual(sprinted.players[0].position);
+      room.onClose(player);
+    });
+
+    it("broadcasts the exhausted speed and restores normal speed after recovery", () => {
+      vi.useFakeTimers();
+      const createGame = gameSimulation.createGame;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) => {
+        const game = createGame(players, rng, { enemies: [], mods: [] });
+        const player = game.activePlayers.get(players[0].id);
+        if (!player) throw new Error("Missing player");
+        return {
+          ...game,
+          activePlayers: new Map([[players[0].id, { ...player, stamina: 1 }]]),
+        };
+      });
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      if (!player.state) throw new Error("Missing connection state");
+      player.setState({ ...player.state, velocity: 20 });
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0, sprint: true }));
+      vi.advanceTimersByTime(100);
+      const exhausted = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (exhausted.type !== "room_state" || !exhausted.players[0].position)
+        throw new Error("Missing exhausted snapshot");
+      expect(exhausted.players[0].position.x).toBeCloseTo(322.1);
+      expect(exhausted.players[0].movementSpeed).toBe(15);
+      expect(exhausted.players[0].velocity).toBe(20);
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0, sprint: false }));
+      vi.advanceTimersByTime(5000);
+      const recovered = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (recovered.type !== "room_state") throw new Error("Missing recovery snapshot");
+      expect(recovered.players[0].exhaustion).toBe(0);
+      expect(recovered.players[0].movementSpeed).toBe(20);
+      room.onClose(player);
+    });
+
+    it("sends stamina-only sparse deltas while recovering in place", () => {
+      vi.useFakeTimers();
+      const createGame = gameSimulation.createGame;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, { enemies: [], mods: [] }),
+      );
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player, { request: new Request("https://example.test/room?snapshot=3") });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0, sprint: true }));
+      vi.advanceTimersByTime(100);
+      const sprinted = lastMessage(player);
+      if (sprinted.type !== "d") throw new Error("Missing sprint delta");
+      expect(sprinted.s?.[0][3]).toBe(150);
+      room.onMessage(player, JSON.stringify({ type: "move", x: 0, y: 0, sprint: false }));
+      vi.advanceTimersByTime(100);
+      const delta = lastMessage(player);
+      expect(delta.type).toBe("d");
+      if (delta.type !== "d") throw new Error("Missing sparse delta");
+      expect(delta.p).toBeUndefined();
+      expect(delta.s?.[0][1]).toBeGreaterThan(97.5);
+      expect(delta.s?.[0][3]).toBe(0);
+      room.onClose(player);
     });
 
     it("moves only during a started match and stops its timer when the last player leaves", () => {

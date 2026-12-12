@@ -6,6 +6,8 @@ import {
   PLAYER_ACCELERATION,
   PLAYER_DEFAULT_HEALTH,
   PLAYER_SPEED,
+  MAX_STAMINA,
+  playerMovementSpeed,
   type MovementInput,
 } from "../shared/player";
 import {
@@ -313,6 +315,11 @@ export class GameRoom extends Server<Env> {
       acceleration: active?.acceleration ?? PLAYER_ACCELERATION,
       mods: active ? [...active.mods] : [],
       respawnVersion: active?.respawnVersion ?? 0,
+      stamina: active?.stamina ?? MAX_STAMINA,
+      exhaustion: active?.exhaustion ?? 0,
+      movementSpeed: active
+        ? playerMovementSpeed(active, this.inputs.get(id) ?? { x: 0, y: 0 })
+        : 0,
       position: health === 0 ? null : (active?.position ?? state.position),
     };
   }
@@ -382,7 +389,7 @@ export class GameRoom extends Server<Env> {
         this.broadcastRoomState(players, impacts);
         return;
       }
-      if (delta.p || delta.e) {
+      if (delta.p || delta.e || delta.s) {
         this.sendToConnections(sparse, JSON.stringify(delta));
         this.deltaBase = state;
       }
@@ -506,10 +513,10 @@ export class GameRoom extends Server<Env> {
         connection.send(JSON.stringify(reply));
         return;
       }
-      const { x, y } = parsed.data;
+      const { x, y, sprint = false } = parsed.data;
       const previous = this.inputs.get(connection.id);
-      if (previous?.x !== x || previous.y !== y) {
-        this.inputs.set(connection.id, { x, y });
+      if (previous?.x !== x || previous.y !== y || previous.sprint !== sprint) {
+        this.inputs.set(connection.id, { x, y, sprint });
         this.inputChanged = true;
       }
     } else if (parsed.data.type === "leave_game") {

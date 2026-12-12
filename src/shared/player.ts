@@ -3,16 +3,61 @@ import { advanceCharacterMotion, type Character } from "./character";
 
 export interface Player extends Character {
   respawnVersion: number;
+  stamina: number;
+  exhaustion: number;
 }
 
 export const PLAYER_RADIUS = 6.5;
 export const PLAYER_SPEED = 100;
 export const PLAYER_ACCELERATION = 0;
 export const PLAYER_DEFAULT_HEALTH = 1;
+export const MAX_STAMINA = 100;
+const SPRINT_MULTIPLIER = 1.5;
+const EXHAUSTION_MULTIPLIER = 0.75;
+const SPRINT_DRAIN = 25;
+const STAMINA_RECOVERY = 20;
+export const EXHAUSTION_SECONDS = MAX_STAMINA / STAMINA_RECOVERY;
 
 export interface MovementInput {
   x: number;
   y: number;
+  sprint?: boolean;
+}
+
+function isSprinting(player: Player, input: MovementInput): boolean {
+  return (
+    !!input.sprint &&
+    (input.x !== 0 || input.y !== 0) &&
+    player.stamina > 0 &&
+    player.exhaustion <= 0
+  );
+}
+
+function movementMultiplier(player: Player, input: MovementInput): number {
+  if (player.exhaustion > 0) return EXHAUSTION_MULTIPLIER;
+  return isSprinting(player, input) ? SPRINT_MULTIPLIER : 1;
+}
+
+/**
+ * Returns the current movement speed, including sprint, exhaustion, and stat effects.
+ *
+ * @example
+ * const speed = playerMovementSpeed(player, { x: 1, y: 0, sprint: true });
+ */
+export function playerMovementSpeed(player: Player, input: MovementInput): number {
+  const magnitude = Math.hypot(input.x, input.y);
+  if (magnitude === 0) return 0;
+  const x =
+    (input.x < 0 && player.position.x <= PLAYER_RADIUS) ||
+    (input.x > 0 && player.position.x >= ARENA_WIDTH - PLAYER_RADIUS)
+      ? 0
+      : input.x / magnitude;
+  const y =
+    (input.y < 0 && player.position.y <= PLAYER_RADIUS) ||
+    (input.y > 0 && player.position.y >= ARENA_HEIGHT - PLAYER_RADIUS)
+      ? 0
+      : input.y / magnitude;
+  return Math.hypot(x, y) * Math.max(0, player.velocity) * movementMultiplier(player, input);
 }
 
 export function clampPlayerPosition(position: Position): Position {
@@ -42,6 +87,45 @@ function moveAlong(position: Position, x: number, y: number, distance: number): 
 }
 
 export function advancePlayer<T extends Player>(player: T, input: MovementInput, dt: number): T {
+  let updated = player;
+  let remaining = dt;
+  while (remaining > 0) {
+    if (updated.exhaustion > 0 && updated.stamina >= MAX_STAMINA - 1e-9) {
+      updated = { ...updated, stamina: MAX_STAMINA, exhaustion: 0 };
+    }
+    const sprinting = isSprinting(updated, input);
+    const duration = Math.min(
+      remaining,
+      sprinting
+        ? updated.stamina / SPRINT_DRAIN
+        : updated.exhaustion > 0
+          ? (MAX_STAMINA - updated.stamina) / STAMINA_RECOVERY
+          : remaining,
+    );
+    updated = advancePlayerMotion(updated, input, duration, movementMultiplier(updated, input));
+    const nextStamina = sprinting
+      ? Math.max(0, updated.stamina - SPRINT_DRAIN * duration)
+      : Math.min(MAX_STAMINA, updated.stamina + STAMINA_RECOVERY * duration);
+    const stamina =
+      updated.exhaustion > 0 && nextStamina >= MAX_STAMINA - 1e-9 ? MAX_STAMINA : nextStamina;
+    const exhaustion = updated.exhaustion > 0 ? (MAX_STAMINA - stamina) / STAMINA_RECOVERY : 0;
+    updated = {
+      ...updated,
+      stamina,
+      exhaustion: sprinting && stamina <= 1e-9 ? EXHAUSTION_SECONDS : exhaustion,
+    };
+    if (sprinting && stamina <= 1e-9) updated = { ...updated, stamina: 0 };
+    remaining -= duration;
+  }
+  return updated;
+}
+
+function advancePlayerMotion<T extends Player>(
+  player: T,
+  input: MovementInput,
+  dt: number,
+  multiplier: number,
+): T {
   const magnitude = Math.hypot(input.x, input.y);
   const x = magnitude === 0 ? 0 : input.x / magnitude;
   const y = magnitude === 0 ? 0 : input.y / magnitude;
@@ -58,7 +142,7 @@ export function advancePlayer<T extends Player>(player: T, input: MovementInput,
         ? (PLAYER_RADIUS - player.position.y) / y
         : 0;
   const maxDistance = Math.max(0, xDistance, yDistance);
-  const { character, distance } = advanceCharacterMotion(player, dt, maxDistance);
+  const { character, distance } = advanceCharacterMotion(player, dt, maxDistance, multiplier);
   return {
     ...character,
     position:
