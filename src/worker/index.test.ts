@@ -20,6 +20,7 @@ import {
   type Position,
 } from "../shared/arena";
 import { advancePlayer, PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
+import { addCharacterMod } from "../shared/character";
 import { ENEMY_RADIUS } from "../shared/enemy";
 import { every } from "../shared/every";
 import { ish } from "../shared/ish";
@@ -28,7 +29,12 @@ import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import * as gameSimulation from "../shared/game";
 import { createArenaMods, MOD_RADIUS } from "../shared/mod";
-import { applyRoomTick, MATCH_FEED_LIMIT, ServerMessageSchema } from "../shared/protocol";
+import {
+  applyRoomDelta,
+  applyRoomTick,
+  MATCH_FEED_LIMIT,
+  ServerMessageSchema,
+} from "../shared/protocol";
 import { GameRoom } from "./room";
 
 const DEFAULT_ENEMY_VELOCITY = 45;
@@ -748,6 +754,48 @@ describe("worker", () => {
       if (recovered.type !== "room_state") throw new Error("Missing recovery snapshot");
       expect(recovered.players[0].exhaustion).toBe(0);
       expect(recovered.players[0].movementSpeed).toBe(20);
+      room.onClose(player);
+    });
+
+    it("updates mod countdowns while players and enemies are idle", () => {
+      vi.useFakeTimers();
+      const createGame = gameSimulation.createGame;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) => {
+        const game = createGame(players, rng, { enemies: [], mods: [] });
+        const player = game.activePlayers.get(players[0].id);
+        if (!player) throw new Error("Missing player");
+        return {
+          ...game,
+          activePlayers: new Map([
+            [players[0].id, addCharacterMod(player, { name: "haste", velocity: 50, time: 2 })],
+          ]),
+        };
+      });
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, { request: new Request("https://example.test/room?snapshot=3") });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      const opening = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (opening.type !== "room_state") throw new Error("Missing opening state");
+      room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
+      vi.advanceTimersByTime(1000);
+      const delta = lastMessage(player);
+      if (delta.type !== "d") throw new Error("Missing idle countdown delta");
+      const updated = applyRoomDelta({ ...opening, matchElapsedMs: 0, matchTick: 0 }, delta);
+      expect(updated?.players[0].mods[0]).toMatchObject({ stacks: 1 });
+      expect(updated?.players[0].mods[0].time).toBeCloseTo(1);
+      vi.advanceTimersByTime(1000);
+      const expired = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (expired.type !== "room_state") throw new Error("Missing expiration snapshot");
+      expect(expired.players[0].mods).toEqual([]);
+      const sends = vi.mocked(player.send).mock.calls.length;
+      const broadcasts = broadcast.mock.calls.length;
+      vi.advanceTimersByTime(1000);
+      expect(player.send).toHaveBeenCalledTimes(sends);
+      expect(broadcast).toHaveBeenCalledTimes(broadcasts);
       room.onClose(player);
     });
 

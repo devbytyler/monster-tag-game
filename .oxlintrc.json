@@ -3,8 +3,11 @@
   "plugins": ["typescript", "unicorn", "oxc", "react"],
   "categories": {
     "correctness": "error"
+    // "perf": "error"
   },
-  "rules": {},
+  "rules": {
+    // "complexity": "error"
+  },
   "env": {
     "builtin": true,
     "browser": true

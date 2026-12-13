@@ -20,8 +20,8 @@ import {
 } from "../shared/protocol";
 import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
 import { HealthHearts } from "./HealthHearts";
+import { ActiveMods, updateModIndicator } from "./ActiveMods";
 import type { createArenaRenderer } from "./arenaRenderer";
-import { getModAppearance } from "./modAppearance";
 import { createSnapshotBuffer } from "./snapshotBuffer";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
@@ -74,7 +74,16 @@ function sameRoomSummary(
         player.health === other.health &&
         (player.id !== localPlayerId ||
           (player.mods.length === other.mods.length &&
-            player.mods.every((mod, modIndex) => mod.name === other.mods[modIndex].name)))
+            player.mods.every((mod, modIndex) => {
+              const nextMod = other.mods[modIndex];
+              return (
+                mod.name === nextMod.name &&
+                mod.stacks === nextMod.stacks &&
+                mod.velocity === nextMod.velocity &&
+                mod.acceleration === nextMod.acceleration &&
+                mod.health === nextMod.health
+              );
+            })))
       );
     })
   );
@@ -196,6 +205,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const inputAllowed = useRef(false);
   const staminaRef = useRef<HTMLProgressElement>(null);
   const exhaustionRef = useRef<HTMLSpanElement>(null);
+  const modTimers = useRef(new Map<string, SVGCircleElement>());
 
   useEffect(() => {
     let disposed = false;
@@ -348,6 +358,10 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         if (staminaPlayer && staminaRef.current && exhaustionRef.current) {
           staminaRef.current.value = staminaPlayer.stamina;
           exhaustionRef.current.textContent = staminaPlayer.exhaustion > 0 ? "Exhausted" : "";
+        }
+        for (const mod of staminaPlayer?.mods ?? []) {
+          const element = modTimers.current.get(mod.name);
+          if (element) updateModIndicator(element, mod);
         }
         const now = performance.now();
         if (message.type === "room_state" || message.type === "match_live") {
@@ -531,7 +545,25 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
               currentPlayer &&
               (currentPlayer.health > 0 ? (
                 <div className="space-y-2 text-sm text-zinc-300">
-                  <HealthHearts health={currentPlayer.health} />
+                  <div className="flex items-start gap-3">
+                    <HealthHearts health={currentPlayer.health} />
+                    {currentPlayer.mods.length > 0 && (
+                      <ActiveMods
+                        mods={currentPlayer.mods}
+                        onTimerRef={(name, element) => {
+                          if (!element) {
+                            modTimers.current.delete(name);
+                            return;
+                          }
+                          modTimers.current.set(name, element);
+                          const mod = snapshot.current?.players
+                            .find((player) => player.id === socket.id)
+                            ?.mods.find((item) => item.name === name);
+                          if (mod) updateModIndicator(element, mod);
+                        }}
+                      />
+                    )}
+                  </div>
                   <div className="space-y-1">
                     <div className="flex justify-between">
                       <label htmlFor="stamina">Stamina</label>
@@ -562,30 +594,6 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
                       className="h-2 w-full accent-emerald-400"
                     />
                   </div>
-                  {currentPlayer.mods.length > 0 && (
-                    <ul aria-label="Active mods" className="flex flex-wrap gap-2">
-                      {currentPlayer.mods.map(({ name }) => {
-                        const { color, textColor, symbol, sprite } = getModAppearance(name);
-                        return (
-                          <li
-                            key={name}
-                            title={name}
-                            className="grid size-5 place-items-center rounded-full font-sans text-xs font-bold"
-                            style={
-                              sprite ? undefined : { backgroundColor: color, color: textColor }
-                            }
-                          >
-                            {sprite ? (
-                              <img src={sprite} alt="" className="size-full object-contain" />
-                            ) : (
-                              <span aria-hidden="true">{symbol}</span>
-                            )}
-                            <span className="sr-only">{name}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
                 </div>
               ) : (
                 <p role="status" className="text-sm font-semibold text-rose-400">

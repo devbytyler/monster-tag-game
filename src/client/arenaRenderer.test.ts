@@ -7,6 +7,7 @@ import { choiceOptions } from "../shared/sample";
 import { createArenaRenderer } from "./arenaRenderer";
 import { enemySkins } from "./enemySkins";
 import { HealthHearts } from "./HealthHearts";
+import { ActiveMods } from "./ActiveMods";
 import { getModAppearance } from "./modAppearance";
 
 const mocks = vi.hoisted(() => ({
@@ -15,6 +16,31 @@ const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   loadTexture: vi.fn(async (url: string) => ({ source: { url } })),
 }));
+
+describe("active mod display", () => {
+  it("shows compact stacks and countdown rings with accessible effect details", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ActiveMods, {
+        mods: [
+          { name: "haste", velocity: 75, time: 16.1, duration: 20, stacks: 2 },
+          { name: "drag", velocity: -50, time: 2, duration: 4, stacks: 1 },
+          { name: "shield", health: null, time: 5, duration: 10, stacks: 2 },
+          { name: "focus", acceleration: 0.5, time: 1, duration: 10, stacks: 1 },
+        ],
+        onTimerRef: () => {},
+      }),
+    );
+    expect(markup).toContain("2×");
+    expect(markup).toContain("Speed +75");
+    expect(markup).toContain("Speed -50");
+    expect(markup).toContain("Health protected");
+    expect(markup).toContain("Acceleration +0.5%");
+    expect(markup).toContain("17 seconds remaining");
+    expect(markup).toContain('stroke-dashoffset="0.5"');
+    expect(markup).not.toContain(">Speed ");
+    expect(markup).not.toContain(">17s");
+  });
+});
 
 vi.mock("pixi.js", () => {
   class Container {
@@ -239,24 +265,28 @@ describe("potion pickups", () => {
   });
 
   describe("health hearts", () => {
-    it("shows a heart per point with the exact accessible health", () => {
+    it("shows a single heart and a badge for multiple health points", () => {
       const markup = renderToStaticMarkup(createElement(HealthHearts, { health: 2 }));
-      expect(markup.match(/<img /g)).toHaveLength(2);
+      expect(markup.match(/<img /g)).toHaveLength(1);
       expect(markup).toContain('aria-label="Health: 2"');
-      expect(markup).not.toContain("×");
+      expect(markup).toContain("2×");
+      expect(renderToStaticMarkup(createElement(HealthHearts, { health: 1 }))).not.toContain("×");
     });
 
-    it("shows fractional health as a partial heart", () => {
+    it("shows exact fractional health in the badge", () => {
       const markup = renderToStaticMarkup(createElement(HealthHearts, { health: 2.5 }));
-      expect(markup.match(/<img /g)).toHaveLength(3);
+      expect(markup.match(/<img /g)).toHaveLength(1);
       expect(markup).toContain('aria-label="Health: 2.5"');
-      expect(markup).toContain("clip-path:inset(0 50% 0 0)");
+      expect(markup).toContain("2.5×");
+      const partial = renderToStaticMarkup(createElement(HealthHearts, { health: 0.5 }));
+      expect(partial).toContain("clip-path:inset(0 50% 0 0)");
+      expect(partial).toContain("0.5×");
     });
 
     it("keeps very large health values visible without rendering an unbounded number of hearts", () => {
       const markup = renderToStaticMarkup(createElement(HealthHearts, { health: 1000 }));
       expect(markup.match(/<img /g)).toHaveLength(1);
-      expect(markup).toContain("× 1000");
+      expect(markup).toContain("1000×");
       expect(markup).toContain('aria-label="Health: 1000"');
     });
   });

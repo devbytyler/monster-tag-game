@@ -64,7 +64,7 @@ describe("protocol schemas", () => {
       velocity: -20,
       position: { x: 51.123456789, y: 50 },
     };
-    const activeMod = { name: "drag", velocity: -50, time: 10 } as const;
+    const activeMod = { name: "drag", velocity: -50, time: 10, duration: 10, stacks: 1 } as const;
     const tick = ServerMessageSchema.parse({
       type: "room_tick",
       enemies: [],
@@ -131,7 +131,7 @@ describe("protocol schemas", () => {
       health: 1,
       velocity: 150,
       acceleration: 0,
-      mods: [{ name: "shield", health: null, time: 5 }],
+      mods: [{ name: "shield", health: null, time: 5, duration: 5, stacks: 1 }],
       respawnVersion: 0,
       stamina: 100,
       exhaustion: 0,
@@ -196,6 +196,12 @@ describe("protocol schemas", () => {
       createRoomDelta(before, {
         ...current,
         players: [player, { ...player, id: "two", mods: [] }],
+      }),
+    ).toBeNull();
+    expect(
+      createRoomDelta(before, {
+        ...current,
+        players: [player, { ...before.players[1], mods: [{ ...player.mods[0], stacks: 2 }] }],
       }),
     ).toBeNull();
     const staminaState = {
@@ -469,7 +475,7 @@ describe("protocol schemas", () => {
       velocity: 100,
       acceleration: 10,
       position,
-      mods: [mod],
+      mods: [{ ...mod, duration: 10, stacks: 1 }],
     };
     const state = {
       type: "room_state",
@@ -487,7 +493,7 @@ describe("protocol schemas", () => {
           velocity: 200,
           acceleration: 0,
           position: { x: 50, y: 50 },
-          mods: [mod],
+          mods: [{ ...mod, duration: 10, stacks: 1 }],
           respawnVersion: 0,
           stamina: 100,
           exhaustion: 0,
@@ -526,7 +532,7 @@ describe("protocol schemas", () => {
       ServerMessageSchema.safeParse({
         ...state,
         arenaMods: [{ id: "acceleration", position: { x: 100, y: 100 }, ...acceleration }],
-        players: [{ ...state.players[0], mods: [acceleration] }],
+        players: [{ ...state.players[0], mods: [{ ...acceleration, duration: 10, stacks: 1 }] }],
       }).success,
     ).toBe(true);
     const shield = { name: "shield", health: null, time: 10 };
@@ -534,7 +540,7 @@ describe("protocol schemas", () => {
       ServerMessageSchema.safeParse({
         ...state,
         arenaMods: [{ id: "shield", position: { x: 100, y: 100 }, ...shield }],
-        players: [{ ...state.players[0], mods: [shield] }],
+        players: [{ ...state.players[0], mods: [{ ...shield, duration: 10, stacks: 1 }] }],
       }).success,
     ).toBe(true);
     expect(

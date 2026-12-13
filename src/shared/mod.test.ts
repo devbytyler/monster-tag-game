@@ -177,15 +177,19 @@ describe("mods", () => {
       velocity: 50,
       time: 10,
     });
+    expect(first.mods).toMatchObject([{ duration: 10, stacks: 1 }]);
 
     const elapsed = advanceCharacterMods(first, 3);
+    expect(elapsed.mods).toMatchObject([{ time: 7, duration: 10, stacks: 1 }]);
     const stacked = addCharacterMod(elapsed, {
       name: "haste",
       velocity: 25,
       time: 10,
     });
     expect(stacked.velocity).toBe(175);
-    expect(stacked.mods).toEqual([{ name: "haste", velocity: 75, time: 17 }]);
+    expect(stacked.mods).toEqual([
+      { name: "haste", velocity: 75, time: 17, duration: 17, stacks: 2 },
+    ]);
     expect(advanceCharacterMods(stacked, 17)).toMatchObject({ velocity: 100, mods: [] });
     const slowed = addCharacterMod(player, {
       name: "slow",
@@ -206,7 +210,7 @@ describe("mods", () => {
     const hasteExpired = advanceCharacterMods(combined, 3);
     expect(hasteExpired).toMatchObject({
       velocity: -20,
-      mods: [{ ...drag, time: 3 }],
+      mods: [{ ...drag, time: 3, duration: 6, stacks: 1 }],
     });
     const boosted = addCharacterMod(hasteExpired, { ...haste, time: 1 });
     expect(boosted.velocity).toBe(30);
@@ -224,7 +228,7 @@ describe("mods", () => {
     const stacked = addCharacterMod(addCharacterMod(enemy, drag), drag);
     expect(stacked).toMatchObject({
       velocity: -70,
-      mods: [{ ...drag, velocity: -100, time: 20 }],
+      mods: [{ ...drag, velocity: -100, time: 20, duration: 20, stacks: 2 }],
     });
     const stopped = advanceCharacterMotion(stacked, 19, 1000);
     expect(stopped.distance).toBe(0);
@@ -244,7 +248,7 @@ describe("mods", () => {
       time: null,
     });
     expect(withLife.health).toBe(2);
-    expect(withLife.mods).toEqual([{ ...shield, time: 20 }]);
+    expect(withLife.mods).toEqual([{ ...shield, time: 20, duration: 20, stacks: 2 }]);
     expect(isStatLocked(withLife, "health")).toBe(true);
     const expired = advanceCharacterMods(withLife, 20);
     expect(expired.health).toBe(2);

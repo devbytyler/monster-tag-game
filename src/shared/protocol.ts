@@ -25,11 +25,18 @@ const lockMods = [
   LockModSchema.extend({ acceleration: z.null() }),
   LockModSchema.extend({ health: z.null() }),
 ] as const;
+const activeFields = {
+  time: z.number().finite().positive(),
+  duration: z.number().finite().positive(),
+  stacks: z.number().int().positive(),
+};
 const ActiveModSchema = z.union([
-  numericMods[0].extend({ time: z.number().finite().positive() }),
-  numericMods[1].extend({ time: z.number().finite().positive() }),
-  numericMods[2].extend({ time: z.number().finite().positive() }),
-  ...lockMods,
+  numericMods[0].extend(activeFields),
+  numericMods[1].extend(activeFields),
+  numericMods[2].extend(activeFields),
+  lockMods[0].extend(activeFields),
+  lockMods[1].extend(activeFields),
+  lockMods[2].extend(activeFields),
 ]);
 const arenaFields = {
   id: z.string().min(1),
@@ -271,6 +278,17 @@ function entityMoves(
       (trackStats &&
         (entity.velocity !== old.velocity || entity.acceleration !== old.acceleration)) ||
       entity.mods.length !== old.mods.length ||
+      entity.mods.some((mod, modIndex) => {
+        const previous = old.mods[modIndex];
+        return (
+          mod.name !== previous.name ||
+          mod.stacks !== previous.stacks ||
+          mod.duration !== previous.duration ||
+          mod.velocity !== previous.velocity ||
+          mod.acceleration !== previous.acceleration ||
+          mod.health !== previous.health
+        );
+      }) ||
       !!entity.position !== !!old.position
     )
       return null;

@@ -17,7 +17,7 @@ type ModEffect = {
     | (Record<S, null> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number });
 }[ModStat];
 export type Mod = { name: string } & ModEffect;
-export type ActiveMod = Mod & { time: number };
+export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
 export type ModChoice = Choice<Mod>;

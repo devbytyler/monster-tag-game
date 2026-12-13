@@ -671,7 +671,7 @@ describe("game simulation", () => {
     ]);
     expect(collected.state.arenaMods).toEqual([]);
     expect(collected.state.activePlayers.get("one")?.mods).toEqual([
-      { name: "haste", velocity: 50, time: 10 },
+      { name: "haste", velocity: 50, time: 10, duration: 10, stacks: 1 },
     ]);
     expect(collected.state.activePlayers.get("two")?.mods).toEqual([]);
     expect(initial.activePlayers.get("one")?.mods).toEqual([]);
@@ -699,7 +699,7 @@ describe("game simulation", () => {
           {
             ...player,
             velocity: 80,
-            mods: [{ name: "haste", velocity: 50, time: 0.5 }],
+            mods: [{ name: "haste", velocity: 50, time: 0.5, duration: 0.5, stacks: 1 }],
           },
         ],
       ]),
@@ -737,7 +737,9 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "enemy", id: "enemy-1", pickup: "haste" },
     ]);
     expect(collected.state.enemies[0].position).toEqual({ x: 108, y: 100 });
-    expect(collected.state.enemies[0].mods).toEqual([{ name: "haste", velocity: 50, time: 10 }]);
+    expect(collected.state.enemies[0].mods).toEqual([
+      { name: "haste", velocity: 50, time: 10, duration: 10, stacks: 1 },
+    ]);
     expect(collected.state.arenaMods).toEqual([]);
     expect(state.enemies[0].mods).toEqual([]);
     const boosted = advanceGame(collected.state, new Map(), 1, random);
@@ -1112,7 +1114,9 @@ describe("game simulation", () => {
       { ...shield, id: "shield-2", position: { x: 100, y: 100 } },
     ];
     const collected = advanceGame({ ...initial, arenaMods: pickups }, new Map(), 0, random).state;
-    expect(collected.activePlayers.get("one")?.mods).toEqual([{ ...shield, time: 20 }]);
+    expect(collected.activePlayers.get("one")?.mods).toEqual([
+      { ...shield, time: 20, duration: 20, stacks: 2 },
+    ]);
     const contact = {
       ...collected,
       enemies: [
@@ -1130,7 +1134,9 @@ describe("game simulation", () => {
     const protectedState = advanceGame(contact, new Map(), 0, random).state;
     expect(protectedState.health.get("one")).toBe(2);
     expect(protectedState.activePlayers.get("one")?.position).toEqual({ x: 100, y: 100 });
-    expect(protectedState.activePlayers.get("one")?.mods).toEqual([{ ...shield, time: 20 }]);
+    expect(protectedState.activePlayers.get("one")?.mods).toEqual([
+      { ...shield, time: 20, duration: 20, stacks: 2 },
+    ]);
     const stillProtected = advanceGame(protectedState, new Map(), 19, random);
     expect(stillProtected.events).toEqual([]);
     expect(stillProtected.impacts).toEqual([]);
@@ -1169,7 +1175,10 @@ describe("game simulation", () => {
           id === "one"
             ? {
                 ...player,
-                mods: [...player.mods, { name: "shield", health: null, time: 20 }],
+                mods: [
+                  ...player.mods,
+                  { name: "shield", health: null, time: 20, duration: 20, stacks: 1 },
+                ],
               }
             : player,
         ]),

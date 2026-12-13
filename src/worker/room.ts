@@ -115,14 +115,17 @@ export class GameRoom extends Server<Env> {
       }
       this.publishEvents(result.events);
       const changed = this.inputChanged || result.changed;
+      const refreshMods =
+        this.matchTick % TICK_RATE === 0 &&
+        [...this.game.activePlayers.values()].some((player) => player.mods.length > 0);
       const impacts = result.impacts.length > 0 ? result.impacts : undefined;
       this.inputChanged = false;
       if (gameOutcome(this.game)) this.finishGame(undefined, impacts);
-      else if (changed) {
+      else if (changed || refreshMods) {
         if (eliminated || result.state.arenaMods !== previousPickups) {
           this.broadcastRoomState(undefined, impacts);
         } else {
-          this.broadcastGameTick(result.events.length > 0, impacts);
+          this.broadcastGameTick(result.events.length > 0, impacts, refreshMods);
         }
       }
       if (this.tickTimer !== null) scheduleTick();
@@ -364,7 +367,7 @@ export class GameRoom extends Server<Env> {
     else this.broadcast(message);
   }
 
-  private broadcastGameTick(event: boolean, impacts?: readonly EnemyImpact[]) {
+  private broadcastGameTick(event: boolean, impacts?: readonly EnemyImpact[], refreshMods = false) {
     const players: RoomState["players"] = [];
     const sparse: Connection<PlayerState>[] = [];
     const compact: Connection<PlayerState>[] = [];
@@ -389,7 +392,7 @@ export class GameRoom extends Server<Env> {
         this.broadcastRoomState(players, impacts);
         return;
       }
-      if (delta.p || delta.e || delta.s) {
+      if (delta.p || delta.e || delta.s || refreshMods) {
         this.sendToConnections(sparse, JSON.stringify(delta));
         this.deltaBase = state;
       }
