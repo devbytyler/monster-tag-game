@@ -16,11 +16,11 @@ export interface EnemyImpact {
 
 export function advanceEnemies(
   enemies: readonly Enemy[],
-  players: readonly { id: string; position: Position }[],
+  players: readonly { id: string; position: Position; visible: boolean }[],
   cursedPlayerId: string | null,
   dt: number,
 ): { enemies: Enemy[]; hits: { id: string; enemyPosition: Position }[] } {
-  const target = players.find((player) => player.id === cursedPlayerId);
+  const target = players.find((player) => player.id === cursedPlayerId && player.visible);
   const moved = enemies.map((enemy) => {
     const targetX = target
       ? Math.max(ENEMY_RADIUS, Math.min(ARENA_WIDTH - ENEMY_RADIUS, target.position.x))

@@ -26,6 +26,7 @@ describe("active mod display", () => {
           { name: "drag", velocity: -50, time: 2, duration: 4, stacks: 1 },
           { name: "shield", health: null, time: 5, duration: 10, stacks: 2 },
           { name: "focus", acceleration: 0.5, time: 1, duration: 10, stacks: 1 },
+          { name: "invisibility", visible: false, time: 5, duration: 10, stacks: 1 },
         ],
         onTimerRef: () => {},
       }),
@@ -35,6 +36,7 @@ describe("active mod display", () => {
     expect(markup).toContain("Speed -50");
     expect(markup).toContain("Health protected");
     expect(markup).toContain("Acceleration +0.5%");
+    expect(markup).toContain("Invisible");
     expect(markup).toContain("17 seconds remaining");
     expect(markup).toContain('stroke-dashoffset="0.5"');
     expect(markup).not.toContain(">Speed ");
@@ -121,12 +123,38 @@ vi.mock("pixi.js", () => {
 });
 
 describe("player trails", () => {
+  it("shows only the translucent local player when characters are invisible", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    const player = {
+      id: "local",
+      name: "Local",
+      position: { x: 50, y: 50 },
+      velocity: 100,
+      respawnVersion: 0,
+      isLocal: true,
+      isCursed: true,
+      shielded: false,
+      visible: false,
+    };
+    const enemy = { id: "enemy", name: "golem-1", position: { x: 70, y: 70 }, visible: false };
+    arena.draw(0, [player, { ...player, id: "other", isLocal: false }], [enemy], [], []);
+    const stage = mocks.render.mock.lastCall?.[0];
+    expect(stage.children[1].children).toHaveLength(1);
+    expect(stage.children[1].children[0].alpha).toBe(0.45);
+    expect(stage.children[2].children).toHaveLength(0);
+    arena.draw(1, [{ ...player, visible: true }], [{ ...enemy, visible: true }], [], []);
+    expect(stage.children[1].children[0].alpha).toBe(1);
+    expect(stage.children[2].children).toHaveLength(1);
+    arena.destroy();
+  });
   it("draws behind moving players and clears for respawns and reduced motion", async () => {
     const preference = { matches: false };
     vi.stubGlobal("window", { matchMedia: () => preference });
     const arena = await createArenaRenderer();
     arena.prepareRoster([{ id: "1", name: "Player" }]);
     const player = {
+      visible: true,
       id: "1",
       name: "Player",
       position: { x: 50, y: 50 },
@@ -201,9 +229,14 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(16);
+    expect(mocks.initSource).toHaveBeenCalledTimes(17);
 
-    const enemy = (id: string, name: string) => ({ id, name, position: { x: 10, y: 10 } });
+    const enemy = (id: string, name: string) => ({
+      id,
+      name,
+      visible: true,
+      position: { x: 10, y: 10 },
+    });
     arena.draw(0, [], [enemy("1", "golem-1"), enemy("2", "ogre"), enemy("3", "unknown")], [], []);
     const stage = mocks.render.mock.lastCall?.[0];
     const bodies = () =>
@@ -227,7 +260,7 @@ describe("potion pickups", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.loadTexture).toHaveBeenCalledTimes(6);
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(7);
     const mods = ["haste", "drag", "life", "shield", "other"].map((name) => ({
       id: name,
       name,
@@ -235,7 +268,22 @@ describe("potion pickups", () => {
       velocity: 50,
       time: 10,
     }));
-    arena.draw(0, [], [], mods, []);
+    arena.draw(
+      0,
+      [],
+      [],
+      [
+        ...mods,
+        {
+          id: "invisibility",
+          name: "invisibility",
+          visible: false,
+          time: 10,
+          position: { x: 10, y: 10 },
+        },
+      ],
+      [],
+    );
     const stage = mocks.render.mock.lastCall?.[0];
     const markers = stage.children[0].children;
     expect(markers[4].children).toHaveLength(2);
@@ -251,6 +299,7 @@ describe("potion pickups", () => {
       [1, "drag"],
       [2, "life"],
       [3, "shield"],
+      [5, "invisibility"],
     ] as const) {
       expect(markers[index].children).toHaveLength(1);
       expect(markers[index].children[0].options).toMatchObject({
@@ -261,6 +310,8 @@ describe("potion pickups", () => {
     expect(getModAppearance("haste").sprite).toContain("haste.webp");
     expect(getModAppearance("drag").sprite).toContain("drag.webp");
     expect(markers[2].children[0].options.width).toBeLessThan(markers[3].children[0].options.width);
+    expect(markers[5].children[0].options.width).toBe(markers[0].children[0].options.width);
+    expect(markers[5].children[0].options.height).toBe(markers[0].children[0].options.height);
     arena.destroy();
   });
 

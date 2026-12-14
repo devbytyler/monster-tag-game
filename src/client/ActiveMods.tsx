@@ -4,6 +4,7 @@ import { CountBadge } from "./CountBadge";
 
 function effectLabel(mod: ActiveMod): string {
   const stat = modStat(mod);
+  if (stat === "visible") return "Invisible";
   const amount = mod[stat];
   const label = stat === "velocity" ? "Speed" : stat === "acceleration" ? "Acceleration" : "Health";
   if (amount === null) return stat === "health" ? "Health protected" : `${label} locked`;

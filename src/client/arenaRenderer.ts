@@ -27,7 +27,7 @@ const SHIELD_RADIUS = 13;
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, drag pickups are balls and chains, health pickups are red hearts, and shield pickups are blue shields.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, drag pickups are balls and chains, health pickups are red hearts, shield pickups are blue shields, and invisibility pickups are purple cloaks.";
 
 interface PositionedMarker {
   id: string;
@@ -39,12 +39,14 @@ interface PlayerMarker extends PositionedMarker {
   isLocal: boolean;
   isCursed: boolean;
   shielded: boolean;
+  visible: boolean;
   velocity: number;
   respawnVersion: number;
 }
 
 interface EnemyMarker extends PositionedMarker {
   name: string;
+  visible: boolean;
 }
 
 type CharacterPreview = Awaited<ReturnType<typeof loadCharacterPreview>>;
@@ -337,6 +339,7 @@ export async function createArenaRenderer() {
   const enemyLayout = monsters.map(([name], index) => ({
     id: `enemy-${index + 1}`,
     name,
+    visible: true,
     position: { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 },
   }));
   for (const preview of [soldier, ...monsters.map(([, skin]) => skin)]) {
@@ -362,6 +365,7 @@ export async function createArenaRenderer() {
         isLocal: false,
         isCursed: false,
         shielded: false,
+        visible: true,
         velocity: PLAYER_SPEED + 50,
         respawnVersion: 0,
       }));
@@ -396,26 +400,33 @@ export async function createArenaRenderer() {
     ) {
       preparedRoster = null;
       pickups.sync(arenaMods);
-      players.sync(visiblePlayers, (view, player) => {
-        if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
-        const { label } = view;
-        if (label.text !== player.name) label.text = player.name;
-        const { x, y } = player.position;
-        const halfWidth = label.width / 2;
-        const labelOffset = view.preview ? SOLDIER_LABEL_OFFSET : MARKER_RADIUS + 2;
-        const labelAbove = y + labelOffset + label.height > ARENA_HEIGHT;
-        label.anchor.y = labelAbove ? 1 : 0;
-        label.position.set(
-          Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, x)) - x,
-          labelAbove ? -labelOffset : labelOffset,
-        );
-        view.shield.visible = player.shielded;
-        view.curse.container.visible = player.isCursed;
-        if (player.isCursed) view.curse.update(now, reducedMotion.matches);
-        view.preview?.update(player.position, now);
-        view.updateTrail(player, now, reducedMotion.matches);
-      });
-      enemies.sync(visibleEnemies, (view, enemy) => view.update(enemy, now));
+      players.sync(
+        visiblePlayers.filter((player) => player.visible || player.isLocal),
+        (view, player) => {
+          view.alpha = player.visible ? 1 : 0.45;
+          if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
+          const { label } = view;
+          if (label.text !== player.name) label.text = player.name;
+          const { x, y } = player.position;
+          const halfWidth = label.width / 2;
+          const labelOffset = view.preview ? SOLDIER_LABEL_OFFSET : MARKER_RADIUS + 2;
+          const labelAbove = y + labelOffset + label.height > ARENA_HEIGHT;
+          label.anchor.y = labelAbove ? 1 : 0;
+          label.position.set(
+            Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, x)) - x,
+            labelAbove ? -labelOffset : labelOffset,
+          );
+          view.shield.visible = player.shielded;
+          view.curse.container.visible = player.isCursed;
+          if (player.isCursed) view.curse.update(now, reducedMotion.matches);
+          view.preview?.update(player.position, now);
+          view.updateTrail(player, now, reducedMotion.matches);
+        },
+      );
+      enemies.sync(
+        visibleEnemies.filter((enemy) => enemy.visible),
+        (view, enemy) => view.update(enemy, now),
+      );
 
       if (cues.length || impacts.visible) {
         impacts.clear();

@@ -27,6 +27,7 @@ describe("protocol schemas", () => {
 
   it("rebuilds complete snapshots from compact ticks only against a matching active roster", () => {
     const player = {
+      visible: true,
       id: "one",
       isCursed: false,
       health: 1,
@@ -124,6 +125,7 @@ describe("protocol schemas", () => {
 
   it("sends only changed render positions and advances mod time by simulation ticks", () => {
     const player = {
+      visible: true,
       id: "one",
       name: "One",
       ready: true,
@@ -139,6 +141,7 @@ describe("protocol schemas", () => {
       position: { x: 50, y: 50 },
     };
     const enemy = {
+      visible: true,
       id: "monster",
       name: "golem",
       velocity: 50,
@@ -164,6 +167,26 @@ describe("protocol schemas", () => {
       enemies: [{ ...enemy, velocity: 50.321, position: { x: 317, y: 197.95 } }],
     };
     const delta = createRoomDelta(before, current);
+    const invisibility = {
+      name: "invisibility",
+      visible: false as const,
+      time: 10,
+      duration: 10,
+      stacks: 1,
+    };
+    const hidden: RoomState = {
+      ...current,
+      players: [{ ...player, visible: false, mods: [invisibility] }, current.players[1]],
+      enemies: [{ ...enemy, visible: false, mods: [invisibility] }],
+      arenaMods: [
+        { id: "cloak", name: "invisibility", visible: false, time: 10, position: { x: 50, y: 50 } },
+      ],
+    };
+    expect(ServerMessageSchema.parse(hidden)).toEqual(hidden);
+    expect(createRoomDelta(before, hidden)).toBeNull();
+    expect(
+      createRoomDelta(before, { ...current, enemies: [{ ...enemy, visible: false }] }),
+    ).toBeNull();
     expect(
       createRoomDelta(before, { ...current, enemies: [{ ...enemy, name: "ogre" }] }),
     ).toBeNull();
@@ -269,6 +292,7 @@ describe("protocol schemas", () => {
       enemies: [],
       players: [
         {
+          visible: true,
           id: "one",
           name: "brave-otter",
           ready: false,
@@ -284,6 +308,7 @@ describe("protocol schemas", () => {
           position: null,
         },
         {
+          visible: true,
           id: "two",
           name: "calm-fox",
           ready: true,
@@ -312,6 +337,7 @@ describe("protocol schemas", () => {
         ...state,
         players: [
           {
+            visible: true,
             id: "one",
             name: "",
             ready: false,
@@ -335,6 +361,7 @@ describe("protocol schemas", () => {
         started: true,
         players: [
           {
+            visible: true,
             id: "one",
             name: "Alice",
             ready: true,
@@ -356,6 +383,7 @@ describe("protocol schemas", () => {
 
   it("accepts signed finite velocity for players and enemies", () => {
     const player = {
+      visible: true,
       id: "one",
       name: "Alice",
       ready: true,
@@ -371,6 +399,7 @@ describe("protocol schemas", () => {
       position: { x: 50, y: 50 },
     };
     const enemy = {
+      visible: true,
       id: "enemy",
       name: "golem",
       velocity: 80,
@@ -419,6 +448,7 @@ describe("protocol schemas", () => {
 
   it("requires nonnegative finite health", () => {
     const player = {
+      visible: true,
       id: "one",
       name: "Alice",
       ready: true,
@@ -470,6 +500,7 @@ describe("protocol schemas", () => {
     const mod = { name: "haste", ...stats };
     const position = { x: 100, y: 100 };
     const enemy = {
+      visible: true,
       id: "enemy",
       name: "golem",
       velocity: 100,
@@ -485,6 +516,7 @@ describe("protocol schemas", () => {
       enemies: [enemy],
       players: [
         {
+          visible: true,
           id: "one",
           name: "Alice",
           ready: true,

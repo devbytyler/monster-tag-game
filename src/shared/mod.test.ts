@@ -4,6 +4,7 @@ import {
   addCharacterMod,
   advanceCharacterMods,
   advanceCharacterMotion,
+  clearCharacterMods,
   isStatLocked,
 } from "./character";
 import { ENEMY_RADIUS } from "./enemy";
@@ -14,6 +15,34 @@ import { every } from "./every";
 import { sample } from "./sample";
 
 describe("mods", () => {
+  it("stacks invisibility durations and restores visibility only when all effects end", () => {
+    const character = {
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 0,
+      visible: true,
+      mods: [],
+    };
+    const cloak: Mod = { name: "invisibility", visible: false, time: 3 };
+    const stacked = addCharacterMod(addCharacterMod(character, cloak), cloak);
+    const overlapping = addCharacterMod(stacked, { name: "other cloak", visible: false, time: 8 });
+    expect(overlapping.visible).toBe(false);
+    expect(overlapping.mods[0]).toEqual({ ...cloak, time: 6, duration: 6, stacks: 2 });
+    const afterSix = advanceCharacterMods(overlapping, 6);
+    expect(afterSix.visible).toBe(false);
+    expect(advanceCharacterMods(afterSix, 2).visible).toBe(true);
+    expect(clearCharacterMods(overlapping)).toMatchObject({ visible: true, mods: [] });
+    const naturallyHidden = addCharacterMod(
+      { ...character, visible: false },
+      { name: "haste", velocity: 5, time: 1 },
+    );
+    expect(advanceCharacterMods(naturallyHidden, 1).visible).toBe(false);
+    expect(clearCharacterMods(naturallyHidden).visible).toBe(false);
+    // @ts-expect-error Visibility effects must be temporary and set visibility to false.
+    expect(() => createArenaMods([{ name: "bad", visible: true, time: 3 }], () => 0)).toThrow();
+    // @ts-expect-error Permanent visibility effects are not supported.
+    expect(() => createArenaMods([{ name: "bad", visible: false, time: null }], () => 0)).toThrow();
+  });
   it.each([
     ["players", PLAYER_RADIUS, 10.5],
     ["enemies", ENEMY_RADIUS, 12],
@@ -112,7 +141,13 @@ describe("mods", () => {
   });
 
   it("applies and expires each stat independently without affecting missing stats", () => {
-    const enemy = { position: { x: 0, y: 0 }, velocity: 8, acceleration: 0, mods: [] };
+    const enemy = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 8,
+      acceleration: 0,
+      mods: [],
+    };
     const player = { ...enemy, health: 1 };
     const health: Mod = { name: "life", health: 1, time: 10 };
     const speed: Mod = { name: "haste", velocity: 20, time: null };
@@ -128,7 +163,13 @@ describe("mods", () => {
   });
 
   it("expires an acceleration mod partway through movement", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 0, mods: [] };
+    const player = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 0,
+      mods: [],
+    };
     const boosted = addCharacterMod(player, {
       name: "focus",
       acceleration: 10,
@@ -144,7 +185,13 @@ describe("mods", () => {
   });
 
   it("restores neutral acceleration after stacked fractional mods expire", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 0, mods: [] };
+    const player = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 0,
+      mods: [],
+    };
     const boosted = addCharacterMod(
       addCharacterMod(player, { name: "focus", acceleration: 0.1, time: 1 }),
       { name: "focus", acceleration: 0.4, time: 2 },
@@ -153,7 +200,13 @@ describe("mods", () => {
   });
 
   it("removes a temporary velocity boost but retains speed gained while it was active", () => {
-    const enemy = { position: { x: 0, y: 0 }, velocity: 100, acceleration: 10, mods: [] };
+    const enemy = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 100,
+      acceleration: 10,
+      mods: [],
+    };
     const boosted = addCharacterMod(enemy, {
       name: "haste",
       velocity: 50,
@@ -166,6 +219,7 @@ describe("mods", () => {
 
   it("merges matching numeric mods by adding their amounts and remaining durations", () => {
     const player = {
+      visible: true,
       position: { x: 0, y: 0 },
       velocity: 100,
       acceleration: 0,
@@ -201,7 +255,13 @@ describe("mods", () => {
   });
 
   it("applies drag and haste independently even when drag exceeds velocity", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 0, mods: [] };
+    const player = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 30,
+      acceleration: 0,
+      mods: [],
+    };
     const haste: Mod = { name: "haste", velocity: 50, time: 3 };
     const drag: Mod = { name: "drag", velocity: -50, time: 6 };
     const combined = addCharacterMod(addCharacterMod(player, drag), haste);
@@ -223,7 +283,13 @@ describe("mods", () => {
   });
 
   it("stacks drag without moving backwards and restores speed after expiration", () => {
-    const enemy = { position: { x: 0, y: 0 }, velocity: 30, acceleration: 10, mods: [] };
+    const enemy = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 30,
+      acceleration: 10,
+      mods: [],
+    };
     const drag: Mod = { name: "drag", velocity: -50, time: 10 };
     const stacked = addCharacterMod(addCharacterMod(enemy, drag), drag);
     expect(stacked).toMatchObject({
@@ -239,7 +305,14 @@ describe("mods", () => {
   });
 
   it("stacks locks by duration and applies permanent additions without recording them", () => {
-    const player = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 0, health: 1, mods: [] };
+    const player = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 0,
+      health: 1,
+      mods: [],
+    };
     const shield: Mod = { name: "shield", health: null, time: 10 };
     const locked = addCharacterMod(addCharacterMod(player, shield), shield);
     const withLife = addCharacterMod(locked, {
@@ -257,7 +330,13 @@ describe("mods", () => {
   });
 
   it("locks any stat against gameplay changes and expires locks independently by name", () => {
-    const character = { position: { x: 0, y: 0 }, velocity: 10, acceleration: 10, mods: [] };
+    const character = {
+      visible: true,
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 10,
+      mods: [],
+    };
     const locked = addCharacterMod(character, {
       name: "freeze",
       velocity: null,

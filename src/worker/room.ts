@@ -314,6 +314,7 @@ export class GameRoom extends Server<Env> {
       ? {
           velocity: active.velocity,
           acceleration: active.acceleration,
+          visible: active.visible,
           mods: [...active.mods],
           respawnVersion: active.respawnVersion,
           stamina: active.stamina,
@@ -324,6 +325,7 @@ export class GameRoom extends Server<Env> {
       : {
           velocity: state.velocity ?? PLAYER_SPEED,
           acceleration: PLAYER_ACCELERATION,
+          visible: true,
           mods: [],
           respawnVersion: 0,
           stamina: MAX_STAMINA,

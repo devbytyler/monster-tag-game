@@ -31,6 +31,7 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
       positions.map(([id, x, y]) => [
         id,
         {
+          visible: true,
           position: { x, y },
           velocity: 10,
           acceleration: 0,
@@ -43,6 +44,7 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
     ),
     enemies: [
       {
+        visible: true,
         id: "enemy-1",
         name: "golem",
         position: { x: 300, y: 300 },
@@ -56,6 +58,83 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("lets players and enemies collect invisibility, pass the curse, and take hits", () => {
+    const base = playersAt([
+      ["one", 100, 100],
+      ["two", 200, 100],
+    ]);
+    const pickup = {
+      id: "cloak",
+      name: "invisibility",
+      visible: false as const,
+      time: 10,
+      position: { x: 100, y: 100 },
+    };
+    const collected = advanceGame({ ...base, arenaMods: [pickup] }, new Map(), 0.1, random);
+    expect(collected.state.activePlayers.get("one")?.visible).toBe(false);
+    expect(collected.events).toContainEqual({
+      type: "pickup_collected",
+      collector: "player",
+      id: "one",
+      pickup: "invisibility",
+    });
+    const hidden = collected.state.activePlayers.get("one")!;
+    const other = collected.state.activePlayers.get("two")!;
+    const tag = advanceGame(
+      {
+        ...collected.state,
+        activePlayers: new Map([
+          ["one", hidden],
+          ["two", { ...other, position: hidden.position }],
+        ]),
+      },
+      new Map(),
+      0.1,
+      random,
+    );
+    expect(tag.state.curse.cursedPlayerId).toBe("two");
+    const reverse = advanceGame(
+      {
+        ...collected.state,
+        curse: { cursedPlayerId: "two", immunity: new Map() },
+        activePlayers: new Map([
+          ["one", hidden],
+          ["two", { ...other, position: hidden.position }],
+        ]),
+      },
+      new Map(),
+      0.1,
+      random,
+    );
+    expect(reverse.state.curse.cursedPlayerId).toBe("one");
+    const hit = advanceGame(
+      {
+        ...collected.state,
+        enemies: [{ ...base.enemies[0], position: hidden.position }],
+      },
+      new Map(),
+      0.1,
+      random,
+    );
+    expect(hit.state.health.get("one")).toBe(0);
+
+    const enemyPickup = advanceGame(
+      {
+        ...base,
+        arenaMods: [{ ...pickup, position: base.enemies[0].position }],
+      },
+      new Map(),
+      0.1,
+      random,
+    );
+    expect(enemyPickup.state.enemies[0].visible).toBe(false);
+    expect(enemyPickup.events).toContainEqual({
+      type: "pickup_collected",
+      collector: "enemy",
+      id: "enemy-1",
+      pickup: "invisibility",
+    });
+  });
   it("samples nonempty choices using the injected random source", () => {
     const choices = ["golem", "ghost"];
     const selection = sample(choices);
@@ -332,6 +411,7 @@ describe("game simulation", () => {
         ]),
       ),
       enemies: Array.from({ length: 32 * 20 }, (_, i) => ({
+        visible: true,
         id: `block-${i}`,
         name: "golem",
         position: { x: 8 + (i % 32) * 20, y: 8 + Math.floor(i / 32) * 20 },
@@ -722,6 +802,7 @@ describe("game simulation", () => {
       ...initial,
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 100, y: 100 },
@@ -768,6 +849,7 @@ describe("game simulation", () => {
       ...initial,
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 118, y: 100 },
@@ -776,6 +858,7 @@ describe("game simulation", () => {
           mods: [],
         },
         {
+          visible: true,
           id: "enemy-2",
           name: "golem",
           position: { x: 118, y: 100 },
@@ -868,6 +951,7 @@ describe("game simulation", () => {
       ),
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 300, y: 100 },
@@ -890,6 +974,7 @@ describe("game simulation", () => {
         ...hit.state,
         enemies: [
           {
+            visible: true,
             id: "enemy-1",
             name: "golem",
             position: survivor.position,
@@ -953,6 +1038,7 @@ describe("game simulation", () => {
     ]);
     expect(hit.state.health.get("one")).toBe(3);
     expect(hit.state.activePlayers.get("one")).toMatchObject({
+      visible: true,
       velocity: 175,
       acceleration: 0,
       mods: [],
@@ -1121,6 +1207,7 @@ describe("game simulation", () => {
       ...collected,
       enemies: [
         {
+          visible: true,
           id: "enemy",
           name: "golem",
           position: { x: 100, y: 100 },
@@ -1186,6 +1273,7 @@ describe("game simulation", () => {
       curse: { cursedPlayerId: "one", immunity: new Map<string, number>() },
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 300, y: 300 },
@@ -1275,6 +1363,7 @@ describe("game simulation", () => {
       ...separated,
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 140, y: 100 },
@@ -1456,6 +1545,7 @@ describe("game simulation", () => {
       ]),
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 123, y: 100 },
@@ -1504,6 +1594,7 @@ describe("game simulation", () => {
       ]),
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 100, y: 100 },
@@ -1538,6 +1629,7 @@ describe("game simulation", () => {
       ]),
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 8, y: 8 },
@@ -1570,6 +1662,7 @@ describe("game simulation", () => {
       ...initial,
       enemies: [
         {
+          visible: true,
           id: "enemy-1",
           name: "golem",
           position: { x: 100, y: 100 },

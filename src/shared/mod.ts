@@ -5,17 +5,22 @@ import { choiceOptions, resolveChoice, type Choice } from "./sample";
 
 export const MOD_RADIUS = 9;
 
-const MOD_STATS = [
+const NUMERIC_MOD_STATS = [
   "velocity",
   "acceleration",
   "health",
 ] as const satisfies readonly (keyof CharacterStats)[];
+const MOD_STATS = [...NUMERIC_MOD_STATS, "visible"] as const;
 export type ModStat = (typeof MOD_STATS)[number];
-type ModEffect = {
-  [S in ModStat]:
-    | (Record<S, number> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number | null })
-    | (Record<S, null> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number });
-}[ModStat];
+export type NumericModStat = (typeof NUMERIC_MOD_STATS)[number];
+type ModEffect =
+  | {
+      [S in NumericModStat]:
+        | (Record<S, number> &
+            Partial<Record<Exclude<ModStat, S>, never>> & { time: number | null })
+        | (Record<S, null> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number });
+    }[NumericModStat]
+  | ({ visible: false; time: number } & Partial<Record<NumericModStat, never>>);
 export type Mod = { name: string } & ModEffect;
 export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
 
@@ -36,7 +41,9 @@ function validateMod(
     definition !== undefined &&
     (definition.stat !== stat || definition.locked !== (amount === null));
   const invalidAmount =
-    (amount !== null && (typeof amount !== "number" || !Number.isFinite(amount))) ||
+    (stat === "visible"
+      ? amount !== false || mod.time === null
+      : amount !== null && (typeof amount !== "number" || !Number.isFinite(amount))) ||
     (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
     (amount === null && mod.time === null);
   const hasUnknownProperty = Object.keys(mod).some(

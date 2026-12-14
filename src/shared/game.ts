@@ -107,11 +107,12 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   ],
   mods: [
     every(
-      ish(7),
+      ish(6),
       sample([
         { name: "shield", health: null, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
         { name: "drag", velocity: -50, time: 10 },
+        { name: "invisibility", visible: false, time: 10 },
       ]),
     ),
     every(ish(30), sample([{ name: "life", health: 1, time: null }])),
@@ -168,6 +169,7 @@ function spawnEnemy(
     name: name.trim(),
     velocity,
     acceleration,
+    visible: true,
     position,
     mods: [],
   };
@@ -241,6 +243,7 @@ export function createGame(
       position,
       velocity: player.velocity,
       acceleration: player.acceleration ?? PLAYER_ACCELERATION,
+      visible: true,
       mods: [],
       respawnVersion: 0,
       stamina: MAX_STAMINA,
@@ -281,6 +284,7 @@ export function restoreGame(
         position: player.position,
         velocity: player.velocity,
         acceleration: player.acceleration ?? PLAYER_ACCELERATION,
+        visible: true,
         mods: [],
         respawnVersion: 0,
         stamina: MAX_STAMINA,
@@ -415,6 +419,7 @@ function advanceEnemyMovement(context: AdvanceContext) {
     [...activePlayers].map(([id, player]) => ({
       id,
       position: player.position,
+      visible: player.visible,
     })),
     state.curse.cursedPlayerId,
     dt,

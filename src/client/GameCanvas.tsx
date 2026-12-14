@@ -150,6 +150,7 @@ function buildVisiblePlayers(
             isLocal,
             shielded,
             isCursed: player.isCursed,
+            visible: player.visible,
           },
         ]
       : [];
@@ -166,6 +167,7 @@ function buildVisibleEnemies(
         return {
           id: from.id,
           name: from.name,
+          visible: current.enemies.find((enemy) => enemy.id === from.id)?.visible ?? false,
           position: to
             ? interpolatePosition(from.position, to.position, sample.progress)
             : from.position,

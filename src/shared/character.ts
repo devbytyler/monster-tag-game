@@ -1,10 +1,11 @@
 import type { Position } from "./arena";
-import { modStat, type ActiveMod, type Mod, type ModStat } from "./mod";
+import { modStat, type ActiveMod, type Mod, type NumericModStat } from "./mod";
 
 export interface CharacterStats {
   velocity: number;
   acceleration: number;
   health?: number;
+  visible: boolean;
 }
 
 export interface Character extends CharacterStats {
@@ -12,7 +13,7 @@ export interface Character extends CharacterStats {
   mods: readonly ActiveMod[];
 }
 
-function addToStat<T extends Character>(character: T, stat: ModStat, amount: number): T {
+function addToStat<T extends Character>(character: T, stat: NumericModStat, amount: number): T {
   const value = character[stat];
   if (value === undefined) throw new Error(`Character is missing mod stat ${stat}.`);
   const next = value + amount;
@@ -33,9 +34,10 @@ function addToStat<T extends Character>(character: T, stat: ModStat, amount: num
  */
 export function clearCharacterMods<T extends Character>(character: T): T {
   if (character.mods.length === 0) return character;
-  const amounts: Record<ModStat, number> = { velocity: 0, acceleration: 0, health: 0 };
+  const amounts: Record<NumericModStat, number> = { velocity: 0, acceleration: 0, health: 0 };
   for (const mod of character.mods) {
     const stat = modStat(mod);
+    if (stat === "visible") continue;
     const amount = mod[stat];
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
     if (amount !== null) amounts[stat] += amount;
@@ -44,12 +46,17 @@ export function clearCharacterMods<T extends Character>(character: T): T {
   for (const stat of ["velocity", "acceleration", "health"] as const) {
     if (amounts[stat] !== 0) updated = addToStat(updated, stat, -amounts[stat]);
   }
-  return { ...updated, mods: [] };
+  return {
+    ...updated,
+    visible: character.mods.some((mod) => mod.visible === false) ? true : character.visible,
+    mods: [],
+  };
 }
 
 export function advanceCharacterMods<T extends Character>(character: T, dt: number): T {
   if (character.mods.length === 0) return character;
   let updated = character;
+  let visibilityExpired = false;
   const mods: ActiveMod[] = [];
   for (const mod of character.mods) {
     const time = mod.time - dt;
@@ -58,16 +65,43 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
       continue;
     }
     const stat = modStat(mod);
+    if (stat === "visible") {
+      visibilityExpired = true;
+      continue;
+    }
     const amount = mod[stat];
     if (amount === null) continue;
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
     updated = addToStat(updated, stat, -amount);
   }
-  return { ...updated, mods };
+  return {
+    ...updated,
+    visible: visibilityExpired ? !mods.some((mod) => mod.visible === false) : character.visible,
+    mods,
+  };
+}
+
+function addVisibilityMod<T extends Character>(character: T, mod: Mod): T {
+  if (mod.visible !== false || mod.time === null) throw new Error(`Invalid mod ${mod.name}.`);
+  const existing = character.mods.find((active) => active.name === mod.name);
+  if (existing && existing.visible !== false) throw new Error(`Conflicting mod name ${mod.name}.`);
+  const time = (existing?.time ?? 0) + mod.time;
+  const stacks = (existing?.stacks ?? 0) + 1;
+  if (!Number.isFinite(time) || !Number.isSafeInteger(stacks))
+    throw new Error(`Mod ${mod.name} exceeded numeric limits.`);
+  const next = { ...mod, visible: false as const, time, duration: time, stacks };
+  return {
+    ...character,
+    visible: false,
+    mods: existing
+      ? character.mods.map((active) => (active === existing ? next : active))
+      : [...character.mods, next],
+  };
 }
 
 export function addCharacterMod<T extends Character>(character: T, mod: Mod): T {
   const stat = modStat(mod);
+  if (stat === "visible") return addVisibilityMod(character, mod);
   const amount = mod[stat];
   if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
   const value = character[stat];
@@ -78,7 +112,7 @@ export function addCharacterMod<T extends Character>(character: T, mod: Mod): T 
   if (!existing)
     return { ...updated, mods: [...character.mods, { ...mod, duration: mod.time, stacks: 1 }] };
   const existingStat = modStat(existing);
-  const existingAmount = existing[existingStat];
+  const existingAmount = existing[stat];
   if (existingStat !== stat || (existingAmount === null) !== (amount === null)) {
     throw new Error(`Conflicting mod name ${mod.name}.`);
   }
@@ -100,7 +134,7 @@ export function addCharacterMod<T extends Character>(character: T, mod: Mod): T 
   };
 }
 
-export function isStatLocked(character: Character, stat: ModStat): boolean {
+export function isStatLocked(character: Character, stat: NumericModStat): boolean {
   return character.mods.some((mod) => mod[stat] === null);
 }
 

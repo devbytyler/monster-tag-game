@@ -10,6 +10,7 @@ const NumericModSchema = z.strictObject({
   velocity: z.never().optional(),
   acceleration: z.never().optional(),
   health: z.never().optional(),
+  visible: z.never().optional(),
   time: z.number().finite().positive().nullable(),
 });
 const LockModSchema = NumericModSchema.extend({
@@ -25,6 +26,10 @@ const lockMods = [
   LockModSchema.extend({ acceleration: z.null() }),
   LockModSchema.extend({ health: z.null() }),
 ] as const;
+const visibilityMod = NumericModSchema.extend({
+  visible: z.literal(false),
+  time: z.number().finite().positive(),
+});
 const activeFields = {
   time: z.number().finite().positive(),
   duration: z.number().finite().positive(),
@@ -37,6 +42,7 @@ const ActiveModSchema = z.union([
   lockMods[0].extend(activeFields),
   lockMods[1].extend(activeFields),
   lockMods[2].extend(activeFields),
+  visibilityMod.extend(activeFields),
 ]);
 const arenaFields = {
   id: z.string().min(1),
@@ -58,6 +64,7 @@ const ArenaModSchema = z.union([
   lockMods[0].extend(arenaFields),
   lockMods[1].extend(arenaFields),
   lockMods[2].extend(arenaFields),
+  visibilityMod.extend(arenaFields),
 ]);
 
 export const PlayerNameSchema = z
@@ -97,6 +104,7 @@ const EnemySchema = z.object({
   name: z.string().trim().min(1),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
+  visible: z.boolean(),
   mods: z.array(ActiveModSchema),
   position: EnemyPositionSchema,
 });
@@ -106,6 +114,7 @@ const PlayerTickSchema = z.object({
   health: z.number().finite().nonnegative(),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
+  visible: z.boolean(),
   mods: z.array(ActiveModSchema),
   respawnVersion: z.number().int().nonnegative(),
   stamina: z.number().finite().min(0).max(MAX_STAMINA),
@@ -274,6 +283,7 @@ function entityMoves(
     const old = previous[index];
     if (
       entity.id !== old.id ||
+      entity.visible !== old.visible ||
       ("name" in entity && "name" in old && entity.name !== old.name) ||
       (trackStats &&
         (entity.velocity !== old.velocity || entity.acceleration !== old.acceleration)) ||
@@ -286,7 +296,8 @@ function entityMoves(
           mod.duration !== previous.duration ||
           mod.velocity !== previous.velocity ||
           mod.acceleration !== previous.acceleration ||
-          mod.health !== previous.health
+          mod.health !== previous.health ||
+          mod.visible !== previous.visible
         );
       }) ||
       !!entity.position !== !!old.position

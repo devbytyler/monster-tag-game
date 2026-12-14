@@ -12,6 +12,7 @@ describe("player", () => {
   describe("player movement", () => {
     it("reports the computed speed used by sprinting, stat changes, and exhaustion", () => {
       const player = {
+        visible: true,
         position: { x: 100, y: 100 },
         velocity: 150,
         acceleration: 0,
@@ -41,6 +42,7 @@ describe("player", () => {
 
     it("prevents sprinting until exhausted stamina is completely restored", () => {
       const player = {
+        visible: true,
         position: { x: 100, y: 100 },
         velocity: 20,
         acceleration: 0,
@@ -74,6 +76,7 @@ describe("player", () => {
 
     it("gives the same result across sprint and cooldown boundaries at different timesteps", () => {
       const player = {
+        visible: true,
         position: { x: 50, y: 100 },
         velocity: 20,
         acceleration: 10,
@@ -95,6 +98,7 @@ describe("player", () => {
 
     it("clears exhaustion at full stamina after fixed simulation ticks", () => {
       let player = {
+        visible: true,
         position: { x: 100, y: 100 },
         velocity: 20,
         acceleration: 0,
@@ -142,6 +146,7 @@ describe("player", () => {
 
     it("compounds speed only while moving and retains it after stopping", () => {
       const player = {
+        visible: true,
         position: { x: 100, y: 100 },
         velocity: 20,
         acceleration: 10,
@@ -165,6 +170,7 @@ describe("player", () => {
 
     it("treats acceleration as percentage growth per second", () => {
       const player = {
+        visible: true,
         position: { x: 100, y: 100 },
         velocity: 50,
         acceleration: 2.5,
@@ -181,6 +187,7 @@ describe("player", () => {
 
     it("stops accelerating when blocked, including partway through a tick", () => {
       const player = {
+        visible: true,
         position: { x: ARENA_WIDTH - PLAYER_RADIUS - 10, y: 100 },
         velocity: 20,
         acceleration: 10,
