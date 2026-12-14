@@ -107,7 +107,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   ],
   mods: [
     every(
-      ish(6),
+      ish(5),
       sample([
         { name: "shield", health: null, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
