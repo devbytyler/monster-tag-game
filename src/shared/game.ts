@@ -93,7 +93,7 @@ export interface GameConfig {
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [
     every(
-      ish(12),
+      ish(8),
       sample(
         [
           "golem-1",
@@ -356,6 +356,10 @@ export function removeGamePlayer(
   const health = new Map(state.health);
   if (reason === "forfeit") health.set(id, 0);
   else health.delete(id);
+  const nextState = { ...state, activePlayers, health };
+  if (gameOutcome(nextState)) {
+    return { ...nextState, curse: { cursedPlayerId: null, immunity: new Map() } };
+  }
   const immunity = new Map(state.curse.immunity);
   immunity.delete(id);
   const cursedPlayerId =
@@ -363,9 +367,7 @@ export function removeGamePlayer(
       ? randomPlayerId([...activePlayers.keys()], random)
       : state.curse.cursedPlayerId;
   return {
-    ...state,
-    activePlayers,
-    health,
+    ...nextState,
     curse: { cursedPlayerId, immunity },
   };
 }
@@ -654,6 +656,13 @@ function moveArenaMods(context: AdvanceContext) {
 
 function updateCurse(context: AdvanceContext) {
   const { state, activePlayers, dt, random } = context;
+  if (gameOutcome({ ...state, activePlayers })) {
+    context.curse = { cursedPlayerId: null, immunity: new Map() };
+    if (state.curse.cursedPlayerId !== null || state.curse.immunity.size > 0) {
+      context.changed = true;
+    }
+    return;
+  }
   let previousCurse = state.curse;
   if (context.cursedEliminated || context.cursedRespawned) {
     const survivors = [...activePlayers.keys()];

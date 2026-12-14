@@ -1625,6 +1625,7 @@ describe("worker", () => {
       expect(finalMessages[0].started).toBe(true);
       expect(finalMessages[0].matchElapsedMs).toBe(2800);
       expect(finalMessages[0].players.map((player) => player.health)).toEqual([0, 0, 1]);
+      expect(finalMessages[0].players.every((player) => !player.isCursed)).toBe(true);
       expect(finalMessages[0].impacts).toBeUndefined();
       expectGameOverFeed(players[2], players[2].state?.name);
       expect(finalMessages[1].type === "room_state" && finalMessages[1].started).toBe(false);
@@ -1744,6 +1745,7 @@ describe("worker", () => {
         JSON.stringify({ type: "error", message: "Spectators cannot move." }),
       );
       if (!state.players[0].position) throw new Error("Missing target position");
+      vi.mocked(players[2].send).mockClear();
       advanceEnemyToHit(state.enemies[0].position, state.players[0].position);
       state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
@@ -1756,6 +1758,17 @@ describe("worker", () => {
       expect(vi.getTimerCount()).toBe(0);
       expect(setStates.every((setState) => setState.mock.calls.length === 1)).toBe(true);
       expectGameOverFeed(players[2], players[2].state?.name);
+      const closingFeed = vi
+        .mocked(players[2].send)
+        .mock.calls.map(([message]) => ServerMessageSchema.parse(JSON.parse(String(message))))
+        .flatMap((message) => (message.type === "match_feed" ? message.entries : []));
+      expect(closingFeed.map((entry) => entry.type)).toEqual(["player_eliminated", "game_over"]);
+      const finalState = ServerMessageSchema.parse(
+        JSON.parse(String(broadcast.mock.calls.at(-2)?.[0])),
+      );
+      if (finalState.type !== "room_state") throw new Error("Missing final game state");
+      expect(finalState.started).toBe(true);
+      expect(finalState.players.every((player) => !player.isCursed)).toBe(true);
       const restored = new GameRoom({} as DurableObjectState, {} as Env);
       vi.spyOn(restored, "getConnections").mockReturnValue(players);
       restored.onStart();

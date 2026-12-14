@@ -1157,12 +1157,11 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "player", id: "one", pickup: "damage" },
       { type: "player_eliminated", id: "one" },
       { type: "pickup_collected", collector: "player", id: "two", pickup: "life" },
-      { type: "player_cursed", id: "two" },
     ]);
     expect(result.impacts).toEqual([]);
     expect(result.state.activePlayers.has("one")).toBe(false);
     expect(result.state.health.get("two")).toBe(2);
-    expect(result.state.curse.cursedPlayerId).toBe("two");
+    expect(result.state.curse.cursedPlayerId).toBeNull();
     expect(result.state.arenaMods.map((mod) => mod.id)).toEqual(["untouched"]);
     expect(initial.arenaMods).toHaveLength(3);
     expect(initial.health.get("one")).toBe(1);
@@ -1317,10 +1316,8 @@ describe("game simulation", () => {
     );
     expect(hit.state.health.get("one")).toBe(0);
     expect(hit.state.activePlayers.has("one")).toBe(false);
-    expect(hit.events).toEqual([
-      { type: "player_eliminated", id: "one" },
-      { type: "player_cursed", id: "two" },
-    ]);
+    expect(hit.events).toEqual([{ type: "player_eliminated", id: "one" }]);
+    expect(hit.state.curse.cursedPlayerId).toBeNull();
   });
 
   it("keeps mods on a blocked hit and applies pickups collected after respawning", () => {
@@ -1531,16 +1528,13 @@ describe("game simulation", () => {
       ],
     };
     const result = advanceGame(waiting, new Map(), 10, random);
-    expect(result.events).toEqual([
-      { type: "player_eliminated", id: "one" },
-      { type: "player_cursed", id: "two" },
-    ]);
+    expect(result.events).toEqual([{ type: "player_eliminated", id: "one" }]);
     expect(result.state.health.get("one")).toBe(0);
-    expect(result.state.curse.cursedPlayerId).toBe("two");
+    expect(result.state.curse.cursedPlayerId).toBeNull();
     expect(gameOutcome(result.state)).toEqual({ winnerId: "two" });
   });
 
-  it("eliminates and retargets the curse when a negative health mod reaches zero", () => {
+  it("eliminates and clears the curse when a negative health mod ends the match", () => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 400, 300],
@@ -1565,10 +1559,9 @@ describe("game simulation", () => {
     expect(result.events).toEqual([
       { type: "pickup_collected", collector: "player", id: "one", pickup: "harm" },
       { type: "player_eliminated", id: "one" },
-      { type: "player_cursed", id: "two" },
     ]);
     expect(result.state.health.get("one")).toBe(0);
-    expect(result.state.curse.cursedPlayerId).toBe("two");
+    expect(result.state.curse.cursedPlayerId).toBeNull();
   });
 
   it("expires temporary health without eliminating a player who still has health", () => {
@@ -1723,7 +1716,7 @@ describe("game simulation", () => {
     ]);
   });
 
-  it("keeps the curse if all other players are eliminated in the same tick", () => {
+  it("clears the curse if all other players are eliminated in the same tick", () => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 101, 100],
@@ -1738,11 +1731,35 @@ describe("game simulation", () => {
       0,
       random,
     );
-    expect(result.state.curse.cursedPlayerId).toBe("one");
+    expect(result.state.curse.cursedPlayerId).toBeNull();
     expect(result.events).toEqual([
       { type: "player_respawned", id: "one" },
       { type: "player_eliminated", id: "two" },
     ]);
+  });
+
+  it.each(["one", "two"])("leaves the winner uncursed when %s is eliminated", (eliminated) => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+    ]);
+    const result = advanceGame(
+      {
+        ...initial,
+        curse: { ...initial.curse, immunity: new Map([["two", 1]]) },
+        enemies: [
+          { ...initial.enemies[0], position: initial.activePlayers.get(eliminated)!.position },
+        ],
+      },
+      new Map(),
+      0,
+      random,
+    );
+    expect(gameOutcome(result.state)).toEqual({
+      winnerId: eliminated === "one" ? "two" : "one",
+    });
+    expect(result.state.curse).toEqual({ cursedPlayerId: null, immunity: new Map() });
+    expect(result.events).toEqual([{ type: "player_eliminated", id: eliminated }]);
   });
 
   it("uses elimination reassignment if the respawning holder dies later in the same tick", () => {
@@ -1954,4 +1971,23 @@ describe("game simulation", () => {
     expect(gameOutcome(result)).toBeNull();
     expect(state.curse.immunity.has("one")).toBe(true);
   });
+
+  it.each(["forfeit", "disconnect"] as const)(
+    "clears the winner's curse after a %s regardless of who leaves",
+    (reason) => {
+      for (const id of ["one", "two"]) {
+        const initial = playersAt([
+          ["one", 100, 100],
+          ["two", 400, 300],
+        ]);
+        const state = {
+          ...initial,
+          curse: { ...initial.curse, immunity: new Map([["two", 1]]) },
+        };
+        const result = removeGamePlayer(state, id, reason, random);
+        expect(gameOutcome(result)).toEqual({ winnerId: id === "one" ? "two" : "one" });
+        expect(result.curse).toEqual({ cursedPlayerId: null, immunity: new Map() });
+      }
+    },
+  );
 });
