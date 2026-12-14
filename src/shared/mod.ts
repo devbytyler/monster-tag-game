@@ -1,9 +1,16 @@
-import { ARENA_HEIGHT, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
+import {
+  ARENA_HEIGHT,
+  ARENA_PLAY_INSET,
+  ARENA_WIDTH,
+  circlesCollide,
+  type Position,
+} from "./arena";
 import type { CharacterStats } from "./character";
 import { every, type Every } from "./every";
 import { choiceOptions, resolveChoice, type Choice } from "./sample";
 
 export const MOD_RADIUS = 9;
+const MOD_EDGE = ARENA_PLAY_INSET + MOD_RADIUS;
 
 const NUMERIC_MOD_STATS = [
   "velocity",
@@ -11,6 +18,7 @@ const NUMERIC_MOD_STATS = [
   "health",
 ] as const satisfies readonly (keyof CharacterStats)[];
 const MOD_STATS = [...NUMERIC_MOD_STATS, "visible"] as const;
+const MOD_PROPERTIES = new Set<string>(["name", "time", "hidden", ...MOD_STATS]);
 export type ModStat = (typeof MOD_STATS)[number];
 export type NumericModStat = (typeof NUMERIC_MOD_STATS)[number];
 type ModEffect =
@@ -21,13 +29,17 @@ type ModEffect =
         | (Record<S, null> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number });
     }[NumericModStat]
   | ({ visible: false; time: number } & Partial<Record<NumericModStat, never>>);
-export type Mod = { name: string } & ModEffect;
+export type Mod = { name: string; hidden?: boolean } & ModEffect;
 export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
 export type ModChoice = Choice<Mod>;
 type ModEntry = ModChoice | Every<ModChoice>;
 export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
+
+function validHidden(hidden: unknown): boolean {
+  return hidden === undefined || typeof hidden === "boolean";
+}
 
 function validateMod(
   mod: Mod,
@@ -45,10 +57,9 @@ function validateMod(
       ? amount !== false || mod.time === null
       : amount !== null && (typeof amount !== "number" || !Number.isFinite(amount))) ||
     (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
-    (amount === null && mod.time === null);
-  const hasUnknownProperty = Object.keys(mod).some(
-    (key) => key !== "name" && key !== "time" && !MOD_STATS.some((candidate) => candidate === key),
-  );
+    (amount === null && mod.time === null) ||
+    !validHidden(mod.hidden);
+  const hasUnknownProperty = Object.keys(mod).some((key) => !MOD_PROPERTIES.has(key));
   if (
     !mod.name.trim() ||
     hasUnknownProperty ||
@@ -120,12 +131,14 @@ export function createArenaMods(
   const mods = includeScheduled ? prepared.all : prepared.immediate;
   return mods.map((choice, index) => {
     const mod = resolveChoice(choice, random);
-    const x = (ARENA_WIDTH * (index + 0.25 + random() * 0.5)) / mods.length;
+    const x =
+      ARENA_PLAY_INSET +
+      ((ARENA_WIDTH - 2 * ARENA_PLAY_INSET) * (index + 0.25 + random() * 0.5)) / mods.length;
     return Object.assign({}, mod, {
       id: `mod-${index + 1}`,
       position: {
-        x: Math.max(MOD_RADIUS, Math.min(ARENA_WIDTH - MOD_RADIUS, x)),
-        y: MOD_RADIUS + random() * (ARENA_HEIGHT - MOD_RADIUS * 2),
+        x: Math.max(MOD_EDGE, Math.min(ARENA_WIDTH - MOD_EDGE, x)),
+        y: MOD_EDGE + random() * (ARENA_HEIGHT - MOD_EDGE * 2),
       },
     });
   });
@@ -143,8 +156,8 @@ export function spawnArenaMod(choice: ModChoice, id: string, random: () => numbe
     ...mod,
     id,
     position: {
-      x: MOD_RADIUS + random() * (ARENA_WIDTH - MOD_RADIUS * 2),
-      y: MOD_RADIUS + random() * (ARENA_HEIGHT - MOD_RADIUS * 2),
+      x: MOD_EDGE + random() * (ARENA_WIDTH - MOD_EDGE * 2),
+      y: MOD_EDGE + random() * (ARENA_HEIGHT - MOD_EDGE * 2),
     },
   };
 }

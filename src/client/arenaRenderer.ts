@@ -18,6 +18,7 @@ import { enemySkins } from "./enemySkins";
 import { getModAppearance, modSprites } from "./modAppearance";
 import potionBaseUrl from "./assets/potion-base.webp";
 import potionTintUrl from "./assets/potion-tint.webp";
+import arenaBackgroundUrl from "./assets/catacomb-arena.webp";
 import { createVelocityTrail } from "./velocityTrail";
 
 const MARKER_RADIUS = 7;
@@ -27,7 +28,7 @@ const SHIELD_RADIUS = 13;
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, drag pickups are balls and chains, health pickups are red hearts, shield pickups are blue shields, and invisibility pickups are purple cloaks.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -197,11 +198,11 @@ function createPickupMarker(
   potion: readonly [Texture, Texture] | null,
   sprites: ReadonlyMap<string, Texture | null>,
 ) {
-  const { color, textColor, symbol, sprite } = getModAppearance(mod.name);
+  const { color, textColor, symbol, sprite } = getModAppearance(mod.name, mod.hidden);
   const container = new Container();
   const texture = sprite ? sprites.get(sprite) : undefined;
   if (texture) {
-    const size = mod.name === "life" ? 15 : 18;
+    const size = mod.name === "life" && !mod.hidden ? 15 : 18;
     container.addChild(new Sprite({ texture, anchor: 0.5, width: size, height: size }));
     return container;
   }
@@ -262,40 +263,46 @@ function markerLayer<Marker extends PositionedMarker, View extends Container>(
 }
 
 export async function createArenaRenderer() {
-  const [renderer, [soldier, monsters], potion, spriteEntries] = await Promise.all([
-    autoDetectRenderer({
-      width: ARENA_WIDTH,
-      height: ARENA_HEIGHT,
-      resolution: 2,
-      antialias: true,
-      backgroundAlpha: 0,
-      preference: ["webgl", "canvas"],
-    }),
-    Promise.all([
-      loadPreview("Soldier"),
-      Promise.all(
-        (Object.keys(enemySkins) as (keyof typeof enemySkins)[]).map(
-          async (name) => [name, await loadPreview(name)] as const,
-        ),
-      ),
-    ]),
-    Promise.all([Assets.load<Texture>(potionBaseUrl), Assets.load<Texture>(potionTintUrl)]).catch(
-      (error: unknown) => {
-        console.warn("Could not load potion artwork; using pickup markers.", error);
-        return null;
-      },
-    ),
-    Promise.all(
-      Object.values(modSprites).map(async (url) => {
-        try {
-          return [url, await Assets.load<Texture>(url)] as const;
-        } catch (error: unknown) {
-          console.warn(`Could not load pickup artwork ${url}; using a potion marker.`, error);
-          return [url, null] as const;
-        }
+  const [renderer, [soldier, monsters], potion, spriteEntries, arenaBackground] = await Promise.all(
+    [
+      autoDetectRenderer({
+        width: ARENA_WIDTH,
+        height: ARENA_HEIGHT,
+        resolution: 2,
+        antialias: true,
+        backgroundAlpha: 0,
+        preference: ["webgl", "canvas"],
       }),
-    ),
-  ]);
+      Promise.all([
+        loadPreview("Soldier"),
+        Promise.all(
+          (Object.keys(enemySkins) as (keyof typeof enemySkins)[]).map(
+            async (name) => [name, await loadPreview(name)] as const,
+          ),
+        ),
+      ]),
+      Promise.all([Assets.load<Texture>(potionBaseUrl), Assets.load<Texture>(potionTintUrl)]).catch(
+        (error: unknown) => {
+          console.warn("Could not load potion artwork; using pickup markers.", error);
+          return null;
+        },
+      ),
+      Promise.all(
+        Object.values(modSprites).map(async (url) => {
+          try {
+            return [url, await Assets.load<Texture>(url)] as const;
+          } catch (error: unknown) {
+            console.warn(`Could not load pickup artwork ${url}; using a potion marker.`, error);
+            return [url, null] as const;
+          }
+        }),
+      ),
+      Assets.load<Texture>(arenaBackgroundUrl).catch((error: unknown) => {
+        console.warn("Could not load the arena background; using the plain background.", error);
+        return null;
+      }),
+    ],
+  );
   const pickupSprites = new Map<string, Texture | null>(spriteEntries);
   const skins = new Map<string, CharacterPreview>(monsters);
   const unknownSkins = new Set<string>();
@@ -322,6 +329,13 @@ export async function createArenaRenderer() {
     ],
   });
   const stage = new Container({ eventMode: "none" });
+  const background = new Container();
+  if (arenaBackground) {
+    background.addChild(
+      new Sprite({ texture: arenaBackground, width: ARENA_WIDTH, height: ARENA_HEIGHT }),
+    );
+    renderer.texture.initSource(arenaBackground.source);
+  }
   const pickups = markerLayer((mod: ArenaMod) => createPickupMarker(mod, potion, pickupSprites));
   const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>((player) =>
     createPlayerMarker(soldier, curseGlow, player.name),
@@ -331,7 +345,7 @@ export async function createArenaRenderer() {
   );
   const impacts = new Graphics();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  stage.addChild(pickups.container, players.container, enemies.container, impacts);
+  stage.addChild(background, pickups.container, players.container, enemies.container, impacts);
 
   const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5, true).map((mod) =>
     Object.assign(mod, { id: `preview-${mod.id}` }),

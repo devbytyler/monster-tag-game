@@ -16,6 +16,7 @@ import {
 } from "./mod";
 import {
   advancePlayer,
+  clampPlayerPosition,
   MAX_STAMINA,
   PLAYER_ACCELERATION,
   PLAYER_RADIUS,
@@ -111,7 +112,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
       sample([
         { name: "shield", health: null, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
-        { name: "drag", velocity: -50, time: 10 },
+        { name: "snare", velocity: -50, time: 10 },
         { name: "invisibility", visible: false, time: 10 },
       ]),
     ),
@@ -281,7 +282,7 @@ export function restoreGame(
     health.set(player.id, player.health);
     if (player.health > 0 && player.position) {
       activePlayers.set(player.id, {
-        position: player.position,
+        position: clampPlayerPosition(player.position),
         velocity: player.velocity,
         acceleration: player.acceleration ?? PLAYER_ACCELERATION,
         visible: true,
@@ -560,7 +561,7 @@ function collectArenaMods(context: AdvanceContext) {
       continue;
     }
     context.arenaMods ??= state.arenaMods.slice(0, index);
-    const { id: _id, position: _position, ...effect } = mod;
+    const { id: _id, position: _position, hidden: _hidden, ...effect } = mod;
     if (collector) {
       const [id, player] = collector;
       collectPlayerMod(context, id, player, mod, effect);

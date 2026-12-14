@@ -1,15 +1,17 @@
 import heartUrl from "./assets/heart.webp";
 import shieldUrl from "./assets/shield.webp";
 import hasteUrl from "./assets/haste.webp";
-import dragUrl from "./assets/drag.webp";
+import snareUrl from "./assets/snare.webp";
 import invisibilityUrl from "./assets/invisibility.webp";
+import hiddenUrl from "./assets/mystery-box.webp";
 
 export const modSprites = {
   life: heartUrl,
   shield: shieldUrl,
   haste: hasteUrl,
-  drag: dragUrl,
+  snare: snareUrl,
   invisibility: invisibilityUrl,
+  hidden: hiddenUrl,
 };
 
 interface ModAppearance {
@@ -21,7 +23,7 @@ interface ModAppearance {
 
 const modAppearances = new Map<string, ModAppearance>([
   ["haste", { color: "#44DDFF", textColor: "#052e16", symbol: "S", sprite: modSprites.haste }],
-  ["drag", { color: "#77EE33", textColor: "#431407", symbol: "D", sprite: modSprites.drag }],
+  ["snare", { color: "#77EE33", textColor: "#431407", symbol: "S", sprite: modSprites.snare }],
   ["life", { color: "#FF4444", textColor: "#4c0519", symbol: "+", sprite: modSprites.life }],
   ["shield", { color: "#FFD700", textColor: "#172554", symbol: "O", sprite: modSprites.shield }],
   [
@@ -34,7 +36,9 @@ const unknownModAppearance = {
   textColor: "#18181b",
   symbol: "?",
 };
+const hiddenModAppearance = { ...unknownModAppearance, sprite: modSprites.hidden };
 
-export function getModAppearance(name: string): ModAppearance {
+export function getModAppearance(name: string, hidden = false): ModAppearance {
+  if (hidden) return hiddenModAppearance;
   return modAppearances.get(name) ?? unknownModAppearance;
 }

@@ -14,6 +14,7 @@ vi.mock("partyserver", () => ({
 import app from "./index";
 import {
   ARENA_HEIGHT,
+  ARENA_PLAY_INSET,
   ARENA_WIDTH,
   COLLISION_OVERLAP,
   TICK_SECONDS,
@@ -46,9 +47,9 @@ const IMMEDIATE_ENEMIES = repeat(5, () => ({
   acceleration: ish(2.5),
 }));
 
-function useImmediateEnemies() {
+function useImmediateEnemies(mods = DEFAULT_GAME_CONFIG.mods) {
   const { createGame, restoreGame } = gameSimulation;
-  const config = { ...DEFAULT_GAME_CONFIG, enemies: IMMEDIATE_ENEMIES };
+  const config = { ...DEFAULT_GAME_CONFIG, enemies: IMMEDIATE_ENEMIES, mods };
   vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
     createGame(players, rng, config),
   );
@@ -501,10 +502,10 @@ describe("worker", () => {
       const firstPosition = first.state?.position;
       const secondPosition = second.state?.position;
       for (const position of [firstPosition, secondPosition]) {
-        expect(position?.x).toBeGreaterThanOrEqual(PLAYER_RADIUS);
-        expect(position?.x).toBeLessThanOrEqual(ARENA_WIDTH - PLAYER_RADIUS);
-        expect(position?.y).toBeGreaterThanOrEqual(PLAYER_RADIUS);
-        expect(position?.y).toBeLessThanOrEqual(ARENA_HEIGHT - PLAYER_RADIUS);
+        expect(position?.x).toBeGreaterThanOrEqual(ARENA_PLAY_INSET + PLAYER_RADIUS);
+        expect(position?.x).toBeLessThanOrEqual(ARENA_WIDTH - ARENA_PLAY_INSET - PLAYER_RADIUS);
+        expect(position?.y).toBeGreaterThanOrEqual(ARENA_PLAY_INSET + PLAYER_RADIUS);
+        expect(position?.y).toBeLessThanOrEqual(ARENA_HEIGHT - ARENA_PLAY_INSET - PLAYER_RADIUS);
       }
       expect(ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])))).toEqual({
         type: "room_state",
@@ -1011,7 +1012,7 @@ describe("worker", () => {
     });
 
     it("respawns only the player who survived a hit", () => {
-      useImmediateEnemies();
+      useImmediateEnemies([]);
       vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
       const first = makeConnection("one");
@@ -1031,7 +1032,7 @@ describe("worker", () => {
         .spyOn(Math, "random")
         .mockReturnValueOnce(0)
         .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(0.625)
+        .mockReturnValueOnce(0.65)
         .mockReturnValueOnce(0)
         .mockReturnValueOnce(0)
         .mockReturnValueOnce(0.5)
@@ -1046,7 +1047,12 @@ describe("worker", () => {
       const secondState = vi.spyOn(second, "setState");
       const spawn = first.state?.position;
       if (!spawn) throw new Error("Missing spawn position");
-      advanceEnemyToHit(enemySpawn, spawn);
+      const maxTicks = ticksUntilEnemyHit(enemySpawn, spawn);
+      for (let tick = 0; tick < maxTicks; tick++) {
+        vi.advanceTimersToNextTimer();
+        const message = lastMessage(first);
+        if (message.type === "room_tick" && message.impacts) break;
+      }
       let state = lastMessage(second);
       if (state.type !== "room_state") throw new Error("Missing room state");
       const tick = lastMessage(first);
@@ -1057,7 +1063,7 @@ describe("worker", () => {
       expect(state.impacts).toEqual(tick.impacts);
       expect(state.players.map((player) => player.health)).toEqual([1, 1]);
       expect(state.players.map((player) => player.respawnVersion)).toEqual([1, 0]);
-      expect(state.players[0].position).toEqual({ x: PLAYER_RADIUS, y: 200 });
+      expect(state.players[0].position).toEqual({ x: ARENA_PLAY_INSET + PLAYER_RADIUS, y: 200 });
       expect(state.players[1].position).toEqual(second.state?.position);
       const nextTargetPosition = state.players[1].position;
       expect(state.enemies[0].position).not.toEqual(enemySpawn);
@@ -1186,7 +1192,9 @@ describe("worker", () => {
       room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(first, JSON.stringify({ type: "start" }));
       room.onMessage(second, JSON.stringify({ type: "move", x: -1, y: 0 }));
-      vi.advanceTimersByTime(18000);
+      vi.advanceTimersByTime(550);
+      room.onMessage(second, JSON.stringify({ type: "move", x: 0, y: 0 }));
+      vi.advanceTimersByTime(17450);
 
       const liveEntries = vi.mocked(first.send).mock.calls.flatMap(([message]) => {
         const parsed = ServerMessageSchema.parse(JSON.parse(String(message)));
@@ -1378,7 +1386,7 @@ describe("worker", () => {
     it("broadcasts signed velocity for correct client-side prediction", () => {
       vi.useFakeTimers();
       const { createGame } = gameSimulation;
-      const mods = [{ name: "drag", velocity: -50, time: 10 }];
+      const mods = [{ name: "snare", velocity: -50, time: 10 }];
       vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
         createGame(players, rng, { enemies: [], mods }),
       );
@@ -1390,9 +1398,9 @@ describe("worker", () => {
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       if (!player.state) throw new Error("Missing player state");
       player.setState({ ...player.state, velocity: 30 });
-      const drag = createArenaMods(mods, () => 0.5)[0];
-      if (!drag) throw new Error("Missing drag pickup");
-      const spawnRandom = (drag.position.x - PLAYER_RADIUS) / (ARENA_WIDTH - 2 * PLAYER_RADIUS);
+      const snare = createArenaMods(mods, () => 0.5)[0];
+      if (!snare) throw new Error("Missing snare pickup");
+      const spawnRandom = (snare.position.x - PLAYER_RADIUS) / (ARENA_WIDTH - 2 * PLAYER_RADIUS);
       vi.spyOn(Math, "random")
         .mockReturnValueOnce(0.5)
         .mockReturnValueOnce(spawnRandom)
@@ -1630,7 +1638,7 @@ describe("worker", () => {
         .mockReturnValueOnce(0.5)
         .mockReturnValueOnce(90 / 380)
         .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(135 / 380)
+        .mockReturnValueOnce(139 / 380)
         .mockReturnValueOnce(0.1)
         .mockReturnValueOnce(0.2)
         .mockReturnValueOnce(0.5)

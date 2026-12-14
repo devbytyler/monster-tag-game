@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARENA_WIDTH } from "./arena";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
 import {
   addCharacterMod,
   advanceCharacterMods,
@@ -8,7 +8,14 @@ import {
   isStatLocked,
 } from "./character";
 import { ENEMY_RADIUS } from "./enemy";
-import { createArenaMods, touchesMod, type ArenaMod, type Mod } from "./mod";
+import {
+  createArenaMods,
+  MOD_RADIUS,
+  spawnArenaMod,
+  touchesMod,
+  type ArenaMod,
+  type Mod,
+} from "./mod";
 import { PLAYER_RADIUS } from "./player";
 import { repeat } from "./repeat";
 import { every } from "./every";
@@ -60,8 +67,8 @@ describe("mods", () => {
 
   it("scatters the match's exact mod configurations", () => {
     const mods: Mod[] = [
-      { name: "haste", velocity: 10, time: 10 },
-      { name: "haste", velocity: 11, time: 20 },
+      { name: "haste", velocity: 10, time: 10, hidden: true },
+      { name: "haste", velocity: 11, time: 20, hidden: false },
       { name: "life", health: 1, time: null },
       { name: "life", health: 1, time: 10 },
     ];
@@ -76,9 +83,15 @@ describe("mods", () => {
   it("keeps the larger pickups inside both side walls in dense configurations", () => {
     const life: Mod = { name: "life", health: 1, time: null };
     const mods = Array.from({ length: 20 }, () => life);
-    expect(createArenaMods(mods, () => 0)[0].position.x).toBe(9);
+    const edge = ARENA_PLAY_INSET + MOD_RADIUS;
+    expect(createArenaMods(mods, () => 0)[0].position).toEqual({ x: edge, y: edge });
     const right = createArenaMods(mods, () => 1 - Number.EPSILON);
-    expect(right[right.length - 1].position.x).toBe(ARENA_WIDTH - 9);
+    expect(right[right.length - 1].position.x).toBe(ARENA_WIDTH - edge);
+    expect(right[0].position.y).toBeCloseTo(ARENA_HEIGHT - edge);
+    expect(spawnArenaMod(life, "low", () => 0).position).toEqual({ x: edge, y: edge });
+    const high = spawnArenaMod(life, "high", () => 1 - Number.EPSILON).position;
+    expect(high.x).toBeCloseTo(ARENA_WIDTH - edge);
+    expect(high.y).toBeCloseTo(ARENA_HEIGHT - edge);
   });
 
   it("validates repeated mods together with individual definitions", () => {
@@ -133,6 +146,7 @@ describe("mods", () => {
       { name: "invalid", velocity: Infinity, time: 10 },
       { name: "permanent lock", health: null, time: null },
       { name: "old shape", stat: "velocity", amount: 50, time: 10 },
+      { name: "invalid hidden", velocity: 1, hidden: "yes", time: 10 },
     ];
     for (const mod of invalid) {
       // @ts-expect-error Exercise runtime validation of untyped definitions.
@@ -254,7 +268,7 @@ describe("mods", () => {
     expect(advanceCharacterMods(slowed, 5).velocity).toBe(100);
   });
 
-  it("applies drag and haste independently even when drag exceeds velocity", () => {
+  it("applies snare and haste independently even when snare exceeds velocity", () => {
     const player = {
       visible: true,
       position: { x: 0, y: 0 },
@@ -263,26 +277,26 @@ describe("mods", () => {
       mods: [],
     };
     const haste: Mod = { name: "haste", velocity: 50, time: 3 };
-    const drag: Mod = { name: "drag", velocity: -50, time: 6 };
-    const combined = addCharacterMod(addCharacterMod(player, drag), haste);
+    const snare: Mod = { name: "snare", velocity: -50, time: 6 };
+    const combined = addCharacterMod(addCharacterMod(player, snare), haste);
     expect(combined.velocity).toBe(30);
     expect(combined.mods).toHaveLength(2);
     const hasteExpired = advanceCharacterMods(combined, 3);
     expect(hasteExpired).toMatchObject({
       velocity: -20,
-      mods: [{ ...drag, time: 3, duration: 6, stacks: 1 }],
+      mods: [{ ...snare, time: 3, duration: 6, stacks: 1 }],
     });
     const boosted = addCharacterMod(hasteExpired, { ...haste, time: 1 });
     expect(boosted.velocity).toBe(30);
     const fullyExpired = advanceCharacterMods(hasteExpired, 3);
     expect(fullyExpired.velocity).toBe(30);
-    const otherOrder = addCharacterMod(addCharacterMod(player, haste), { ...drag, time: 1 });
-    const dragExpired = advanceCharacterMods(otherOrder, 1);
-    expect(dragExpired.velocity).toBe(80);
-    expect(advanceCharacterMods(dragExpired, 2).velocity).toBe(30);
+    const otherOrder = addCharacterMod(addCharacterMod(player, haste), { ...snare, time: 1 });
+    const snareExpired = advanceCharacterMods(otherOrder, 1);
+    expect(snareExpired.velocity).toBe(80);
+    expect(advanceCharacterMods(snareExpired, 2).velocity).toBe(30);
   });
 
-  it("stacks drag without moving backwards and restores speed after expiration", () => {
+  it("stacks snare without moving backwards and restores speed after expiration", () => {
     const enemy = {
       visible: true,
       position: { x: 0, y: 0 },
@@ -290,11 +304,11 @@ describe("mods", () => {
       acceleration: 10,
       mods: [],
     };
-    const drag: Mod = { name: "drag", velocity: -50, time: 10 };
-    const stacked = addCharacterMod(addCharacterMod(enemy, drag), drag);
+    const snare: Mod = { name: "snare", velocity: -50, time: 10 };
+    const stacked = addCharacterMod(addCharacterMod(enemy, snare), snare);
     expect(stacked).toMatchObject({
       velocity: -70,
-      mods: [{ ...drag, velocity: -100, time: 20, duration: 20, stacks: 2 }],
+      mods: [{ ...snare, velocity: -100, time: 20, duration: 20, stacks: 2 }],
     });
     const stopped = advanceCharacterMotion(stacked, 19, 1000);
     expect(stopped.distance).toBe(0);

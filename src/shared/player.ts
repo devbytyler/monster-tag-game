@@ -1,4 +1,10 @@
-import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "./arena";
+import {
+  ARENA_HEIGHT,
+  ARENA_PLAY_INSET,
+  ARENA_SIDE_WALL,
+  ARENA_WIDTH,
+  type Position,
+} from "./arena";
 import { advanceCharacterMotion, type Character } from "./character";
 
 export interface Player extends Character {
@@ -8,6 +14,9 @@ export interface Player extends Character {
 }
 
 export const PLAYER_RADIUS = 6.5;
+// Soldier sprites extend nine pixels horizontally from their center, including when flipped.
+export const PLAYER_SIDE_EDGE = ARENA_SIDE_WALL + 9;
+const PLAYER_EDGE = ARENA_PLAY_INSET + PLAYER_RADIUS;
 export const PLAYER_SPEED = 100;
 export const PLAYER_ACCELERATION = 0;
 export const PLAYER_DEFAULT_HEALTH = 1;
@@ -48,13 +57,13 @@ export function playerMovementSpeed(player: Player, input: MovementInput): numbe
   const magnitude = Math.hypot(input.x, input.y);
   if (magnitude === 0) return 0;
   const x =
-    (input.x < 0 && player.position.x <= PLAYER_RADIUS) ||
-    (input.x > 0 && player.position.x >= ARENA_WIDTH - PLAYER_RADIUS)
+    (input.x < 0 && player.position.x <= PLAYER_SIDE_EDGE) ||
+    (input.x > 0 && player.position.x >= ARENA_WIDTH - PLAYER_SIDE_EDGE)
       ? 0
       : input.x / magnitude;
   const y =
-    (input.y < 0 && player.position.y <= PLAYER_RADIUS) ||
-    (input.y > 0 && player.position.y >= ARENA_HEIGHT - PLAYER_RADIUS)
+    (input.y < 0 && player.position.y <= PLAYER_EDGE) ||
+    (input.y > 0 && player.position.y >= ARENA_HEIGHT - PLAYER_EDGE)
       ? 0
       : input.y / magnitude;
   return Math.hypot(x, y) * Math.max(0, player.velocity) * movementMultiplier(player, input);
@@ -62,8 +71,8 @@ export function playerMovementSpeed(player: Player, input: MovementInput): numbe
 
 export function clampPlayerPosition(position: Position): Position {
   return {
-    x: Math.max(PLAYER_RADIUS, Math.min(ARENA_WIDTH - PLAYER_RADIUS, position.x)),
-    y: Math.max(PLAYER_RADIUS, Math.min(ARENA_HEIGHT - PLAYER_RADIUS, position.y)),
+    x: Math.max(PLAYER_SIDE_EDGE, Math.min(ARENA_WIDTH - PLAYER_SIDE_EDGE, position.x)),
+    y: Math.max(PLAYER_EDGE, Math.min(ARENA_HEIGHT - PLAYER_EDGE, position.y)),
   };
 }
 
@@ -131,15 +140,15 @@ function advancePlayerMotion<T extends Player>(
   const y = magnitude === 0 ? 0 : input.y / magnitude;
   const xDistance =
     x > 0
-      ? (ARENA_WIDTH - PLAYER_RADIUS - player.position.x) / x
+      ? (ARENA_WIDTH - PLAYER_SIDE_EDGE - player.position.x) / x
       : x < 0
-        ? (PLAYER_RADIUS - player.position.x) / x
+        ? (PLAYER_SIDE_EDGE - player.position.x) / x
         : 0;
   const yDistance =
     y > 0
-      ? (ARENA_HEIGHT - PLAYER_RADIUS - player.position.y) / y
+      ? (ARENA_HEIGHT - PLAYER_EDGE - player.position.y) / y
       : y < 0
-        ? (PLAYER_RADIUS - player.position.y) / y
+        ? (PLAYER_EDGE - player.position.y) / y
         : 0;
   const maxDistance = Math.max(0, xDistance, yDistance);
   const { character, distance } = advanceCharacterMotion(player, dt, maxDistance, multiplier);

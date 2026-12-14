@@ -1,12 +1,13 @@
 import { z } from "zod";
-import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS, type Position } from "./arena";
-import { ENEMY_RADIUS } from "./enemy";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, type Position } from "./arena";
+import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
 import { MOD_RADIUS } from "./mod";
-import { EXHAUSTION_SECONDS, MAX_STAMINA, PLAYER_RADIUS } from "./player";
+import { EXHAUSTION_SECONDS, MAX_STAMINA, PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
 
 const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
 const NumericModSchema = z.strictObject({
   name: ModNameSchema,
+  hidden: z.boolean().optional(),
   velocity: z.never().optional(),
   acceleration: z.never().optional(),
   health: z.never().optional(),
@@ -49,12 +50,12 @@ const arenaFields = {
   position: z.object({
     x: z
       .number()
-      .min(MOD_RADIUS)
-      .max(ARENA_WIDTH - MOD_RADIUS),
+      .min(ARENA_PLAY_INSET + MOD_RADIUS)
+      .max(ARENA_WIDTH - ARENA_PLAY_INSET - MOD_RADIUS),
     y: z
       .number()
-      .min(MOD_RADIUS)
-      .max(ARENA_HEIGHT - MOD_RADIUS),
+      .min(ARENA_PLAY_INSET + MOD_RADIUS)
+      .max(ARENA_HEIGHT - ARENA_PLAY_INSET - MOD_RADIUS),
   }),
 };
 const ArenaModSchema = z.union([
@@ -77,22 +78,22 @@ export const PlayerNameSchema = z
 const EnemyPositionSchema = z.object({
   x: z
     .number()
-    .min(ENEMY_RADIUS)
-    .max(ARENA_WIDTH - ENEMY_RADIUS),
+    .min(ENEMY_SIDE_EDGE)
+    .max(ARENA_WIDTH - ENEMY_SIDE_EDGE),
   y: z
     .number()
-    .min(ENEMY_RADIUS)
-    .max(ARENA_HEIGHT - ENEMY_RADIUS),
+    .min(ARENA_PLAY_INSET + ENEMY_RADIUS)
+    .max(ARENA_HEIGHT - ARENA_PLAY_INSET - ENEMY_RADIUS),
 });
 const PlayerPositionSchema = z.object({
   x: z
     .number()
-    .min(PLAYER_RADIUS)
-    .max(ARENA_WIDTH - PLAYER_RADIUS),
+    .min(PLAYER_SIDE_EDGE)
+    .max(ARENA_WIDTH - PLAYER_SIDE_EDGE),
   y: z
     .number()
-    .min(PLAYER_RADIUS)
-    .max(ARENA_HEIGHT - PLAYER_RADIUS),
+    .min(ARENA_PLAY_INSET + PLAYER_RADIUS)
+    .max(ARENA_HEIGHT - ARENA_PLAY_INSET - PLAYER_RADIUS),
 });
 const SnapshotImpactsSchema = z
   .array(z.object({ playerPosition: PlayerPositionSchema, enemyPosition: EnemyPositionSchema }))
@@ -297,7 +298,8 @@ function entityMoves(
           mod.velocity !== previous.velocity ||
           mod.acceleration !== previous.acceleration ||
           mod.health !== previous.health ||
-          mod.visible !== previous.visible
+          mod.visible !== previous.visible ||
+          mod.hidden !== previous.hidden
         );
       }) ||
       !!entity.position !== !!old.position

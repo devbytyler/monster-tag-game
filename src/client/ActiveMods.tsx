@@ -56,7 +56,7 @@ export function ActiveMods({
             <svg
               aria-hidden="true"
               viewBox="0 0 28 28"
-              className="pointer-events-none absolute -inset-1 size-7 -rotate-90"
+              className="pointer-events-none absolute -inset-1 size-8 -rotate-90"
             >
               <circle cx="14" cy="14" r="13" fill="none" stroke="#52525b" strokeWidth="1.5" />
               <circle
@@ -73,7 +73,7 @@ export function ActiveMods({
               />
             </svg>
             <span
-              className="grid size-5 place-items-center rounded-full font-sans text-xs font-bold"
+              className="grid size-6 place-items-center rounded-full font-sans text-sm font-bold"
               style={sprite ? undefined : { backgroundColor: color, color: textColor }}
             >
               {sprite ? (

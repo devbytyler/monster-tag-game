@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
+import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
+import { MOD_RADIUS } from "./mod";
+import { PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
 import {
   applyRoomTick,
   applyRoomDelta,
@@ -10,6 +14,51 @@ import {
 } from "./protocol";
 
 describe("protocol schemas", () => {
+  it("validates the floor bounds for delta positions and pickups", () => {
+    const playerEdge = ARENA_PLAY_INSET + PLAYER_RADIUS;
+    const enemyEdge = ARENA_PLAY_INSET + ENEMY_RADIUS;
+    const delta = {
+      type: "d",
+      t: 1,
+      n: 1,
+      p: [[0, PLAYER_SIDE_EDGE, ARENA_HEIGHT - playerEdge]],
+      e: [[0, ARENA_WIDTH - ENEMY_SIDE_EDGE, enemyEdge]],
+    };
+    expect(ServerMessageSchema.safeParse(delta).success).toBe(true);
+    expect(
+      ServerMessageSchema.safeParse({ ...delta, p: [[0, PLAYER_SIDE_EDGE - 0.1, 100]] }).success,
+    ).toBe(false);
+    expect(
+      ServerMessageSchema.safeParse({ ...delta, e: [[0, 100, ARENA_HEIGHT - enemyEdge + 0.1]] })
+        .success,
+    ).toBe(false);
+    const state = {
+      type: "room_state",
+      started: true,
+      connections: 0,
+      players: [],
+      enemies: [],
+      arenaMods: [
+        {
+          id: "life",
+          name: "life",
+          health: 1,
+          time: null,
+          position: { x: ARENA_PLAY_INSET + MOD_RADIUS, y: 100 },
+        },
+      ],
+    };
+    expect(ServerMessageSchema.safeParse(state).success).toBe(true);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [
+          { ...state.arenaMods[0], position: { x: ARENA_PLAY_INSET + MOD_RADIUS - 0.1, y: 100 } },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
   it("parses valid client ping message", () => {
     expect(ClientMessageSchema.parse({ type: "ping" })).toEqual({ type: "ping" });
   });
@@ -50,7 +99,7 @@ describe("protocol schemas", () => {
           name: "haste",
           velocity: 50,
           time: 10,
-          position: { x: 10, y: 50 },
+          position: { x: 50, y: 50 },
         },
       ],
       enemies: [],
@@ -65,7 +114,7 @@ describe("protocol schemas", () => {
       velocity: -20,
       position: { x: 51.123456789, y: 50 },
     };
-    const activeMod = { name: "drag", velocity: -50, time: 10, duration: 10, stacks: 1 } as const;
+    const activeMod = { name: "snare", velocity: -50, time: 10, duration: 10, stacks: 1 } as const;
     const tick = ServerMessageSchema.parse({
       type: "room_tick",
       enemies: [],
@@ -99,7 +148,12 @@ describe("protocol schemas", () => {
   });
 
   it("validates impact positions and does not carry them forward to a later tick", () => {
-    const impacts = [{ playerPosition: { x: 6.5, y: 50 }, enemyPosition: { x: 8, y: 51 } }];
+    const impacts = [
+      {
+        playerPosition: { x: PLAYER_SIDE_EDGE, y: 50 },
+        enemyPosition: { x: ENEMY_SIDE_EDGE, y: 51 },
+      },
+    ];
     const base: RoomState = {
       type: "room_state",
       started: true,
@@ -118,7 +172,7 @@ describe("protocol schemas", () => {
     expect(
       ServerMessageSchema.safeParse({
         ...tick,
-        impacts: [{ ...impacts[0], enemyPosition: { x: 6.5, y: 51 } }],
+        impacts: [{ ...impacts[0], enemyPosition: { x: ENEMY_SIDE_EDGE - 0.1, y: 51 } }],
       }).success,
     ).toBe(false);
   });
@@ -183,6 +237,34 @@ describe("protocol schemas", () => {
       ],
     };
     expect(ServerMessageSchema.parse(hidden)).toEqual(hidden);
+    const mystery: RoomState = {
+      ...before,
+      arenaMods: [
+        {
+          id: "mystery",
+          name: "haste",
+          velocity: 50,
+          time: 10,
+          hidden: true,
+          position: { x: 50, y: 50 },
+        },
+        {
+          id: "known",
+          name: "life",
+          health: 1,
+          time: null,
+          hidden: false,
+          position: { x: 80, y: 50 },
+        },
+      ],
+    };
+    expect(ServerMessageSchema.parse(mystery)).toEqual(mystery);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...mystery,
+        arenaMods: [{ ...mystery.arenaMods[0], hidden: "yes" }],
+      }).success,
+    ).toBe(false);
     expect(createRoomDelta(before, hidden)).toBeNull();
     expect(
       createRoomDelta(before, { ...current, enemies: [{ ...enemy, visible: false }] }),

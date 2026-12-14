@@ -23,7 +23,7 @@ describe("active mod display", () => {
       createElement(ActiveMods, {
         mods: [
           { name: "haste", velocity: 75, time: 16.1, duration: 20, stacks: 2 },
-          { name: "drag", velocity: -50, time: 2, duration: 4, stacks: 1 },
+          { name: "snare", velocity: -50, time: 2, duration: 4, stacks: 1 },
           { name: "shield", health: null, time: 5, duration: 10, stacks: 2 },
           { name: "focus", acceleration: 0.5, time: 1, duration: 10, stacks: 1 },
           { name: "invisibility", visible: false, time: 5, duration: 10, stacks: 1 },
@@ -41,6 +41,17 @@ describe("active mod display", () => {
     expect(markup).toContain('stroke-dashoffset="0.5"');
     expect(markup).not.toContain(">Speed ");
     expect(markup).not.toContain(">17s");
+  });
+
+  it("shows the real mod icon in the HUD even when a mod is marked hidden", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ActiveMods, {
+        mods: [{ name: "haste", velocity: 50, time: 5, duration: 10, stacks: 1, hidden: true }],
+        onTimerRef: () => {},
+      }),
+    );
+    expect(markup).toContain(getModAppearance("haste").sprite);
+    expect(markup).not.toContain("mystery-box.webp");
   });
 });
 
@@ -140,12 +151,12 @@ describe("player trails", () => {
     const enemy = { id: "enemy", name: "golem-1", position: { x: 70, y: 70 }, visible: false };
     arena.draw(0, [player, { ...player, id: "other", isLocal: false }], [enemy], [], []);
     const stage = mocks.render.mock.lastCall?.[0];
-    expect(stage.children[1].children).toHaveLength(1);
-    expect(stage.children[1].children[0].alpha).toBe(0.45);
-    expect(stage.children[2].children).toHaveLength(0);
-    arena.draw(1, [{ ...player, visible: true }], [{ ...enemy, visible: true }], [], []);
-    expect(stage.children[1].children[0].alpha).toBe(1);
     expect(stage.children[2].children).toHaveLength(1);
+    expect(stage.children[2].children[0].alpha).toBe(0.45);
+    expect(stage.children[3].children).toHaveLength(0);
+    arena.draw(1, [{ ...player, visible: true }], [{ ...enemy, visible: true }], [], []);
+    expect(stage.children[2].children[0].alpha).toBe(1);
+    expect(stage.children[3].children).toHaveLength(1);
     arena.destroy();
   });
   it("draws behind moving players and clears for respawns and reduced motion", async () => {
@@ -166,7 +177,7 @@ describe("player trails", () => {
     };
     arena.draw(100, [player], [], [], []);
     const stage = mocks.render.mock.lastCall?.[0];
-    const trail = stage.children[1].children[0].children[0];
+    const trail = stage.children[2].children[0].children[0];
     expect(trail.strokes).toEqual([]);
     arena.draw(133, [{ ...player, position: { x: 55, y: 50 } }], [], [], []);
     expect(trail.strokes).toEqual([]);
@@ -212,6 +223,38 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe("arena background", () => {
+  it("warms and draws the catacomb floor and walls beneath gameplay", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    arena.prepareRoster([]);
+    const stage = mocks.render.mock.lastCall?.[0];
+    expect(stage.children[0].children[0].options).toMatchObject({
+      texture: { source: { url: expect.stringContaining("catacomb-arena.webp") } },
+      width: 640,
+      height: 400,
+    });
+    arena.destroy();
+  });
+
+  it("keeps the arena usable if the background cannot load", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    for (let index = 0; index < 8; index++) {
+      mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
+    }
+    mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const arena = await createArenaRenderer();
+    arena.draw(0, [], [], [], []);
+    expect(mocks.render.mock.lastCall?.[0].children[0].children).toHaveLength(0);
+    expect(warn).toHaveBeenCalledWith(
+      "Could not load the arena background; using the plain background.",
+      expect.any(Error),
+    );
+    arena.destroy();
+  });
+});
+
 describe("enemy skins", () => {
   it("registers a distinct skin for every default enemy choice", () => {
     const names = Array.from(DEFAULT_GAME_CONFIG.enemies).flatMap((entry) => {
@@ -229,7 +272,7 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(17);
+    expect(mocks.initSource).toHaveBeenCalledTimes(19);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -240,7 +283,7 @@ describe("enemy skins", () => {
     arena.draw(0, [], [enemy("1", "golem-1"), enemy("2", "ogre"), enemy("3", "unknown")], [], []);
     const stage = mocks.render.mock.lastCall?.[0];
     const bodies = () =>
-      stage.children[2].children.map((view: { children: { skin?: string }[] }) => view.children[0]);
+      stage.children[3].children.map((view: { children: { skin?: string }[] }) => view.children[0]);
     expect(bodies().map((body: { skin?: string }) => body.skin)).toEqual([
       "golem-1",
       "ogre",
@@ -260,8 +303,8 @@ describe("potion pickups", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.loadTexture).toHaveBeenCalledTimes(7);
-    const mods = ["haste", "drag", "life", "shield", "other"].map((name) => ({
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(9);
+    const mods = ["haste", "snare", "life", "shield", "other"].map((name) => ({
       id: name,
       name,
       position: { x: 10, y: 10 },
@@ -281,11 +324,21 @@ describe("potion pickups", () => {
           time: 10,
           position: { x: 10, y: 10 },
         },
+        { ...mods[0], id: "mystery-haste", hidden: true },
+        {
+          id: "mystery-life",
+          name: "life",
+          health: 1,
+          time: null,
+          hidden: true,
+          position: { x: 10, y: 10 },
+        },
+        { ...mods[0], id: "visible-haste", hidden: false },
       ],
       [],
     );
     const stage = mocks.render.mock.lastCall?.[0];
-    const markers = stage.children[0].children;
+    const markers = stage.children[1].children;
     expect(markers[4].children).toHaveLength(2);
     expect(markers[4].children[0].options).toMatchObject({
       tint: getModAppearance("other").color,
@@ -296,7 +349,7 @@ describe("potion pickups", () => {
     });
     for (const [index, name] of [
       [0, "haste"],
-      [1, "drag"],
+      [1, "snare"],
       [2, "life"],
       [3, "shield"],
       [5, "invisibility"],
@@ -308,10 +361,20 @@ describe("potion pickups", () => {
       expect(markers[index].children[0].options.tint).toBeUndefined();
     }
     expect(getModAppearance("haste").sprite).toContain("haste.webp");
-    expect(getModAppearance("drag").sprite).toContain("drag.webp");
+    expect(getModAppearance("snare").sprite).toContain("snare.webp");
     expect(markers[2].children[0].options.width).toBeLessThan(markers[3].children[0].options.width);
     expect(markers[5].children[0].options.width).toBe(markers[0].children[0].options.width);
     expect(markers[5].children[0].options.height).toBe(markers[0].children[0].options.height);
+    for (const index of [6, 7]) {
+      expect(markers[index].children[0].options).toMatchObject({
+        texture: { source: { url: expect.stringContaining("mystery-box.webp") } },
+        width: 18,
+        height: 18,
+      });
+    }
+    expect(markers[8].children[0].options.texture.source.url).toBe(
+      getModAppearance("haste").sprite,
+    );
     arena.destroy();
   });
 
@@ -355,7 +418,7 @@ describe("potion pickups", () => {
       [],
     );
     const stage = mocks.render.mock.lastCall?.[0];
-    expect(stage.children[0].children[0].children).toHaveLength(2);
+    expect(stage.children[1].children[0].children).toHaveLength(2);
     expect(warn).toHaveBeenCalledWith(
       "Could not load potion artwork; using pickup markers.",
       expect.any(Error),
@@ -378,11 +441,45 @@ describe("potion pickups", () => {
       [{ id: "1", name: "life", position: { x: 10, y: 10 }, health: 1, time: null }],
       [],
     );
-    const marker = mocks.render.mock.lastCall?.[0].children[0].children[0];
+    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0];
     expect(marker.children).toHaveLength(2);
     expect(marker.children[0].options.tint).toBe(getModAppearance("life").color);
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("Could not load pickup artwork"),
+      expect.any(Error),
+    );
+    arena.destroy();
+  });
+
+  it("uses a generic fallback when mystery box artwork cannot load", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    for (let index = 0; index < 7; index++) {
+      mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
+    }
+    mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const arena = await createArenaRenderer();
+    arena.draw(
+      0,
+      [],
+      [],
+      [
+        {
+          id: "1",
+          name: "haste",
+          velocity: 50,
+          time: 10,
+          hidden: true,
+          position: { x: 10, y: 10 },
+        },
+      ],
+      [],
+    );
+    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0];
+    expect(marker.children).toHaveLength(2);
+    expect(marker.children[0].options.tint).toBe(getModAppearance("unknown").color);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("mystery-box.webp"),
       expect.any(Error),
     );
     arena.destroy();

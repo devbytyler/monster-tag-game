@@ -1,8 +1,18 @@
-import { ARENA_HEIGHT, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
+import {
+  ARENA_HEIGHT,
+  ARENA_PLAY_INSET,
+  ARENA_SIDE_WALL,
+  ARENA_WIDTH,
+  circlesCollide,
+  type Position,
+} from "./arena";
 import { PLAYER_RADIUS } from "./player";
 import { advanceCharacterMotion, type Character } from "./character";
 
 export const ENEMY_RADIUS = 8;
+// Enemy frames are 24 pixels wide after scaling.
+export const ENEMY_SIDE_EDGE = ARENA_SIDE_WALL + 12;
+const ENEMY_EDGE = ARENA_PLAY_INSET + ENEMY_RADIUS;
 
 export interface Enemy extends Character {
   id: string;
@@ -23,10 +33,10 @@ export function advanceEnemies(
   const target = players.find((player) => player.id === cursedPlayerId && player.visible);
   const moved = enemies.map((enemy) => {
     const targetX = target
-      ? Math.max(ENEMY_RADIUS, Math.min(ARENA_WIDTH - ENEMY_RADIUS, target.position.x))
+      ? Math.max(ENEMY_SIDE_EDGE, Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, target.position.x))
       : enemy.position.x;
     const targetY = target
-      ? Math.max(ENEMY_RADIUS, Math.min(ARENA_HEIGHT - ENEMY_RADIUS, target.position.y))
+      ? Math.max(ENEMY_EDGE, Math.min(ARENA_HEIGHT - ENEMY_EDGE, target.position.y))
       : enemy.position.y;
     const dx = targetX - enemy.position.x;
     const dy = targetY - enemy.position.y;
@@ -38,12 +48,12 @@ export function advanceEnemies(
       ...character,
       position: {
         x: Math.max(
-          ENEMY_RADIUS,
-          Math.min(ARENA_WIDTH - ENEMY_RADIUS, enemy.position.x + (dx / distance) * step),
+          ENEMY_SIDE_EDGE,
+          Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, enemy.position.x + (dx / distance) * step),
         ),
         y: Math.max(
-          ENEMY_RADIUS,
-          Math.min(ARENA_HEIGHT - ENEMY_RADIUS, enemy.position.y + (dy / distance) * step),
+          ENEMY_EDGE,
+          Math.min(ARENA_HEIGHT - ENEMY_EDGE, enemy.position.y + (dy / distance) * step),
         ),
       },
     };

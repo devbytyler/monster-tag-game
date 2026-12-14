@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
 import {
   PLAYER_RADIUS,
+  PLAYER_SIDE_EDGE,
   PLAYER_SPEED,
   advancePlayer,
+  clampPlayerPosition,
   movePlayer,
   playerMovementSpeed,
 } from "./player";
@@ -33,7 +35,10 @@ describe("player", () => {
       expect(playerMovementSpeed(exhausted, { x: 1, y: 0 })).toBe(112.5);
       expect(playerMovementSpeed({ ...player, velocity: -50 }, input)).toBe(0);
       expect(playerMovementSpeed(player, { x: 0, y: 0, sprint: true })).toBe(0);
-      const atWall = { ...player, position: { x: ARENA_WIDTH - PLAYER_RADIUS, y: 100 } };
+      const atWall = {
+        ...player,
+        position: { x: ARENA_WIDTH - PLAYER_SIDE_EDGE, y: 100 },
+      };
       expect(playerMovementSpeed(atWall, input)).toBe(0);
       expect(playerMovementSpeed(atWall, { x: 1, y: 1, sprint: true })).toBeCloseTo(
         225 / Math.SQRT2,
@@ -133,14 +138,55 @@ describe("player", () => {
       expect(movePlayer(start, { x: 1, y: 0 }, 40, 0.5)).toEqual({ x: 340, y: 200 });
     });
 
-    it("keeps the entire player within each arena edge", () => {
-      expect(movePlayer({ x: 20, y: 20 }, { x: -1, y: -1 }, PLAYER_SPEED, 2)).toEqual({
-        x: PLAYER_RADIUS,
-        y: PLAYER_RADIUS,
-      });
-      expect(movePlayer({ x: 620, y: 380 }, { x: 1, y: 1 }, PLAYER_SPEED, 2)).toEqual({
-        x: ARENA_WIDTH - PLAYER_RADIUS,
-        y: ARENA_HEIGHT - PLAYER_RADIUS,
+    it("keeps players inside all four walls and slides along them", () => {
+      const side = PLAYER_SIDE_EDGE;
+      const edge = ARENA_PLAY_INSET + PLAYER_RADIUS;
+      expect(side).toBe(17);
+      expect(edge - 12).toBeGreaterThanOrEqual(16);
+      const start = { x: 320, y: 200 };
+      for (const [input, expected] of [
+        [
+          { x: -1, y: 0 },
+          { x: side, y: 200 },
+        ],
+        [
+          { x: 1, y: 0 },
+          { x: ARENA_WIDTH - side, y: 200 },
+        ],
+        [
+          { x: 0, y: -1 },
+          { x: 320, y: edge },
+        ],
+        [
+          { x: 0, y: 1 },
+          { x: 320, y: ARENA_HEIGHT - edge },
+        ],
+        [
+          { x: -1, y: -1 },
+          { x: side, y: edge },
+        ],
+        [
+          { x: 1, y: -1 },
+          { x: ARENA_WIDTH - side, y: edge },
+        ],
+        [
+          { x: -1, y: 1 },
+          { x: side, y: ARENA_HEIGHT - edge },
+        ],
+        [
+          { x: 1, y: 1 },
+          { x: ARENA_WIDTH - side, y: ARENA_HEIGHT - edge },
+        ],
+      ] as const) {
+        expect(movePlayer(start, input, PLAYER_SPEED, 10)).toEqual(expected);
+      }
+      const slid = movePlayer({ x: side, y: 100 }, { x: -1, y: 1 }, PLAYER_SPEED, 0.1);
+      expect(slid.x).toBe(side);
+      expect(slid.y).toBeCloseTo(100 + (PLAYER_SPEED * 0.1) / Math.SQRT2);
+      expect(clampPlayerPosition({ x: 0, y: 100 })).toEqual({ x: side, y: 100 });
+      expect(clampPlayerPosition({ x: ARENA_WIDTH, y: 100 })).toEqual({
+        x: ARENA_WIDTH - side,
+        y: 100,
       });
     });
 
@@ -188,7 +234,7 @@ describe("player", () => {
     it("stops accelerating when blocked, including partway through a tick", () => {
       const player = {
         visible: true,
-        position: { x: ARENA_WIDTH - PLAYER_RADIUS - 10, y: 100 },
+        position: { x: ARENA_WIDTH - PLAYER_SIDE_EDGE - 10, y: 100 },
         velocity: 20,
         acceleration: 10,
         mods: [],
@@ -197,7 +243,7 @@ describe("player", () => {
         exhaustion: 0,
       };
       const result = advancePlayer(player, { x: 1, y: 0 }, 1);
-      expect(result.position.x).toBe(ARENA_WIDTH - PLAYER_RADIUS);
+      expect(result.position.x).toBe(ARENA_WIDTH - PLAYER_SIDE_EDGE);
       expect(result.velocity).toBeCloseTo(20 + 10 * Math.log(1.1));
       expect(advancePlayer(result, { x: 1, y: 0 }, 1).velocity).toBe(result.velocity);
       expect(advancePlayer(result, { x: 1, y: 1 }, 1).velocity).toBeGreaterThan(result.velocity);

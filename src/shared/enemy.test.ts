@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ARENA_HEIGHT, ARENA_WIDTH } from "./arena";
-import { advanceEnemies, ENEMY_RADIUS } from "./enemy";
-import { PLAYER_RADIUS } from "./player";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
+import { advanceEnemies, ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
+import { PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
 import { ServerMessageSchema } from "./protocol";
 
 describe("enemies", () => {
@@ -117,23 +117,25 @@ describe("enemies", () => {
   });
 
   it("stays inside every wall and corner while pursuing a player at the edge", () => {
+    const playerEdge = ARENA_PLAY_INSET + PLAYER_RADIUS;
+    const enemyEdge = ARENA_PLAY_INSET + ENEMY_RADIUS;
     const positions = [
-      { x: PLAYER_RADIUS, y: 200 },
-      { x: ARENA_WIDTH - PLAYER_RADIUS, y: 200 },
-      { x: 320, y: PLAYER_RADIUS },
-      { x: 320, y: ARENA_HEIGHT - PLAYER_RADIUS },
-      { x: PLAYER_RADIUS, y: PLAYER_RADIUS },
-      { x: ARENA_WIDTH - PLAYER_RADIUS, y: PLAYER_RADIUS },
-      { x: PLAYER_RADIUS, y: ARENA_HEIGHT - PLAYER_RADIUS },
-      { x: ARENA_WIDTH - PLAYER_RADIUS, y: ARENA_HEIGHT - PLAYER_RADIUS },
+      { x: PLAYER_SIDE_EDGE, y: 200 },
+      { x: ARENA_WIDTH - PLAYER_SIDE_EDGE, y: 200 },
+      { x: 320, y: playerEdge },
+      { x: 320, y: ARENA_HEIGHT - playerEdge },
+      { x: PLAYER_SIDE_EDGE, y: playerEdge },
+      { x: ARENA_WIDTH - PLAYER_SIDE_EDGE, y: playerEdge },
+      { x: PLAYER_SIDE_EDGE, y: ARENA_HEIGHT - playerEdge },
+      { x: ARENA_WIDTH - PLAYER_SIDE_EDGE, y: ARENA_HEIGHT - playerEdge },
     ];
     for (const position of positions) {
       const target = [{ id: "cursed", position, visible: true }];
       const start = { ...enemy, acceleration: 10, position: { x: 320, y: 200 } };
       const arrived = advanceEnemies([start], target, "cursed", 100);
       const bounded = {
-        x: Math.max(ENEMY_RADIUS, Math.min(ARENA_WIDTH - ENEMY_RADIUS, position.x)),
-        y: Math.max(ENEMY_RADIUS, Math.min(ARENA_HEIGHT - ENEMY_RADIUS, position.y)),
+        x: Math.max(ENEMY_SIDE_EDGE, Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, position.x)),
+        y: Math.max(enemyEdge, Math.min(ARENA_HEIGHT - enemyEdge, position.y)),
       };
       expect(arrived.enemies[0].position.x).toBeCloseTo(bounded.x);
       expect(arrived.enemies[0].position.y).toBeCloseTo(bounded.y);
@@ -154,13 +156,13 @@ describe("enemies", () => {
   });
 
   it("resumes pursuit along a wall after reaching its boundary", () => {
-    const atWall = { ...enemy, position: { x: ENEMY_RADIUS, y: 200 } };
+    const atWall = { ...enemy, position: { x: ENEMY_SIDE_EDGE, y: 200 } };
     const result = advanceEnemies(
       [atWall],
-      [{ visible: true, id: "cursed", position: { x: PLAYER_RADIUS, y: 100 } }],
+      [{ visible: true, id: "cursed", position: { x: PLAYER_SIDE_EDGE, y: 100 } }],
       "cursed",
       0.1,
     );
-    expect(result.enemies[0].position).toEqual({ x: ENEMY_RADIUS, y: 190 });
+    expect(result.enemies[0].position).toEqual({ x: ENEMY_SIDE_EDGE, y: 190 });
   });
 });

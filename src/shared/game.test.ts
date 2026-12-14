@@ -4,16 +4,17 @@ import { addCharacterMod } from "./character";
 import {
   advanceGame,
   createGame,
+  DEFAULT_GAME_CONFIG,
   gameOutcome,
   removeGamePlayer,
   restoreGame,
   type GameState,
 } from "./game";
-import { ARENA_HEIGHT, ARENA_WIDTH, TICK_SECONDS } from "./arena";
-import { advancePlayer, PLAYER_RADIUS } from "./player";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, trySafeSpawn } from "./arena";
+import { advancePlayer, PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
 import { ish, sampleIsh } from "./ish";
 import { every } from "./every";
-import { createArenaMods } from "./mod";
+import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
 import { repeat } from "./repeat";
 import { resolveSample, sample } from "./sample";
 
@@ -58,6 +59,31 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("keeps random and fallback spawns inside the walls", () => {
+    const edge = ARENA_PLAY_INSET + PLAYER_RADIUS;
+    expect(trySafeSpawn(PLAYER_RADIUS, [], () => 0)).toEqual({ x: edge, y: edge });
+    const high = trySafeSpawn(PLAYER_RADIUS, [], () => 1 - Number.EPSILON);
+    expect(high?.x).toBeCloseTo(ARENA_WIDTH - edge);
+    expect(high?.y).toBeCloseTo(ARENA_HEIGHT - edge);
+    const fallback = trySafeSpawn(
+      PLAYER_RADIUS,
+      [{ position: { x: edge, y: edge }, radius: PLAYER_RADIUS }],
+      () => 0,
+    );
+    expect(fallback?.x).toBeGreaterThanOrEqual(edge);
+    expect(fallback?.y).toBeGreaterThanOrEqual(edge);
+    expect(fallback?.x).toBeLessThanOrEqual(ARENA_WIDTH - edge);
+    expect(fallback?.y).toBeLessThanOrEqual(ARENA_HEIGHT - edge);
+    expect(fallback).not.toEqual({ x: edge, y: edge });
+  });
+
+  it("includes the snare pickup with its existing slowing effect", () => {
+    const mods = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all;
+    expect(mods).toContainEqual(
+      expect.objectContaining({ name: "snare", velocity: -50, time: 10 }),
+    );
+    expect(mods.some((mod) => mod.name === "drag")).toBe(false);
+  });
   it("lets players and enemies collect invisibility, pass the curse, and take hits", () => {
     const base = playersAt([
       ["one", 100, 100],
@@ -631,7 +657,36 @@ describe("game simulation", () => {
     expect(game.arenaMods.map(({ id: _id, position: _position, ...mod }) => mod)).toEqual(mods);
   });
 
-  it("collects drag and haste as independent mods and restores velocity as each expires", () => {
+  it.each(["player", "enemy"] as const)(
+    "reveals a hidden pickup when collected by a %s",
+    (collector) => {
+      const initial = playersAt([["one", 100, 100]]);
+      const position = collector === "player" ? { x: 100, y: 100 } : initial.enemies[0].position;
+      const pickup = {
+        id: "mystery",
+        name: "haste",
+        velocity: 50,
+        time: 10,
+        hidden: true,
+        position,
+      };
+      const result = advanceGame({ ...initial, arenaMods: [pickup] }, new Map(), 0, random);
+      const character =
+        collector === "player" ? result.state.activePlayers.get("one") : result.state.enemies[0];
+      expect(character?.velocity).toBe(collector === "player" ? 60 : 50);
+      expect(character?.mods).toEqual([
+        { name: "haste", velocity: 50, time: 10, duration: 10, stacks: 1 },
+      ]);
+      expect(result.events).toContainEqual({
+        type: "pickup_collected",
+        collector,
+        id: collector === "player" ? "one" : "enemy-1",
+        pickup: "haste",
+      });
+    },
+  );
+
+  it("collects snare and haste as independent mods and restores velocity as each expires", () => {
     const initial = playersAt([["one", 100, 100]]);
     const pickup = (id: string, name: string, amount: number, time: number) => ({
       id,
@@ -641,7 +696,10 @@ describe("game simulation", () => {
       position: { x: 100, y: 100 },
     });
     const collected = advanceGame(
-      { ...initial, arenaMods: [pickup("drag", "drag", -50, 10), pickup("haste", "haste", 50, 5)] },
+      {
+        ...initial,
+        arenaMods: [pickup("snare", "snare", -50, 10), pickup("haste", "haste", 50, 5)],
+      },
       new Map(),
       0,
       random,
@@ -687,10 +745,14 @@ describe("game simulation", () => {
     expect(
       restored.enemies.map(({ velocity, acceleration }) => ({ velocity, acceleration })),
     ).toEqual(config.enemies);
-    expect(restored.activePlayers.get("one")?.position).toEqual(savedPosition);
+    const restoredPosition = {
+      x: PLAYER_SIDE_EDGE,
+      y: ARENA_PLAY_INSET + PLAYER_RADIUS,
+    };
+    expect(restored.activePlayers.get("one")?.position).toEqual(restoredPosition);
     for (const { position } of restored.enemies) {
       expect(
-        Math.hypot(position.x - savedPosition.x, position.y - savedPosition.y),
+        Math.hypot(position.x - restoredPosition.x, position.y - restoredPosition.y),
       ).toBeGreaterThanOrEqual(ENEMY_RADIUS + PLAYER_RADIUS + 30);
     }
   });
@@ -1007,7 +1069,7 @@ describe("game simulation", () => {
     for (const mod of [
       { name: "haste", velocity: 50, time: 10 },
       { name: "haste", velocity: 50, time: 10 },
-      { name: "drag", velocity: -25, time: 10 },
+      { name: "snare", velocity: -25, time: 10 },
       { name: "focus", acceleration: 10, time: 10 },
       { name: "slow-focus", acceleration: -10, time: 10 },
       { name: "lock", velocity: null, time: 10 },
@@ -1106,11 +1168,11 @@ describe("game simulation", () => {
         activePlayers: new Map([["one", boosted]]),
         arenaMods: [
           {
-            id: "drag",
-            name: "drag",
+            id: "snare",
+            name: "snare",
             velocity: -5,
             time: 10,
-            position: { x: PLAYER_RADIUS, y: PLAYER_RADIUS },
+            position: { x: ARENA_PLAY_INSET + MOD_RADIUS, y: ARENA_PLAY_INSET + MOD_RADIUS },
           },
         ],
       },
@@ -1120,11 +1182,11 @@ describe("game simulation", () => {
     );
     expect(hit.events).toEqual([
       { type: "player_respawned", id: "one" },
-      { type: "pickup_collected", collector: "player", id: "one", pickup: "drag" },
+      { type: "pickup_collected", collector: "player", id: "one", pickup: "snare" },
     ]);
     expect(hit.state.activePlayers.get("one")).toMatchObject({
       velocity: 5,
-      mods: [{ name: "drag", velocity: -5, time: 10 }],
+      mods: [{ name: "snare", velocity: -5, time: 10 }],
     });
   });
 
@@ -1514,7 +1576,7 @@ describe("game simulation", () => {
             name: "damage",
             health: -1,
             time: null,
-            position: { x: PLAYER_RADIUS, y: PLAYER_RADIUS },
+            position: { x: ARENA_PLAY_INSET + MOD_RADIUS, y: ARENA_PLAY_INSET + MOD_RADIUS },
           },
         ],
       },
@@ -1616,9 +1678,9 @@ describe("game simulation", () => {
   });
 
   it("falls back to a safe respawn away from enemies and other players", () => {
-    const bystander = { x: 66.5, y: 6.5 };
+    const bystander = { x: 88.5, y: 28.5 };
     const initial = playersAt([
-      ["one", 10, 10],
+      ["one", 32, 32],
       ["two", bystander.x, bystander.y],
     ]);
     const state = {
@@ -1632,7 +1694,7 @@ describe("game simulation", () => {
           visible: true,
           id: "enemy-1",
           name: "golem",
-          position: { x: 8, y: 8 },
+          position: { x: 30, y: 30 },
           velocity: 0,
           acceleration: 0,
           mods: [],
@@ -1643,13 +1705,13 @@ describe("game simulation", () => {
     const position = result.state.activePlayers.get("one")?.position;
     expect(position).toBeDefined();
     if (!position) throw new Error("Missing respawn position");
-    expect(Math.hypot(position.x - 8, position.y - 8)).toBeGreaterThanOrEqual(
+    expect(Math.hypot(position.x - 30, position.y - 30)).toBeGreaterThanOrEqual(
       PLAYER_RADIUS + ENEMY_RADIUS + 30,
     );
     expect(Math.hypot(position.x - bystander.x, position.y - bystander.y)).toBeGreaterThanOrEqual(
       2 * PLAYER_RADIUS + 30,
     );
-    expect(result.state.enemies[0].position).toEqual({ x: 8, y: 8 });
+    expect(result.state.enemies[0].position).toEqual({ x: 30, y: 30 });
     expect(advanceGame(result.state, new Map(), 0, random).state.health.get("one")).toBe(1);
   });
 
