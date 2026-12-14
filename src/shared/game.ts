@@ -89,7 +89,7 @@ export interface GameConfig {
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [
     every(
-      ish(15),
+      ish(12),
       sample(
         [
           "golem-1",
@@ -101,7 +101,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
           "orc",
           "ogre",
           "goblin",
-        ].map((name) => ({ name, velocity: ish(25), acceleration: ish(1) })),
+        ].map((name) => ({ name, velocity: ish(25), acceleration: ish(2) })),
       ),
     ),
   ],
@@ -109,10 +109,15 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
     every(
       ish(7),
       sample([
-        { name: "life", health: 1, time: null },
         { name: "shield", health: null, time: 10 },
-        { name: "drag", velocity: -50, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
+      ]),
+    ),
+    every(
+      30,
+      sample([
+        { name: "drag", velocity: -50, time: 10 },
+        { name: "life", health: 1, time: null },
       ]),
     ),
   ],
@@ -412,7 +417,10 @@ function advanceEnemyMovement(context: AdvanceContext) {
   const { state, activePlayers, dt } = context;
   const enemyResult = advanceEnemies(
     state.enemies,
-    [...activePlayers].map(([id, player]) => ({ id, position: player.position })),
+    [...activePlayers].map(([id, player]) => ({
+      id,
+      position: player.position,
+    })),
     state.curse.cursedPlayerId,
     dt,
   );
@@ -446,7 +454,10 @@ function processEnemyHits(
     const player = activePlayers.get(id);
     if (!player) throw new Error(`Missing active player ${id}`);
     if (isStatLocked(player, "health")) continue;
-    (context.impacts ??= []).push({ playerPosition: player.position, enemyPosition });
+    (context.impacts ??= []).push({
+      playerPosition: player.position,
+      enemyPosition,
+    });
     const afterHit = remaining - 1;
     const cleared = afterHit > 0 ? clearCharacterMods({ ...player, health: afterHit }) : null;
     const remainingHealth = cleared?.health ?? afterHit;
@@ -585,7 +596,10 @@ function updateCurse(context: AdvanceContext) {
   if (curse.cursedPlayerId !== state.curse.cursedPlayerId) {
     context.changed = true;
     if (curse.cursedPlayerId)
-      (context.events ??= []).push({ type: "player_cursed", id: curse.cursedPlayerId });
+      (context.events ??= []).push({
+        type: "player_cursed",
+        id: curse.cursedPlayerId,
+      });
   }
 }
 
@@ -629,7 +643,10 @@ function advanceEnemySchedules(context: AdvanceContext) {
         position,
         radius: PLAYER_RADIUS,
       })),
-      ...context.enemies.map(({ position }) => ({ position, radius: ENEMY_RADIUS })),
+      ...context.enemies.map(({ position }) => ({
+        position,
+        radius: ENEMY_RADIUS,
+      })),
     ];
     context.enemySchedules = context.enemySchedules.map((schedule, index) =>
       advanceEnemySchedule(context, schedule, index, occupied),
