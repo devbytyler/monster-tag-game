@@ -5,7 +5,7 @@ import { CountBadge } from "./CountBadge";
 function effectLabel(mod: ActiveMod): string {
   const stat = modStat(mod);
   if (stat === "visible") return "Invisible";
-  if (stat === "allSeeing") return "Reveals hidden pickups and invisible players";
+  if (stat === "allSeeing") return "Reveals hidden pickups and invisible characters";
   const amount = mod[stat];
   const label =
     stat === "velocity"

@@ -64,11 +64,9 @@ describe("game simulation", () => {
   it.each(["player", "enemy"] as const)(
     "lets a %s collect magnetism and draw in another pickup",
     (collector) => {
-      expect(prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all).toContainEqual({
-        name: "magnetism",
-        magnetism: 1,
-        time: 10,
-      });
+      expect(prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all).toContainEqual(
+        expect.objectContaining({ name: "magnetism", magnetism: 1, time: 10 }),
+      );
       const base = playersAt([
         ["one", 100, 100],
         ["two", 400, 100],

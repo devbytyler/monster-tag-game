@@ -41,7 +41,7 @@ describe("active mod display", () => {
     expect(markup).toContain("Health protected");
     expect(markup).toContain("Acceleration +0.5%");
     expect(markup).toContain("Invisible");
-    expect(markup).toContain("Reveals hidden pickups and invisible players");
+    expect(markup).toContain("Reveals hidden pickups and invisible characters");
     expect(markup).toContain(getModAppearance("all-seeing").sprite);
     expect(markup).toContain("Magnetism +2");
     expect(markup).toContain(getModAppearance("magnetism").sprite);
@@ -82,10 +82,15 @@ vi.mock("pixi.js", () => {
   }
   class Graphics extends Container {
     strokes: { from: number[]; to: number[] }[] = [];
+    rectangles: number[][] = [];
     clearCalls = 0;
     from: number[] = [];
     to: number[] = [];
     circle() {
+      return this;
+    }
+    roundRect(...coordinates: number[]) {
+      this.rectangles.push(coordinates);
       return this;
     }
     fill() {
@@ -158,7 +163,7 @@ describe("player trails", () => {
     expect(hasAllSeeing([{ ...players[0], health: 0 }], "seer")).toBe(false);
     expect(hasAllSeeing([{ ...players[0], mods: [] }], "seer")).toBe(false);
   });
-  it("reveals hidden pickups and invisible players only while All-Seeing is active", async () => {
+  it("reveals hidden pickups and invisible characters only while All-Seeing is active", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     const player = {
@@ -186,17 +191,29 @@ describe("player trails", () => {
     const stage = mocks.render.mock.lastCall?.[0];
     const icon = () => stage.children[1].children[0].children[0].options;
     expect(stage.children[2].children).toHaveLength(0);
+    expect(stage.children[3].children).toHaveLength(0);
     expect(icon().texture.source.url).toContain("mystery-box.webp");
     draw(true);
     expect(stage.children[2].children).toHaveLength(1);
     expect(stage.children[2].children[0].alpha).toBe(0.45);
-    expect(stage.children[3].children).toHaveLength(0);
+    expect(stage.children[3].children).toHaveLength(1);
+    expect(stage.children[3].children[0].alpha).toBe(0.45);
     expect(icon().texture.source.url).toBe(getModAppearance("life").sprite);
     expect(icon().width).toBe(15);
+    expect(stage.children[1].children[0].children[1].options).toMatchObject({
+      texture: { source: { url: expect.stringContaining("mystery-box.webp") } },
+      width: 21,
+      height: 21,
+      alpha: 0.2,
+    });
+    arena.draw(1, [player], [{ ...enemy, visible: true }], [pickup], [], true);
+    expect(stage.children[3].children[0].alpha).toBe(1);
     draw(false);
     expect(stage.children[2].children).toHaveLength(0);
+    expect(stage.children[3].children).toHaveLength(0);
     expect(icon().texture.source.url).toContain("mystery-box.webp");
-    expect(icon().width).toBe(18);
+    expect(icon().width).toBe(21);
+    expect(stage.children[1].children[0].children).toHaveLength(1);
     arena.destroy();
   });
   it("shows only the translucent local player when characters are invisible", async () => {
@@ -384,6 +401,66 @@ describe("enemy skins", () => {
 });
 
 describe("potion pickups", () => {
+  it("shows a translucent box over revealed contents, including potion fallbacks", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    const pickup = {
+      id: "pickup",
+      name: "unknown",
+      velocity: 50,
+      time: 10,
+      position: { x: 100, y: 100 },
+    };
+    const marker = () => mocks.render.mock.lastCall?.[0].children[1].children[0];
+    arena.draw(0, [], [], [pickup], [], true);
+    expect(marker().children).toHaveLength(2);
+    arena.draw(1, [], [], [{ ...pickup, hidden: true }], [], true);
+    expect(marker().children).toHaveLength(3);
+    expect(marker().children[0].options.texture.source.url).toContain("potion-tint");
+    expect(marker().children[1].options.texture.source.url).toContain("potion-base");
+    expect(marker().children[2].options).toMatchObject({
+      texture: { source: { url: expect.stringContaining("mystery-box.webp") } },
+      alpha: 0.2,
+    });
+    arena.draw(2, [], [], [pickup], [], true);
+    expect(marker().children).toHaveLength(2);
+    arena.draw(3, [], [], [{ ...pickup, hidden: true }], [], false);
+    expect(marker().children).toHaveLength(1);
+    expect(marker().children[0].options.texture.source.url).toContain("mystery-box.webp");
+    arena.destroy();
+  });
+
+  it("keeps a box-shaped cue if mystery box artwork cannot load", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    for (let index = 0; index < 9; index++) {
+      mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
+    }
+    mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const arena = await createArenaRenderer();
+    arena.draw(
+      0,
+      [],
+      [],
+      [
+        {
+          id: "box",
+          name: "life",
+          health: 1,
+          time: null,
+          hidden: true,
+          position: { x: 100, y: 100 },
+        },
+      ],
+      [],
+      true,
+    );
+    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0];
+    expect(marker.children[0].options.texture.source.url).toBe(getModAppearance("life").sprite);
+    expect(marker.children[1].rectangles).toEqual([[-10.5, -10.5, 21, 21, 3]]);
+    arena.destroy();
+  });
+
   it("renders magnetism artwork for current and already-spawned pickups", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const definition = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all.find(
@@ -391,7 +468,7 @@ describe("potion pickups", () => {
     );
     if (!definition) throw new Error("Missing magnetism pickup definition");
     const arena = await createArenaRenderer();
-    const pickup = { ...definition, id: "pickup", position: { x: 100, y: 100 } };
+    const pickup = { ...definition, hidden: false, id: "pickup", position: { x: 100, y: 100 } };
     const icon = () => mocks.render.mock.lastCall?.[0].children[1].children[0].children[0].options;
     arena.draw(0, [], [], [pickup], []);
     expect(icon().texture.source.url).toContain("magnet.webp");
@@ -472,8 +549,8 @@ describe("potion pickups", () => {
     for (const index of [6, 7]) {
       expect(markers[index].children[0].options).toMatchObject({
         texture: { source: { url: expect.stringContaining("mystery-box.webp") } },
-        width: 18,
-        height: 18,
+        width: 21,
+        height: 21,
       });
     }
     expect(markers[8].children[0].options.texture.source.url).toBe(

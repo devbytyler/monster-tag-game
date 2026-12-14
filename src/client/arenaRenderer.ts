@@ -22,13 +22,14 @@ import arenaBackgroundUrl from "./assets/catacomb-arena.webp";
 import { createVelocityTrail } from "./velocityTrail";
 
 const MARKER_RADIUS = 7;
+const MYSTERY_BOX_SIZE = 21;
 const IMPACT_RADIUS = 5;
 const SHIELD_RADIUS = 13;
 // The soldier's feet end 10 pixels below the center of the sprite frame.
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible players and mystery box contents. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, and hidden pickups are mystery boxes.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -203,7 +204,7 @@ function createPickupContent(
   const container = new Container();
   const texture = sprite ? sprites.get(sprite) : undefined;
   if (texture) {
-    const size = mod.name === "life" && !hidden ? 15 : 18;
+    const size = hidden ? MYSTERY_BOX_SIZE : mod.name === "life" ? 15 : 18;
     container.addChild(new Sprite({ texture, anchor: 0.5, width: size, height: size }));
     return container;
   }
@@ -239,13 +240,16 @@ function createPickupMarker(
 ) {
   let name = mod.name;
   let hidden = !!mod.hidden;
+  let revealed = false;
   const container = createPickupContent(mod, hidden, potion, sprites);
   return Object.assign(container, {
     update(next: ArenaMod, allSeeing: boolean) {
       const nextHidden = !!next.hidden && !allSeeing;
-      if (next.name === name && nextHidden === hidden) return;
+      const nextRevealed = !!next.hidden && allSeeing;
+      if (next.name === name && nextHidden === hidden && nextRevealed === revealed) return;
       name = next.name;
       hidden = nextHidden;
+      revealed = nextRevealed;
       while (container.children.length) {
         const child = container.children[0];
         container.removeChild(child);
@@ -258,6 +262,28 @@ function createPickupMarker(
         container.addChild(child);
       }
       content.destroy();
+      if (revealed) {
+        const box = sprites.get(modSprites.hidden);
+        container.addChild(
+          box
+            ? new Sprite({
+                texture: box,
+                anchor: 0.5,
+                width: MYSTERY_BOX_SIZE,
+                height: MYSTERY_BOX_SIZE,
+                alpha: 0.2,
+              })
+            : new Graphics()
+                .roundRect(
+                  -MYSTERY_BOX_SIZE / 2,
+                  -MYSTERY_BOX_SIZE / 2,
+                  MYSTERY_BOX_SIZE,
+                  MYSTERY_BOX_SIZE,
+                  3,
+                )
+                .fill({ color: 0xb87333, alpha: 0.2 }),
+        );
+      }
     },
   });
 }
@@ -291,6 +317,30 @@ function markerLayer<Marker extends PositionedMarker, View extends Container>(
       }
     },
   };
+}
+
+/**
+ * Syncs character markers with the viewer's visibility.
+ *
+ * @example
+ * syncCharacters(players, playerMarkers, allSeeing, updatePlayer);
+ */
+function syncCharacters<
+  Marker extends PositionedMarker & { visible: boolean; isLocal?: boolean },
+  View extends Container,
+>(
+  layer: ReturnType<typeof markerLayer<Marker, View>>,
+  markers: readonly Marker[],
+  allSeeing: boolean,
+  update: (view: View, marker: Marker) => void,
+) {
+  layer.sync(
+    markers.filter((marker) => marker.visible || marker.isLocal || allSeeing),
+    (view, marker) => {
+      view.alpha = marker.visible ? 1 : 0.45;
+      update(view, marker);
+    },
+  );
 }
 
 export async function createArenaRenderer() {
@@ -446,34 +496,27 @@ export async function createArenaRenderer() {
     ) {
       preparedRoster = null;
       pickups.sync(arenaMods, (view, mod) => view.update(mod, allSeeing));
-      players.sync(
-        visiblePlayers.filter((player) => player.visible || player.isLocal || allSeeing),
-        (view, player) => {
-          view.alpha = player.visible ? 1 : 0.45;
-          if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
-          const { label } = view;
-          if (label.text !== player.name) label.text = player.name;
-          label.style.fill = player.isLocal ? 0x4ade80 : 0xffffff;
-          const { x, y } = player.position;
-          const halfWidth = label.width / 2;
-          const labelOffset = view.preview ? SOLDIER_LABEL_OFFSET : MARKER_RADIUS + 2;
-          const labelAbove = y + labelOffset + label.height > ARENA_HEIGHT;
-          label.anchor.y = labelAbove ? 1 : 0;
-          label.position.set(
-            Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, x)) - x,
-            labelAbove ? -labelOffset : labelOffset,
-          );
-          view.shield.visible = player.shielded;
-          view.curse.container.visible = player.isCursed;
-          if (player.isCursed) view.curse.update(now, reducedMotion.matches);
-          view.preview?.update(player.position, now);
-          view.updateTrail(player, now, reducedMotion.matches);
-        },
-      );
-      enemies.sync(
-        visibleEnemies.filter((enemy) => enemy.visible),
-        (view, enemy) => view.update(enemy, now),
-      );
+      syncCharacters(players, visiblePlayers, allSeeing, (view, player) => {
+        if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
+        const { label } = view;
+        if (label.text !== player.name) label.text = player.name;
+        label.style.fill = player.isLocal ? 0x4ade80 : 0xffffff;
+        const { x, y } = player.position;
+        const halfWidth = label.width / 2;
+        const labelOffset = view.preview ? SOLDIER_LABEL_OFFSET : MARKER_RADIUS + 2;
+        const labelAbove = y + labelOffset + label.height > ARENA_HEIGHT;
+        label.anchor.y = labelAbove ? 1 : 0;
+        label.position.set(
+          Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, x)) - x,
+          labelAbove ? -labelOffset : labelOffset,
+        );
+        view.shield.visible = player.shielded;
+        view.curse.container.visible = player.isCursed;
+        if (player.isCursed) view.curse.update(now, reducedMotion.matches);
+        view.preview?.update(player.position, now);
+        view.updateTrail(player, now, reducedMotion.matches);
+      });
+      syncCharacters(enemies, visibleEnemies, allSeeing, (view, enemy) => view.update(enemy, now));
 
       if (cues.length || impacts.visible) {
         impacts.clear();
