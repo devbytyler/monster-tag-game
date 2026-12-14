@@ -22,6 +22,29 @@ import { every } from "./every";
 import { sample } from "./sample";
 
 describe("mods", () => {
+  it("stacks and expires All-Seeing without changing other character stats", () => {
+    const character = {
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 0,
+      visible: false,
+      mods: [],
+    };
+    const eye: Mod = { name: "all-seeing", allSeeing: true, time: 3 };
+    const stacked = addCharacterMod(addCharacterMod(character, eye), eye);
+    expect(stacked).toMatchObject({
+      visible: false,
+      velocity: 10,
+      mods: [{ ...eye, time: 6, duration: 6, stacks: 2 }],
+    });
+    expect(advanceCharacterMods(stacked, 5).mods).toHaveLength(1);
+    expect(advanceCharacterMods(stacked, 6)).toMatchObject({ visible: false, mods: [] });
+    expect(clearCharacterMods(stacked)).toMatchObject({ visible: false, mods: [] });
+    // @ts-expect-error All-Seeing must be enabled temporarily.
+    expect(() => createArenaMods([{ ...eye, allSeeing: false }], () => 0)).toThrow();
+    // @ts-expect-error All-Seeing cannot be permanent.
+    expect(() => createArenaMods([{ ...eye, time: null }], () => 0)).toThrow();
+  });
   it("stacks invisibility durations and restores visibility only when all effects end", () => {
     const character = {
       position: { x: 0, y: 0 },

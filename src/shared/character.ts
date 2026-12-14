@@ -37,7 +37,7 @@ export function clearCharacterMods<T extends Character>(character: T): T {
   const amounts: Record<NumericModStat, number> = { velocity: 0, acceleration: 0, health: 0 };
   for (const mod of character.mods) {
     const stat = modStat(mod);
-    if (stat === "visible") continue;
+    if (stat === "visible" || stat === "allSeeing") continue;
     const amount = mod[stat];
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
     if (amount !== null) amounts[stat] += amount;
@@ -69,6 +69,7 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
       visibilityExpired = true;
       continue;
     }
+    if (stat === "allSeeing") continue;
     const amount = mod[stat];
     if (amount === null) continue;
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
@@ -81,18 +82,20 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
   };
 }
 
-function addVisibilityMod<T extends Character>(character: T, mod: Mod): T {
-  if (mod.visible !== false || mod.time === null) throw new Error(`Invalid mod ${mod.name}.`);
+function addBooleanMod<T extends Character>(character: T, mod: Mod): T {
+  if ((mod.visible !== false && mod.allSeeing !== true) || mod.time === null)
+    throw new Error(`Invalid mod ${mod.name}.`);
   const existing = character.mods.find((active) => active.name === mod.name);
-  if (existing && existing.visible !== false) throw new Error(`Conflicting mod name ${mod.name}.`);
+  if (existing && modStat(existing) !== modStat(mod))
+    throw new Error(`Conflicting mod name ${mod.name}.`);
   const time = (existing?.time ?? 0) + mod.time;
   const stacks = (existing?.stacks ?? 0) + 1;
   if (!Number.isFinite(time) || !Number.isSafeInteger(stacks))
     throw new Error(`Mod ${mod.name} exceeded numeric limits.`);
-  const next = { ...mod, visible: false as const, time, duration: time, stacks };
+  const next = { ...mod, time, duration: time, stacks };
   return {
     ...character,
-    visible: false,
+    visible: mod.visible === false ? false : character.visible,
     mods: existing
       ? character.mods.map((active) => (active === existing ? next : active))
       : [...character.mods, next],
@@ -101,7 +104,7 @@ function addVisibilityMod<T extends Character>(character: T, mod: Mod): T {
 
 export function addCharacterMod<T extends Character>(character: T, mod: Mod): T {
   const stat = modStat(mod);
-  if (stat === "visible") return addVisibilityMod(character, mod);
+  if (stat === "visible" || stat === "allSeeing") return addBooleanMod(character, mod);
   const amount = mod[stat];
   if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
   const value = character[stat];

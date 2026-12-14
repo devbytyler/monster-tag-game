@@ -17,7 +17,7 @@ const NUMERIC_MOD_STATS = [
   "acceleration",
   "health",
 ] as const satisfies readonly (keyof CharacterStats)[];
-const MOD_STATS = [...NUMERIC_MOD_STATS, "visible"] as const;
+const MOD_STATS = [...NUMERIC_MOD_STATS, "visible", "allSeeing"] as const;
 const MOD_PROPERTIES = new Set<string>(["name", "time", "hidden", ...MOD_STATS]);
 export type ModStat = (typeof MOD_STATS)[number];
 export type NumericModStat = (typeof NUMERIC_MOD_STATS)[number];
@@ -28,7 +28,8 @@ type ModEffect =
             Partial<Record<Exclude<ModStat, S>, never>> & { time: number | null })
         | (Record<S, null> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number });
     }[NumericModStat]
-  | ({ visible: false; time: number } & Partial<Record<NumericModStat, never>>);
+  | ({ visible: false; time: number } & Partial<Record<Exclude<ModStat, "visible">, never>>)
+  | ({ allSeeing: true; time: number } & Partial<Record<Exclude<ModStat, "allSeeing">, never>>);
 export type Mod = { name: string; hidden?: boolean } & ModEffect;
 export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
 
@@ -39,6 +40,12 @@ export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
 
 function validHidden(hidden: unknown): boolean {
   return hidden === undefined || typeof hidden === "boolean";
+}
+
+function validAmount(stat: ModStat | undefined, amount: unknown, time: number | null): boolean {
+  if (stat === "visible" || stat === "allSeeing")
+    return amount === (stat === "allSeeing") && time !== null;
+  return amount === null || (typeof amount === "number" && Number.isFinite(amount));
 }
 
 function validateMod(
@@ -53,9 +60,7 @@ function validateMod(
     definition !== undefined &&
     (definition.stat !== stat || definition.locked !== (amount === null));
   const invalidAmount =
-    (stat === "visible"
-      ? amount !== false || mod.time === null
-      : amount !== null && (typeof amount !== "number" || !Number.isFinite(amount))) ||
+    !validAmount(stat, amount, mod.time) ||
     (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
     (amount === null && mod.time === null) ||
     !validHidden(mod.hidden);

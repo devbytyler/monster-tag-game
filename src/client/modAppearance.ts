@@ -3,6 +3,7 @@ import shieldUrl from "./assets/shield.webp";
 import hasteUrl from "./assets/haste.webp";
 import snareUrl from "./assets/snare.webp";
 import invisibilityUrl from "./assets/invisibility.webp";
+import allSeeingUrl from "./assets/all-seeing.webp";
 import hiddenUrl from "./assets/mystery-box.webp";
 
 export const modSprites = {
@@ -11,6 +12,7 @@ export const modSprites = {
   haste: hasteUrl,
   snare: snareUrl,
   invisibility: invisibilityUrl,
+  allSeeing: allSeeingUrl,
   hidden: hiddenUrl,
 };
 
@@ -29,6 +31,10 @@ const modAppearances = new Map<string, ModAppearance>([
   [
     "invisibility",
     { color: "#bc82eb", textColor: "#1d1030", symbol: "I", sprite: modSprites.invisibility },
+  ],
+  [
+    "all-seeing",
+    { color: "#bc82eb", textColor: "#1d1030", symbol: "A", sprite: modSprites.allSeeing },
   ],
 ]);
 const unknownModAppearance = {

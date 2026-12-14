@@ -40,6 +40,62 @@ describe("enemies", () => {
     ).toEqual([{ id: "cursed", enemyPosition: enemy.position }]);
   });
 
+  it("only lets monsters with All-Seeing chase an invisible curse holder until it expires", () => {
+    const target = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const eye = {
+      name: "all-seeing",
+      allSeeing: true as const,
+      time: 0.5,
+      duration: 0.5,
+      stacks: 1,
+    };
+    const seeing = { ...enemy, id: "seeing", mods: [eye] };
+    const result = advanceEnemies([seeing, enemy], target, "cursed", 1);
+    expect(result.enemies[0].position).toEqual({ x: 150, y: 100 });
+    expect(result.enemies[0].mods).toEqual([]);
+    expect(result.enemies[1].position).toEqual(enemy.position);
+    expect(advanceEnemies(result.enemies, target, "cursed", 1).enemies[0].position.x).toBe(150);
+    expect(
+      advanceEnemies([seeing], [{ ...target[0], visible: true }], "cursed", 1).enemies[0].position
+        .x,
+    ).toBe(200);
+    expect(advanceEnemies([seeing], target, null, 1).enemies[0].position).toEqual(enemy.position);
+  });
+
+  it("continues pursuit while any All-Seeing effect remains", () => {
+    const target = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const eye = {
+      name: "all-seeing",
+      allSeeing: true as const,
+      time: 0.25,
+      duration: 1,
+      stacks: 1,
+    };
+    const seeing = { ...enemy, mods: [eye, { ...eye, name: "another eye", time: 0.75 }] };
+    const result = advanceEnemies([seeing], target, "cursed", 1);
+    expect(result.enemies[0].position.x).toBe(175);
+    expect(result.enemies[0].mods).toEqual([]);
+  });
+
+  it("only accelerates while sight remains and can hit an invisible target", () => {
+    const eye = {
+      name: "all-seeing",
+      allSeeing: true as const,
+      time: 0.5,
+      duration: 0.5,
+      stacks: 1,
+    };
+    const seeing = { ...enemy, velocity: 20, acceleration: 10, mods: [eye] };
+    const distant = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const moved = advanceEnemies([seeing], distant, "cursed", 1).enemies[0];
+    expect(moved.velocity).toBeCloseTo(20 * Math.sqrt(1.1));
+    expect(moved.position.x).toBeCloseTo(100 + (20 * (Math.sqrt(1.1) - 1)) / Math.log(1.1));
+    const nearby = [{ ...distant[0], position: { x: 119, y: 100 } }];
+    expect(advanceEnemies([seeing], nearby, "cursed", 0.5).hits).toEqual([
+      { id: "cursed", enemyPosition: expect.objectContaining({ y: 100 }) },
+    ]);
+  });
+
   it("chases the cursed player at a fixed speed and does not overshoot", () => {
     const players = [
       { visible: true, id: "other", position: { x: 100, y: 200 } },

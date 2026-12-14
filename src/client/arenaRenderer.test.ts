@@ -9,6 +9,7 @@ import { enemySkins } from "./enemySkins";
 import { HealthHearts } from "./HealthHearts";
 import { ActiveMods } from "./ActiveMods";
 import { getModAppearance } from "./modAppearance";
+import { hasAllSeeing } from "./GameCanvas";
 
 const mocks = vi.hoisted(() => ({
   render: vi.fn(),
@@ -27,6 +28,7 @@ describe("active mod display", () => {
           { name: "shield", health: null, time: 5, duration: 10, stacks: 2 },
           { name: "focus", acceleration: 0.5, time: 1, duration: 10, stacks: 1 },
           { name: "invisibility", visible: false, time: 5, duration: 10, stacks: 1 },
+          { name: "all-seeing", allSeeing: true, time: 5, duration: 10, stacks: 1 },
         ],
         onTimerRef: () => {},
       }),
@@ -37,6 +39,8 @@ describe("active mod display", () => {
     expect(markup).toContain("Health protected");
     expect(markup).toContain("Acceleration +0.5%");
     expect(markup).toContain("Invisible");
+    expect(markup).toContain("Reveals hidden pickups and invisible players");
+    expect(markup).toContain(getModAppearance("all-seeing").sprite);
     expect(markup).toContain("17 seconds remaining");
     expect(markup).toContain('stroke-dashoffset="0.5"');
     expect(markup).not.toContain(">Speed ");
@@ -134,6 +138,62 @@ vi.mock("pixi.js", () => {
 });
 
 describe("player trails", () => {
+  it("restricts All-Seeing to the living player with the active mod", () => {
+    const players = [
+      {
+        id: "seer",
+        health: 1,
+        mods: [{ name: "all-seeing", allSeeing: true as const, time: 1, duration: 10, stacks: 1 }],
+      },
+      { id: "other", health: 1, mods: [] },
+    ];
+    expect(hasAllSeeing(players, "seer")).toBe(true);
+    expect(hasAllSeeing(players, "other")).toBe(false);
+    expect(hasAllSeeing(players, "spectator")).toBe(false);
+    expect(hasAllSeeing([{ ...players[0], health: 0 }], "seer")).toBe(false);
+    expect(hasAllSeeing([{ ...players[0], mods: [] }], "seer")).toBe(false);
+  });
+  it("reveals hidden pickups and invisible players only while All-Seeing is active", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    const player = {
+      id: "other",
+      name: "Other",
+      position: { x: 50, y: 50 },
+      velocity: 100,
+      respawnVersion: 0,
+      isLocal: false,
+      isCursed: false,
+      shielded: false,
+      visible: false,
+    };
+    const enemy = { id: "enemy", name: "golem-1", position: { x: 70, y: 70 }, visible: false };
+    const pickup = {
+      id: "box",
+      name: "life",
+      health: 1,
+      time: null,
+      hidden: true,
+      position: { x: 100, y: 100 },
+    };
+    const draw = (allSeeing: boolean) => arena.draw(0, [player], [enemy], [pickup], [], allSeeing);
+    draw(false);
+    const stage = mocks.render.mock.lastCall?.[0];
+    const icon = () => stage.children[1].children[0].children[0].options;
+    expect(stage.children[2].children).toHaveLength(0);
+    expect(icon().texture.source.url).toContain("mystery-box.webp");
+    draw(true);
+    expect(stage.children[2].children).toHaveLength(1);
+    expect(stage.children[2].children[0].alpha).toBe(0.45);
+    expect(stage.children[3].children).toHaveLength(0);
+    expect(icon().texture.source.url).toBe(getModAppearance("life").sprite);
+    expect(icon().width).toBe(15);
+    draw(false);
+    expect(stage.children[2].children).toHaveLength(0);
+    expect(icon().texture.source.url).toContain("mystery-box.webp");
+    expect(icon().width).toBe(18);
+    arena.destroy();
+  });
   it("shows only the translucent local player when characters are invisible", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
@@ -239,7 +299,7 @@ describe("arena background", () => {
 
   it("keeps the arena usable if the background cannot load", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    for (let index = 0; index < 8; index++) {
+    for (let index = 0; index < 9; index++) {
       mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
     }
     mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
@@ -272,7 +332,7 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(19);
+    expect(mocks.initSource).toHaveBeenCalledTimes(20);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -303,7 +363,7 @@ describe("potion pickups", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.loadTexture).toHaveBeenCalledTimes(9);
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(10);
     const mods = ["haste", "snare", "life", "shield", "other"].map((name) => ({
       id: name,
       name,
@@ -453,7 +513,7 @@ describe("potion pickups", () => {
 
   it("uses a generic fallback when mystery box artwork cannot load", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    for (let index = 0; index < 7; index++) {
+    for (let index = 0; index < 8; index++) {
       mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
     }
     mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));

@@ -84,6 +84,64 @@ describe("game simulation", () => {
     );
     expect(mods.some((mod) => mod.name === "drag")).toBe(false);
   });
+  it("spawns and applies All-Seeing on collection", () => {
+    expect(prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all).toContainEqual({
+      name: "all-seeing",
+      allSeeing: true,
+      time: 10,
+    });
+    const game = playersAt([
+      ["one", 100, 100],
+      ["two", 200, 100],
+    ]);
+    const pickup = {
+      id: "eye",
+      name: "all-seeing",
+      allSeeing: true as const,
+      time: 10,
+      position: { x: 100, y: 100 },
+    };
+    const result = advanceGame({ ...game, arenaMods: [pickup] }, new Map(), 0.1, random);
+    expect(result.state.activePlayers.get("one")?.mods).toMatchObject([
+      { name: "all-seeing", allSeeing: true, time: 10 },
+    ]);
+    expect(result.state.activePlayers.get("two")?.mods).toEqual([]);
+    expect(result.state.arenaMods).toEqual([]);
+  });
+  it("lets a monster that collects All-Seeing pursue an invisible cursed player", () => {
+    const game = playersAt([
+      ["one", 100, 100],
+      ["two", 200, 100],
+    ]);
+    const targetId = game.curse.cursedPlayerId!;
+    const target = game.activePlayers.get(targetId)!;
+    const state = {
+      ...game,
+      activePlayers: new Map(game.activePlayers).set(targetId, {
+        ...target,
+        visible: false,
+        mods: [
+          { name: "invisibility", visible: false as const, time: 10, duration: 10, stacks: 1 },
+        ],
+      }),
+      enemies: [{ ...game.enemies[0], velocity: 10 }],
+      arenaMods: [
+        {
+          id: "eye",
+          name: "all-seeing",
+          allSeeing: true as const,
+          time: 10,
+          position: game.enemies[0].position,
+        },
+      ],
+    };
+    const collected = advanceGame(state, new Map(), 0.1, random);
+    expect(collected.state.enemies[0].mods).toMatchObject([{ allSeeing: true }]);
+    expect(collected.state.enemies[0].position).toEqual(game.enemies[0].position);
+    const next = advanceGame(collected.state, new Map(), 0.1, random);
+    expect(next.state.enemies[0].position.x).toBeLessThan(game.enemies[0].position.x);
+    expect(next.state.activePlayers.get(targetId)?.visible).toBe(false);
+  });
   it("lets players and enemies collect invisibility, pass the curse, and take hits", () => {
     const base = playersAt([
       ["one", 100, 100],

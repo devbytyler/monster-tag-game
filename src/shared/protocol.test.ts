@@ -657,6 +657,24 @@ describe("protocol schemas", () => {
         players: [{ ...state.players[0], mods: [{ ...shield, duration: 10, stacks: 1 }] }],
       }).success,
     ).toBe(true);
+    const eye = { name: "all-seeing", allSeeing: true, time: 10 };
+    const eyeState = {
+      ...state,
+      arenaMods: [{ id: "eye", position, ...eye }],
+      players: [{ ...state.players[0], mods: [{ ...eye, duration: 10, stacks: 1 }] }],
+    };
+    expect(ServerMessageSchema.parse(eyeState)).toEqual(eyeState);
+    for (const invalid of [
+      { ...eye, allSeeing: false },
+      { ...eye, time: null },
+    ]) {
+      expect(
+        ServerMessageSchema.safeParse({
+          ...eyeState,
+          arenaMods: [{ id: "eye", position, ...invalid }],
+        }).success,
+      ).toBe(false);
+    }
     expect(
       ServerMessageSchema.safeParse({
         ...state,

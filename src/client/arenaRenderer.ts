@@ -28,7 +28,7 @@ const SHIELD_RADIUS = 13;
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, and hidden pickups are mystery boxes.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible players and mystery box contents. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -193,16 +193,17 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
   });
 }
 
-function createPickupMarker(
+function createPickupContent(
   mod: ArenaMod,
+  hidden: boolean,
   potion: readonly [Texture, Texture] | null,
   sprites: ReadonlyMap<string, Texture | null>,
 ) {
-  const { color, textColor, symbol, sprite } = getModAppearance(mod.name, mod.hidden);
+  const { color, textColor, symbol, sprite } = getModAppearance(mod.name, hidden);
   const container = new Container();
   const texture = sprite ? sprites.get(sprite) : undefined;
   if (texture) {
-    const size = mod.name === "life" && !mod.hidden ? 15 : 18;
+    const size = mod.name === "life" && !hidden ? 15 : 18;
     container.addChild(new Sprite({ texture, anchor: 0.5, width: size, height: size }));
     return container;
   }
@@ -229,6 +230,36 @@ function createPickupMarker(
   });
   container.addChild(label);
   return container;
+}
+
+function createPickupMarker(
+  mod: ArenaMod,
+  potion: readonly [Texture, Texture] | null,
+  sprites: ReadonlyMap<string, Texture | null>,
+) {
+  let name = mod.name;
+  let hidden = !!mod.hidden;
+  const container = createPickupContent(mod, hidden, potion, sprites);
+  return Object.assign(container, {
+    update(next: ArenaMod, allSeeing: boolean) {
+      const nextHidden = !!next.hidden && !allSeeing;
+      if (next.name === name && nextHidden === hidden) return;
+      name = next.name;
+      hidden = nextHidden;
+      while (container.children.length) {
+        const child = container.children[0];
+        container.removeChild(child);
+        child.destroy({ children: true });
+      }
+      const content = createPickupContent(next, hidden, potion, sprites);
+      while (content.children.length) {
+        const child = content.children[0];
+        content.removeChild(child);
+        container.addChild(child);
+      }
+      content.destroy();
+    },
+  });
 }
 
 function markerLayer<Marker extends PositionedMarker, View extends Container>(
@@ -371,7 +402,7 @@ export async function createArenaRenderer() {
       const signature = JSON.stringify(roster.map(({ id, name }) => [id, name]));
       if (signature === preparedRoster) return;
       // These offscreen positions just exercise the render paths; the first snapshot supplies the real layout.
-      pickups.sync(pickupLayout);
+      pickups.sync(pickupLayout, (view, mod) => view.update(mod, false));
       enemies.sync(enemyLayout, (view) => view.reset());
       const playerLayout = roster.map((player, index) => ({
         ...player,
@@ -411,11 +442,12 @@ export async function createArenaRenderer() {
       visibleEnemies: readonly EnemyMarker[],
       arenaMods: readonly ArenaMod[],
       cues: readonly { impacts: readonly EnemyImpact[] }[],
+      allSeeing = false,
     ) {
       preparedRoster = null;
-      pickups.sync(arenaMods);
+      pickups.sync(arenaMods, (view, mod) => view.update(mod, allSeeing));
       players.sync(
-        visiblePlayers.filter((player) => player.visible || player.isLocal),
+        visiblePlayers.filter((player) => player.visible || player.isLocal || allSeeing),
         (view, player) => {
           view.alpha = player.visible ? 1 : 0.45;
           if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;

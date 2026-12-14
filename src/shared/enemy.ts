@@ -30,18 +30,26 @@ export function advanceEnemies(
   cursedPlayerId: string | null,
   dt: number,
 ): { enemies: Enemy[]; hits: { id: string; enemyPosition: Position }[] } {
-  const target = players.find((player) => player.id === cursedPlayerId && player.visible);
+  const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
-    const targetX = target
+    const sightTime =
+      target && !target.visible
+        ? enemy.mods.reduce((time, mod) => (mod.allSeeing ? Math.max(time, mod.time) : time), 0)
+        : dt;
+    const canChase = target && (target.visible || sightTime > 0);
+    const targetX = canChase
       ? Math.max(ENEMY_SIDE_EDGE, Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, target.position.x))
       : enemy.position.x;
-    const targetY = target
+    const targetY = canChase
       ? Math.max(ENEMY_EDGE, Math.min(ARENA_HEIGHT - ENEMY_EDGE, target.position.y))
       : enemy.position.y;
     const dx = targetX - enemy.position.x;
     const dy = targetY - enemy.position.y;
     const distance = Math.hypot(dx, dy);
-    const { character, distance: step } = advanceCharacterMotion(enemy, dt, distance);
+    const chaseTime = Math.min(dt, sightTime);
+    const motion = advanceCharacterMotion(enemy, chaseTime, distance);
+    const character = advanceCharacterMotion(motion.character, dt - chaseTime, 0).character;
+    const step = motion.distance;
     if (distance === 0) return character;
     if (step === distance) return { ...character, position: { x: targetX, y: targetY } };
     return {

@@ -12,6 +12,7 @@ const NumericModSchema = z.strictObject({
   acceleration: z.never().optional(),
   health: z.never().optional(),
   visible: z.never().optional(),
+  allSeeing: z.never().optional(),
   time: z.number().finite().positive().nullable(),
 });
 const LockModSchema = NumericModSchema.extend({
@@ -31,6 +32,10 @@ const visibilityMod = NumericModSchema.extend({
   visible: z.literal(false),
   time: z.number().finite().positive(),
 });
+const allSeeingMod = NumericModSchema.extend({
+  allSeeing: z.literal(true),
+  time: z.number().finite().positive(),
+});
 const activeFields = {
   time: z.number().finite().positive(),
   duration: z.number().finite().positive(),
@@ -44,6 +49,7 @@ const ActiveModSchema = z.union([
   lockMods[1].extend(activeFields),
   lockMods[2].extend(activeFields),
   visibilityMod.extend(activeFields),
+  allSeeingMod.extend(activeFields),
 ]);
 const arenaFields = {
   id: z.string().min(1),
@@ -66,6 +72,7 @@ const ArenaModSchema = z.union([
   lockMods[1].extend(arenaFields),
   lockMods[2].extend(arenaFields),
   visibilityMod.extend(arenaFields),
+  allSeeingMod.extend(arenaFields),
 ]);
 
 export const PlayerNameSchema = z
@@ -299,6 +306,7 @@ function entityMoves(
           mod.acceleration !== previous.acceleration ||
           mod.health !== previous.health ||
           mod.visible !== previous.visible ||
+          mod.allSeeing !== previous.allSeeing ||
           mod.hidden !== previous.hidden
         );
       }) ||

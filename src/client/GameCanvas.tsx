@@ -43,6 +43,21 @@ function findEntity<T extends { id: string }>(entities: readonly T[], index: num
 
 type RoomPlayer = RoomState["players"][number];
 type PredictedPlayer = RoomPlayer & { position: NonNullable<RoomPlayer["position"]> };
+
+/**
+ * Checks whether the living local player can reveal hidden things.
+ *
+ * @example
+ * hasAllSeeing(room.players, playerId);
+ */
+export function hasAllSeeing(
+  players: readonly Pick<RoomPlayer, "id" | "health" | "mods">[],
+  playerId: string,
+): boolean {
+  const viewer = players.find((player) => player.id === playerId);
+  return !!viewer && viewer.health > 0 && viewer.mods.some((mod) => mod.allSeeing === true);
+}
+
 type RenderPlayer = {
   player: RoomPlayer;
   isLocal: boolean;
@@ -208,7 +223,14 @@ function drawFrame(
     state.localPosition,
   );
   const visibleEnemies = buildVisibleEnemies(sample, current);
-  options.renderer.draw(now, visiblePlayers, visibleEnemies, current.arenaMods, cues);
+  options.renderer.draw(
+    now,
+    visiblePlayers,
+    visibleEnemies,
+    current.arenaMods,
+    cues,
+    hasAllSeeing(current.players, options.currentPlayerId),
+  );
   if (
     !state.notified &&
     options.arenaStartId !== undefined &&
