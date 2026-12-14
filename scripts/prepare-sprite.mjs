@@ -9,9 +9,15 @@ const animations = [
   { directory: "Walking", count: 8, step: 3 },
 ];
 
+async function forEachSequential(items, action, index = 0) {
+  if (index >= items.length) return;
+  await action(items[index], index);
+  return forEachSequential(items, action, index + 1);
+}
+
 async function selectedFrames(sequenceDirectory) {
   const frames = [];
-  for (const { directory, count, step } of animations) {
+  await forEachSequential(animations, async ({ directory, count, step }) => {
     const folder = join(sequenceDirectory, directory);
     const files = await readdir(folder);
     const numbered = new Map();
@@ -28,7 +34,7 @@ async function selectedFrames(sequenceDirectory) {
       if (!file) throw new Error(`Missing frame ${number} in ${folder}`);
       frames.push(file);
     }
-  }
+  });
   return frames;
 }
 
@@ -39,7 +45,7 @@ async function artworkBounds(frames) {
   let top = Infinity;
   let right = -1;
   let bottom = -1;
-  for (const file of frames) {
+  await forEachSequential(frames, async (file) => {
     const { data, info } = await sharp(file)
       .toColourspace("srgb")
       .ensureAlpha()
@@ -63,7 +69,7 @@ async function artworkBounds(frames) {
       }
     }
     if (!visible) throw new Error(`Frame is completely transparent: ${file}`);
-  }
+  });
   return { left, top, width: right - left + 1, height: bottom - top + 1 };
 }
 

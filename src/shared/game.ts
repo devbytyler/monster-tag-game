@@ -12,6 +12,7 @@ import {
   type ArenaMod,
   type ModChoice,
   type ModDefinitions,
+  type Mod,
 } from "./mod";
 import {
   advancePlayer,
@@ -343,30 +344,38 @@ export function removeGamePlayer(
   };
 }
 
-export function advanceGame(
-  state: GameState,
-  inputs: ReadonlyMap<string, MovementInput>,
-  dt: number,
-  random: () => number,
-): {
+type AdvanceContext = {
   state: GameState;
+  inputs: ReadonlyMap<string, MovementInput>;
+  dt: number;
+  random: () => number;
+  activePlayers: Map<string, Player>;
+  health: Map<string, number>;
+  enemies: readonly Enemy[];
+  arenaMods: ArenaMod[] | undefined;
+  enemySchedules: readonly EnemySchedule[];
+  nextEnemyId: number;
+  modSchedules: readonly ModSchedule[];
+  nextModId: number;
+  curse: CurseState;
   changed: boolean;
-  events: readonly GameEvent[];
-  impacts: readonly EnemyImpact[];
-} {
+  cursedEliminated: boolean;
+  cursedRespawned: boolean;
+  events: GameEvent[] | undefined;
+  impacts: EnemyImpact[] | undefined;
+};
+
+function validateElapsedTime(state: GameState, dt: number) {
   if (
     (state.enemySchedules.length > 0 || state.modSchedules.length > 0) &&
     (!Number.isFinite(dt) || dt < 0)
   ) {
     throw new Error("Invalid elapsed time for spawn schedules.");
   }
-  const activePlayers = new Map(state.activePlayers);
-  const health = new Map(state.health);
-  let changed = false;
-  let cursedEliminated = false;
-  let cursedRespawned = false;
-  let events: GameEvent[] | undefined;
-  let impacts: EnemyImpact[] | undefined;
+}
+
+function advancePlayers(context: AdvanceContext) {
+  const { state, inputs, dt, activePlayers, health } = context;
   for (const [id, player] of activePlayers) {
     const input = inputs.get(id);
     const remaining = health.get(id);
@@ -381,28 +390,29 @@ export function advanceGame(
     if (updatedHealth <= 0) {
       health.set(id, 0);
       activePlayers.delete(id);
-      (events ??= []).push({ type: "player_eliminated", id });
-      if (id === state.curse.cursedPlayerId) cursedEliminated = true;
-      changed = true;
+      (context.events ??= []).push({ type: "player_eliminated", id });
+      if (id === state.curse.cursedPlayerId) context.cursedEliminated = true;
+      context.changed = true;
       continue;
     }
     health.set(id, updatedHealth);
     const next = character.position;
     if (next.x !== player.position.x || next.y !== player.position.y) {
-      changed = true;
+      context.changed = true;
     }
     if (character.mods.length !== player.mods.length || character.velocity !== player.velocity)
-      changed = true;
+      context.changed = true;
     if (character.stamina !== player.stamina || character.exhaustion !== player.exhaustion)
-      changed = true;
+      context.changed = true;
     activePlayers.set(id, updatedPlayer);
   }
+}
+
+function advanceEnemyMovement(context: AdvanceContext) {
+  const { state, activePlayers, dt } = context;
   const enemyResult = advanceEnemies(
     state.enemies,
-    [...activePlayers].map(([id, player]) => ({
-      id,
-      position: player.position,
-    })),
+    [...activePlayers].map(([id, player]) => ({ id, position: player.position })),
     state.curse.cursedPlayerId,
     dt,
   );
@@ -415,9 +425,20 @@ export function advanceGame(
         enemy.mods.length !== state.enemies[index].mods.length,
     )
   )
-    changed = true;
-  let enemies = enemyResult.enemies;
-  for (const { id, enemyPosition } of enemyResult.hits) {
+    context.changed = true;
+  context.enemies = enemyResult.enemies;
+  return enemyResult.hits;
+}
+
+function processEnemyHits(
+  context: AdvanceContext,
+  hits: readonly {
+    id: string;
+    enemyPosition: Position;
+  }[],
+) {
+  const { state, activePlayers, health, random } = context;
+  for (const { id, enemyPosition } of hits) {
     const remaining = health.get(id);
     if (remaining === undefined || remaining <= 0) {
       throw new Error(`Missing active health for ${id}`);
@@ -425,19 +446,19 @@ export function advanceGame(
     const player = activePlayers.get(id);
     if (!player) throw new Error(`Missing active player ${id}`);
     if (isStatLocked(player, "health")) continue;
-    (impacts ??= []).push({ playerPosition: player.position, enemyPosition });
+    (context.impacts ??= []).push({ playerPosition: player.position, enemyPosition });
     const afterHit = remaining - 1;
     const cleared = afterHit > 0 ? clearCharacterMods({ ...player, health: afterHit }) : null;
     const remainingHealth = cleared?.health ?? afterHit;
     health.set(id, Math.max(0, remainingHealth));
     if (remainingHealth <= 0) {
       activePlayers.delete(id);
-      (events ??= []).push({ type: "player_eliminated", id });
-      if (id === state.curse.cursedPlayerId) cursedEliminated = true;
+      (context.events ??= []).push({ type: "player_eliminated", id });
+      if (id === state.curse.cursedPlayerId) context.cursedEliminated = true;
     } else {
       if (!cleared) throw new Error(`Missing surviving player ${id}`);
       const { health: _health, ...survivor } = cleared;
-      const occupied = enemies.map(({ position }) => ({
+      const occupied = context.enemies.map(({ position }) => ({
         position,
         radius: ENEMY_RADIUS,
       }));
@@ -449,78 +470,107 @@ export function advanceGame(
         position: safeSpawn(PLAYER_RADIUS, occupied, random),
         respawnVersion: player.respawnVersion + 1,
       });
-      if (id === state.curse.cursedPlayerId) cursedRespawned = true;
-      (events ??= []).push({ type: "player_respawned", id });
+      if (id === state.curse.cursedPlayerId) context.cursedRespawned = true;
+      (context.events ??= []).push({ type: "player_respawned", id });
     }
-    changed = true;
+    context.changed = true;
   }
-  let arenaMods: ArenaMod[] | undefined;
+}
+
+function findModCollector(
+  context: AdvanceContext,
+  mod: ArenaMod,
+): { collector: [string, Player] | undefined; enemyIndex: number } {
+  let collector: [string, Player] | undefined;
+  for (const entry of context.activePlayers) {
+    if (touchesMod(entry[1].position, PLAYER_RADIUS, mod)) {
+      collector = entry;
+      break;
+    }
+  }
+  const enemyIndex = collector
+    ? -1
+    : context.enemies.findIndex((enemy) => touchesMod(enemy.position, ENEMY_RADIUS, mod));
+  return { collector, enemyIndex };
+}
+
+function collectPlayerMod(
+  context: AdvanceContext,
+  id: string,
+  player: Player,
+  mod: ArenaMod,
+  effect: Mod,
+) {
+  (context.events ??= []).push({
+    type: "pickup_collected",
+    collector: "player",
+    id,
+    pickup: mod.name,
+  });
+  const remaining = context.health.get(id);
+  if (remaining === undefined || remaining <= 0) {
+    throw new Error(`Missing active health for ${id}`);
+  }
+  let character = addCharacterMod({ ...player, health: remaining }, effect);
+  if (character.health > 0 && character.health < remaining) {
+    character = clearCharacterMods(character);
+  }
+  const { health: updatedHealth, ...updatedPlayer } = character;
+  if (updatedHealth <= 0) {
+    context.health.set(id, 0);
+    context.activePlayers.delete(id);
+    context.events.push({ type: "player_eliminated", id });
+    if (id === context.state.curse.cursedPlayerId) context.cursedEliminated = true;
+  } else {
+    context.health.set(id, updatedHealth);
+    context.activePlayers.set(id, updatedPlayer);
+  }
+}
+
+function collectEnemyMod(context: AdvanceContext, enemyIndex: number, mod: ArenaMod, effect: Mod) {
+  (context.events ??= []).push({
+    type: "pickup_collected",
+    collector: "enemy",
+    id: context.enemies[enemyIndex].id,
+    pickup: mod.name,
+  });
+  context.enemies = context.enemies.map((enemy, index) =>
+    index === enemyIndex ? addCharacterMod(enemy, effect) : enemy,
+  );
+}
+
+function collectArenaMods(context: AdvanceContext) {
+  const { state } = context;
   for (let index = 0; index < state.arenaMods.length; index++) {
     const mod = state.arenaMods[index];
-    let collector: [string, Player] | undefined;
-    for (const entry of activePlayers) {
-      if (touchesMod(entry[1].position, PLAYER_RADIUS, mod)) {
-        collector = entry;
-        break;
-      }
-    }
-    const enemyIndex = collector
-      ? -1
-      : enemies.findIndex((enemy) => touchesMod(enemy.position, ENEMY_RADIUS, mod));
+    const { collector, enemyIndex } = findModCollector(context, mod);
     if (!collector && enemyIndex === -1) {
-      arenaMods?.push(mod);
+      context.arenaMods?.push(mod);
       continue;
     }
-    arenaMods ??= state.arenaMods.slice(0, index);
+    context.arenaMods ??= state.arenaMods.slice(0, index);
     const { id: _id, position: _position, ...effect } = mod;
     if (collector) {
       const [id, player] = collector;
-      (events ??= []).push({
-        type: "pickup_collected",
-        collector: "player",
-        id,
-        pickup: mod.name,
-      });
-      const remaining = health.get(id);
-      if (remaining === undefined || remaining <= 0) {
-        throw new Error(`Missing active health for ${id}`);
-      }
-      let character = addCharacterMod({ ...player, health: remaining }, effect);
-      if (character.health > 0 && character.health < remaining) {
-        character = clearCharacterMods(character);
-      }
-      const { health: updatedHealth, ...updatedPlayer } = character;
-      if (updatedHealth <= 0) {
-        health.set(id, 0);
-        activePlayers.delete(id);
-        events.push({ type: "player_eliminated", id });
-        if (id === state.curse.cursedPlayerId) cursedEliminated = true;
-      } else {
-        health.set(id, updatedHealth);
-        activePlayers.set(id, updatedPlayer);
-      }
+      collectPlayerMod(context, id, player, mod, effect);
     } else {
-      (events ??= []).push({
-        type: "pickup_collected",
-        collector: "enemy",
-        id: enemies[enemyIndex].id,
-        pickup: mod.name,
-      });
-      enemies = enemies.map((enemy, index) =>
-        index === enemyIndex ? addCharacterMod(enemy, effect) : enemy,
-      );
+      collectEnemyMod(context, enemyIndex, mod, effect);
     }
-    changed = true;
+    context.changed = true;
   }
+}
+
+function updateCurse(context: AdvanceContext) {
+  const { state, activePlayers, dt, random } = context;
   let previousCurse = state.curse;
-  if (cursedEliminated || cursedRespawned) {
+  if (context.cursedEliminated || context.cursedRespawned) {
     const survivors = [...activePlayers.keys()];
-    const otherSurvivors = cursedEliminated
+    const otherSurvivors = context.cursedEliminated
       ? survivors
       : survivors.filter((id) => id !== state.curse.cursedPlayerId);
     previousCurse = {
       cursedPlayerId: randomPlayerId(otherSurvivors.length ? otherSurvivors : survivors, random),
-      immunity: cursedEliminated ? new Map() : state.curse.immunity,
+      immunity: context.cursedEliminated ? new Map() : state.curse.immunity,
     };
   }
   const curse = advanceCurse(
@@ -531,76 +581,138 @@ export function advanceGame(
     })),
     dt,
   );
+  context.curse = curse;
   if (curse.cursedPlayerId !== state.curse.cursedPlayerId) {
-    changed = true;
+    context.changed = true;
     if (curse.cursedPlayerId)
-      (events ??= []).push({ type: "player_cursed", id: curse.cursedPlayerId });
+      (context.events ??= []).push({ type: "player_cursed", id: curse.cursedPlayerId });
   }
-  let enemySchedules = state.enemySchedules;
-  let nextEnemyId = state.nextEnemyId;
-  if (enemySchedules.length > 0 && !gameOutcome({ ...state, activePlayers })) {
+}
+
+function advanceEnemySchedule(
+  context: AdvanceContext,
+  schedule: EnemySchedule,
+  index: number,
+  occupied: SpawnObstacle[],
+): EnemySchedule {
+  let remaining = schedule.remaining - context.dt;
+  while (remaining <= 1e-9) {
+    const position = trySafeSpawn(ENEMY_RADIUS, occupied, context.random);
+    if (!position) {
+      (context.events ??= []).push({
+        type: "enemy_spawn_blocked",
+        schedule: index + 1,
+      });
+      remaining = sampleIsh(schedule.interval, context.random);
+      break;
+    }
+    if (context.nextEnemyId >= Number.MAX_SAFE_INTEGER)
+      throw new Error("Enemy spawn ID limit exceeded.");
+    const id = `enemy-${context.nextEnemyId++}`;
+    occupied.push({ position, radius: ENEMY_RADIUS });
+    context.enemies = [
+      ...context.enemies,
+      spawnEnemy(schedule.definition, id, position, context.random),
+    ];
+    (context.events ??= []).push({ type: "enemy_spawned", id });
+    remaining += sampleIsh(schedule.interval, context.random);
+    context.changed = true;
+  }
+  return { ...schedule, remaining };
+}
+
+function advanceEnemySchedules(context: AdvanceContext) {
+  const { state, activePlayers } = context;
+  if (context.enemySchedules.length > 0 && !gameOutcome({ ...state, activePlayers })) {
     const occupied: SpawnObstacle[] = [
       ...Array.from(activePlayers.values(), ({ position }) => ({
         position,
         radius: PLAYER_RADIUS,
       })),
-      ...enemies.map(({ position }) => ({ position, radius: ENEMY_RADIUS })),
+      ...context.enemies.map(({ position }) => ({ position, radius: ENEMY_RADIUS })),
     ];
-    enemySchedules = enemySchedules.map((schedule, index) => {
-      let remaining = schedule.remaining - dt;
-      while (remaining <= 1e-9) {
-        const position = trySafeSpawn(ENEMY_RADIUS, occupied, random);
-        if (!position) {
-          (events ??= []).push({
-            type: "enemy_spawn_blocked",
-            schedule: index + 1,
-          });
-          remaining = sampleIsh(schedule.interval, random);
-          break;
-        }
-        if (nextEnemyId >= Number.MAX_SAFE_INTEGER)
-          throw new Error("Enemy spawn ID limit exceeded.");
-        const id = `enemy-${nextEnemyId++}`;
-        occupied.push({ position, radius: ENEMY_RADIUS });
-        enemies = [...enemies, spawnEnemy(schedule.definition, id, position, random)];
-        (events ??= []).push({ type: "enemy_spawned", id });
-        remaining += sampleIsh(schedule.interval, random);
-        changed = true;
-      }
-      return { ...schedule, remaining };
-    });
+    context.enemySchedules = context.enemySchedules.map((schedule, index) =>
+      advanceEnemySchedule(context, schedule, index, occupied),
+    );
   }
-  let modSchedules = state.modSchedules;
-  let nextModId = state.nextModId;
-  if (modSchedules.length > 0 && !gameOutcome({ ...state, activePlayers })) {
-    modSchedules = modSchedules.map((schedule) => {
-      let remaining = schedule.remaining - dt;
-      while (remaining <= 1e-9) {
-        if (nextModId >= Number.MAX_SAFE_INTEGER) throw new Error("Mod spawn ID limit exceeded.");
-        (arenaMods ??= [...state.arenaMods]).push(
-          spawnArenaMod(schedule.definition, `mod-${nextModId++}`, random),
-        );
-        remaining += sampleIsh(schedule.interval, random);
-        changed = true;
-      }
-      return { ...schedule, remaining };
-    });
+}
+
+function advanceModSchedule(context: AdvanceContext, schedule: ModSchedule): ModSchedule {
+  let remaining = schedule.remaining - context.dt;
+  while (remaining <= 1e-9) {
+    if (context.nextModId >= Number.MAX_SAFE_INTEGER)
+      throw new Error("Mod spawn ID limit exceeded.");
+    (context.arenaMods ??= [...context.state.arenaMods]).push(
+      spawnArenaMod(schedule.definition, `mod-${context.nextModId++}`, context.random),
+    );
+    remaining += sampleIsh(schedule.interval, context.random);
+    context.changed = true;
   }
+  return { ...schedule, remaining };
+}
+
+function advanceModSchedules(context: AdvanceContext) {
+  const { state, activePlayers } = context;
+  if (context.modSchedules.length > 0 && !gameOutcome({ ...state, activePlayers })) {
+    context.modSchedules = context.modSchedules.map((schedule) =>
+      advanceModSchedule(context, schedule),
+    );
+  }
+}
+
+export function advanceGame(
+  state: GameState,
+  inputs: ReadonlyMap<string, MovementInput>,
+  dt: number,
+  random: () => number,
+): {
+  state: GameState;
+  changed: boolean;
+  events: readonly GameEvent[];
+  impacts: readonly EnemyImpact[];
+} {
+  validateElapsedTime(state, dt);
+  const context: AdvanceContext = {
+    state,
+    inputs,
+    dt,
+    random,
+    activePlayers: new Map(state.activePlayers),
+    health: new Map(state.health),
+    enemies: state.enemies,
+    arenaMods: undefined,
+    enemySchedules: state.enemySchedules,
+    nextEnemyId: state.nextEnemyId,
+    modSchedules: state.modSchedules,
+    nextModId: state.nextModId,
+    curse: state.curse,
+    changed: false,
+    cursedEliminated: false,
+    cursedRespawned: false,
+    events: undefined,
+    impacts: undefined,
+  };
+  advancePlayers(context);
+  processEnemyHits(context, advanceEnemyMovement(context));
+  collectArenaMods(context);
+  updateCurse(context);
+  advanceEnemySchedules(context);
+  advanceModSchedules(context);
   return {
     state: {
       ...state,
-      activePlayers,
-      health,
-      enemies,
-      enemySchedules,
-      nextEnemyId,
-      modSchedules,
-      nextModId,
-      arenaMods: arenaMods ?? state.arenaMods,
-      curse,
+      activePlayers: context.activePlayers,
+      health: context.health,
+      enemies: context.enemies,
+      enemySchedules: context.enemySchedules,
+      nextEnemyId: context.nextEnemyId,
+      modSchedules: context.modSchedules,
+      nextModId: context.nextModId,
+      arenaMods: context.arenaMods ?? state.arenaMods,
+      curse: context.curse,
     },
-    changed,
-    events: events ?? NO_EVENTS,
-    impacts: impacts ?? NO_IMPACTS,
+    changed: context.changed,
+    events: context.events ?? NO_EVENTS,
+    impacts: context.impacts ?? NO_IMPACTS,
   };
 }

@@ -7,6 +7,26 @@ const STOP_DELAY_MS = 120;
 const MAX_FRAME_GAP_MS = 250;
 const EMPTY_PATH: readonly Position[] = [];
 
+function createTrailPath(points: readonly Position[], length: number): readonly Position[] {
+  const nextPath: Position[] = [];
+  let remaining = length;
+  for (let index = points.length - 1; index > 0 && remaining > 0; index--) {
+    const from = points[index];
+    const to = points[index - 1];
+    const segment = Math.hypot(to.x - from.x, to.y - from.y);
+    if (segment === 0) continue;
+    if (nextPath.length === 0) nextPath.push(from);
+    const fraction = Math.min(1, remaining / segment);
+    nextPath.push(
+      fraction === 1
+        ? to
+        : { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction },
+    );
+    remaining -= segment * fraction;
+  }
+  return nextPath.length ? nextPath : EMPTY_PATH;
+}
+
 /**
  * Tracks a short visual path, resetting across respawns and pauses.
  *
@@ -76,27 +96,7 @@ export function createVelocityTrail() {
       lastVelocity = velocity;
 
       const length = Math.min(MAX_LENGTH, Math.max(0, velocity - PLAYER_SPEED) * 0.28);
-      if (length === 0) {
-        path = EMPTY_PATH;
-        return path;
-      }
-      const nextPath: Position[] = [];
-      let remaining = length;
-      for (let index = points.length - 1; index > 0 && remaining > 0; index--) {
-        const from = points[index];
-        const to = points[index - 1];
-        const segment = Math.hypot(to.x - from.x, to.y - from.y);
-        if (segment === 0) continue;
-        if (nextPath.length === 0) nextPath.push(from);
-        const fraction = Math.min(1, remaining / segment);
-        nextPath.push(
-          fraction === 1
-            ? to
-            : { x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction },
-        );
-        remaining -= segment * fraction;
-      }
-      path = nextPath.length ? nextPath : EMPTY_PATH;
+      path = length === 0 ? EMPTY_PATH : createTrailPath(points, length);
       return path;
     },
   };

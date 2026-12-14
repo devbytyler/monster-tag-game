@@ -241,7 +241,7 @@ describe("game simulation", () => {
     expect(initial.enemies).toHaveLength(1);
     state = {
       ...first.state,
-      enemies: first.state.enemies.map((enemy) => ({ ...enemy, velocity: 0 })),
+      enemies: first.state.enemies.map((enemy) => Object.assign({}, enemy, { velocity: 0 })),
     };
     for (let tick = 0; tick < 300; tick++) {
       state = advanceGame(state, new Map(), TICK_SECONDS, () => 0.5).state;

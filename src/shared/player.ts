@@ -87,11 +87,12 @@ function moveAlong(position: Position, x: number, y: number, distance: number): 
 }
 
 export function advancePlayer<T extends Player>(player: T, input: MovementInput, dt: number): T {
-  let updated = player;
+  if (!(dt > 0)) return player;
+  let updated: T = Object.assign({}, player);
   let remaining = dt;
   while (remaining > 0) {
     if (updated.exhaustion > 0 && updated.stamina >= MAX_STAMINA - 1e-9) {
-      updated = { ...updated, stamina: MAX_STAMINA, exhaustion: 0 };
+      Object.assign(updated, { stamina: MAX_STAMINA, exhaustion: 0 });
     }
     const sprinting = isSprinting(updated, input);
     const duration = Math.min(
@@ -109,12 +110,11 @@ export function advancePlayer<T extends Player>(player: T, input: MovementInput,
     const stamina =
       updated.exhaustion > 0 && nextStamina >= MAX_STAMINA - 1e-9 ? MAX_STAMINA : nextStamina;
     const exhaustion = updated.exhaustion > 0 ? (MAX_STAMINA - stamina) / STAMINA_RECOVERY : 0;
-    updated = {
-      ...updated,
+    Object.assign(updated, {
       stamina,
       exhaustion: sprinting && stamina <= 1e-9 ? EXHAUSTION_SECONDS : exhaustion,
-    };
-    if (sprinting && stamina <= 1e-9) updated = { ...updated, stamina: 0 };
+    });
+    if (sprinting && stamina <= 1e-9) Object.assign(updated, { stamina: 0 });
     remaining -= duration;
   }
   return updated;

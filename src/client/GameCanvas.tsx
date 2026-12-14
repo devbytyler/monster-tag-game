@@ -1,10 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
-import {
-  clampPlayerPosition,
-  advancePlayer,
-  type MovementInput,
-  type Player,
-} from "../shared/player";
+import { clampPlayerPosition, advancePlayer, type MovementInput } from "../shared/player";
 import type { EnemyImpact } from "../shared/enemy";
 import type { RoomState } from "../shared/protocol";
 import type { createArenaRenderer } from "./arenaRenderer";
@@ -44,6 +39,185 @@ const movementKeys = new Set([
 function findEntity<T extends { id: string }>(entities: readonly T[], index: number, id: string) {
   const entity = entities[index];
   return entity?.id === id ? entity : entities.find((candidate) => candidate.id === id);
+}
+
+type RoomPlayer = RoomState["players"][number];
+type PredictedPlayer = RoomPlayer & { position: NonNullable<RoomPlayer["position"]> };
+type RenderPlayer = {
+  player: RoomPlayer;
+  isLocal: boolean;
+  shielded: boolean;
+};
+
+interface FrameState {
+  lastSnapshot: RoomState | null;
+  renderPlayers: RenderPlayer[];
+  localPlayer: RoomPlayer | undefined;
+  localPosition: RoomPlayer["position"];
+  predicted: PredictedPlayer | null;
+  correction: { x: number; y: number };
+  lastFrame: number | null;
+  drewArena: boolean;
+  notified: boolean;
+}
+
+function preparePlayers(value: RoomState | null, currentPlayerId: string): RenderPlayer[] {
+  return (
+    value?.players.map((player) => ({
+      player,
+      isLocal: player.id === currentPlayerId,
+      shielded: player.mods.some((mod) => mod.health === null),
+    })) ?? []
+  );
+}
+
+function syncFrameSnapshot(
+  state: FrameState,
+  current: RoomState | null,
+  currentPlayerId: string,
+  smoothing: boolean,
+) {
+  if (current === state.lastSnapshot) return;
+  state.lastSnapshot = current;
+  state.renderPlayers = preparePlayers(current, currentPlayerId);
+  if (!smoothing) return;
+
+  const previous = state.localPlayer;
+  state.localPlayer = current?.players.find((player) => player.id === currentPlayerId);
+  if (state.localPlayer?.position && state.localPlayer.health > 0) {
+    if (!state.localPosition || previous?.respawnVersion !== state.localPlayer.respawnVersion) {
+      state.localPosition = state.localPlayer.position;
+    }
+    state.predicted = { ...state.localPlayer, position: state.localPosition };
+    state.correction = {
+      x: state.localPlayer.position.x - state.localPosition.x,
+      y: state.localPlayer.position.y - state.localPosition.y,
+    };
+  } else {
+    state.localPosition = null;
+    state.predicted = null;
+  }
+}
+
+function predictLocalPlayer(
+  state: FrameState,
+  input: MovementInput,
+  dt: number,
+  smoothing: boolean,
+) {
+  if (!smoothing || !state.localPosition || !state.localPlayer) return;
+  state.predicted ??= { ...state.localPlayer, position: state.localPosition };
+  state.predicted = advancePlayer({ ...state.predicted, position: state.localPosition }, input, dt);
+  state.localPosition = state.predicted.position;
+  const factor = 1 - Math.exp(-10 * dt);
+  state.localPosition = clampPlayerPosition({
+    x: state.localPosition.x + state.correction.x * factor,
+    y: state.localPosition.y + state.correction.y * factor,
+  });
+  state.correction = {
+    x: state.correction.x * (1 - factor),
+    y: state.correction.y * (1 - factor),
+  };
+}
+
+function buildVisiblePlayers(
+  players: RenderPlayer[],
+  sample: ReturnType<ReturnType<typeof createSnapshotBuffer<RoomState>>["sample"]>,
+  smoothing: boolean,
+  localPosition: RoomPlayer["position"],
+) {
+  return players.flatMap(({ player, isLocal, shielded }, index) => {
+    if (player.health === 0) return [];
+    let position = isLocal && smoothing ? localPosition : player.position;
+    let respawnVersion = player.respawnVersion;
+    if (sample && !isLocal) {
+      const from = findEntity(sample.from.players, index, player.id);
+      const to = findEntity(sample.to.players, index, player.id);
+      respawnVersion = from?.respawnVersion ?? player.respawnVersion;
+      position =
+        from?.position && to?.position && from.respawnVersion === to.respawnVersion
+          ? interpolatePosition(from.position, to.position, sample.progress)
+          : (from?.position ?? null);
+    }
+    return position
+      ? [
+          {
+            id: player.id,
+            name: player.name,
+            position,
+            velocity: player.movementSpeed,
+            respawnVersion,
+            isLocal,
+            shielded,
+            isCursed: player.isCursed,
+          },
+        ]
+      : [];
+  });
+}
+
+function buildVisibleEnemies(
+  sample: ReturnType<ReturnType<typeof createSnapshotBuffer<RoomState>>["sample"]>,
+  current: RoomState,
+) {
+  return sample
+    ? sample.from.enemies.map((from, index) => {
+        const to = findEntity(sample.to.enemies, index, from.id);
+        return {
+          id: from.id,
+          name: from.name,
+          position: to
+            ? interpolatePosition(from.position, to.position, sample.progress)
+            : from.position,
+        };
+      })
+    : current.enemies;
+}
+
+function drawFrame(
+  state: FrameState,
+  now: number,
+  input: MovementInput,
+  options: Pick<
+    GameCanvasProps,
+    | "renderer"
+    | "impactCues"
+    | "snapshot"
+    | "currentPlayerId"
+    | "smoothing"
+    | "arenaStartId"
+    | "onArenaDrawn"
+  >,
+) {
+  const dt = state.lastFrame === null ? 0 : Math.min((now - state.lastFrame) / 1000, 0.1);
+  state.lastFrame = now;
+  const current = options.snapshot.latest;
+  syncFrameSnapshot(state, current, options.currentPlayerId, options.smoothing);
+  predictLocalPlayer(state, input, dt, options.smoothing);
+  const cues = options.impactCues.current;
+  while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
+  if (!options.renderer || !current) return;
+
+  const sample = options.smoothing ? options.snapshot.sample(now) : null;
+  const visiblePlayers = buildVisiblePlayers(
+    state.renderPlayers,
+    sample,
+    options.smoothing,
+    state.localPosition,
+  );
+  const visibleEnemies = buildVisibleEnemies(sample, current);
+  options.renderer.draw(now, visiblePlayers, visibleEnemies, current.arenaMods, cues);
+  if (
+    !state.notified &&
+    options.arenaStartId !== undefined &&
+    current.arenaStartId === options.arenaStartId
+  ) {
+    if (state.drewArena || document.hidden) {
+      options.onArenaDrawn(options.arenaStartId);
+      state.notified = true;
+    }
+    state.drewArena = true;
+  }
 }
 
 export function GameCanvas({
@@ -110,113 +284,31 @@ export function GameCanvas({
       updateInput();
     };
 
-    let lastSnapshot = snapshot.latest;
-    const preparePlayers = (value: typeof lastSnapshot) =>
-      value?.players.map((player) => ({
-        player,
-        isLocal: player.id === currentPlayerId,
-        shielded: player.mods.some((mod) => mod.health === null),
-      })) ?? [];
-    let renderPlayers = preparePlayers(lastSnapshot);
-    let localPlayer = smoothing
-      ? lastSnapshot?.players.find((player) => player.id === currentPlayerId)
-      : undefined;
-    let localPosition = localPlayer?.position ?? null;
-    let predicted: (Player & { health: number }) | null = null;
-    let correction = { x: 0, y: 0 };
-
-    let lastFrame: number | null = null;
-    let drewArena = false;
-    let notified = false;
+    const state: FrameState = {
+      lastSnapshot: snapshot.latest,
+      renderPlayers: preparePlayers(snapshot.latest, currentPlayerId),
+      localPlayer: smoothing
+        ? snapshot.latest?.players.find((player) => player.id === currentPlayerId)
+        : undefined,
+      localPosition: null,
+      predicted: null,
+      correction: { x: 0, y: 0 },
+      lastFrame: null,
+      drewArena: false,
+      notified: false,
+    };
+    state.localPosition = state.localPlayer?.position ?? null;
+    const frameOptions = {
+      renderer,
+      impactCues,
+      snapshot,
+      currentPlayerId,
+      smoothing,
+      arenaStartId,
+      onArenaDrawn,
+    };
     const draw = (now: number) => {
-      const dt = lastFrame === null ? 0 : Math.min((now - lastFrame) / 1000, 0.1);
-      lastFrame = now;
-      const current = snapshot.latest;
-      if (current !== lastSnapshot) {
-        lastSnapshot = current;
-        renderPlayers = preparePlayers(current);
-        if (smoothing) {
-          const previous = localPlayer;
-          localPlayer = current?.players.find((player) => player.id === currentPlayerId);
-          if (localPlayer?.position && localPlayer.health > 0) {
-            if (!localPosition || previous?.respawnVersion !== localPlayer.respawnVersion) {
-              localPosition = localPlayer.position;
-            }
-            predicted = { ...localPlayer, position: localPosition };
-            correction = {
-              x: localPlayer.position.x - localPosition.x,
-              y: localPlayer.position.y - localPosition.y,
-            };
-          } else {
-            localPosition = null;
-            predicted = null;
-          }
-        }
-      }
-      if (smoothing && localPosition && localPlayer) {
-        predicted ??= { ...localPlayer, position: localPosition };
-        predicted = advancePlayer({ ...predicted, position: localPosition }, input, dt);
-        localPosition = predicted.position;
-        const factor = 1 - Math.exp(-10 * dt);
-        localPosition = clampPlayerPosition({
-          x: localPosition.x + correction.x * factor,
-          y: localPosition.y + correction.y * factor,
-        });
-        correction = { x: correction.x * (1 - factor), y: correction.y * (1 - factor) };
-      }
-      const cues = impactCues.current;
-      while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
-      if (renderer && current) {
-        const sample = smoothing ? snapshot.sample(now) : null;
-        const visiblePlayers = renderPlayers.flatMap(({ player, isLocal, shielded }, index) => {
-          if (player.health === 0) return [];
-          let position = isLocal && smoothing ? localPosition : player.position;
-          let respawnVersion = player.respawnVersion;
-          if (sample && !isLocal) {
-            const from = findEntity(sample.from.players, index, player.id);
-            const to = findEntity(sample.to.players, index, player.id);
-            respawnVersion = from?.respawnVersion ?? player.respawnVersion;
-            position =
-              from?.position && to?.position && from.respawnVersion === to.respawnVersion
-                ? interpolatePosition(from.position, to.position, sample.progress)
-                : (from?.position ?? null);
-          }
-          return position
-            ? [
-                {
-                  id: player.id,
-                  name: player.name,
-                  position,
-                  velocity: player.movementSpeed,
-                  respawnVersion,
-                  isLocal,
-                  shielded,
-                  isCursed: player.isCursed,
-                },
-              ]
-            : [];
-        });
-        const visibleEnemies = sample
-          ? sample.from.enemies.map((from, index) => {
-              const to = findEntity(sample.to.enemies, index, from.id);
-              return {
-                id: from.id,
-                name: from.name,
-                position: to
-                  ? interpolatePosition(from.position, to.position, sample.progress)
-                  : from.position,
-              };
-            })
-          : current.enemies;
-        renderer.draw(now, visiblePlayers, visibleEnemies, current.arenaMods, cues);
-        if (!notified && arenaStartId !== undefined && current.arenaStartId === arenaStartId) {
-          if (drewArena || document.hidden) {
-            onArenaDrawn(arenaStartId);
-            notified = true;
-          }
-          drewArena = true;
-        }
-      }
+      drawFrame(state, now, input, frameOptions);
     };
     const onVisibilityChange = () => {
       if (!document.hidden) return;
@@ -224,7 +316,7 @@ export function GameCanvas({
       // Hidden tabs can draw, but the browser can suspend their animation frames indefinitely.
       if (
         renderer &&
-        !notified &&
+        !state.notified &&
         arenaStartId === snapshot.latest?.arenaStartId &&
         arenaStartId !== undefined
       )

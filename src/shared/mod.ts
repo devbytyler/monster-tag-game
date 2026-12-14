@@ -24,6 +24,37 @@ export type ModChoice = Choice<Mod>;
 type ModEntry = ModChoice | Every<ModChoice>;
 export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
 
+function validateMod(
+  mod: Mod,
+  definition: { stat: ModStat; locked: boolean } | undefined,
+  index: number,
+): { stat: ModStat; locked: boolean } {
+  const stats = MOD_STATS.filter((stat) => Object.prototype.hasOwnProperty.call(mod, stat));
+  const stat = stats[0];
+  const amount = stat === undefined ? undefined : mod[stat];
+  const invalidDefinition =
+    definition !== undefined &&
+    (definition.stat !== stat || definition.locked !== (amount === null));
+  const invalidAmount =
+    (amount !== null && (typeof amount !== "number" || !Number.isFinite(amount))) ||
+    (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
+    (amount === null && mod.time === null);
+  const hasUnknownProperty = Object.keys(mod).some(
+    (key) => key !== "name" && key !== "time" && !MOD_STATS.some((candidate) => candidate === key),
+  );
+  if (
+    !mod.name.trim() ||
+    hasUnknownProperty ||
+    !stat ||
+    stats.length !== 1 ||
+    invalidAmount ||
+    invalidDefinition
+  ) {
+    throw new Error(`Invalid mod at index ${index}.`);
+  }
+  return { stat, locked: amount === null };
+}
+
 /**
  * Returns the stat affected by a mod.
  *
@@ -64,25 +95,7 @@ export function prepareModDefinitions(entries: ModDefinitions): {
       "kind" in entry && entry.kind === "every" ? every(entry.interval, entry.value) : null;
     const choice = "kind" in entry && entry.kind === "every" ? entry.value : entry;
     for (const mod of choiceOptions(choice)) {
-      const stats = MOD_STATS.filter((stat) => Object.prototype.hasOwnProperty.call(mod, stat));
-      const stat = stats[0];
-      const amount = stat === undefined ? undefined : mod[stat];
-      const definition = definitions.get(mod.name);
-      if (
-        !mod.name.trim() ||
-        Object.keys(mod).some(
-          (key) => key !== "name" && key !== "time" && !MOD_STATS.some((stat) => stat === key),
-        ) ||
-        stats.length !== 1 ||
-        (amount !== null && (typeof amount !== "number" || !Number.isFinite(amount))) ||
-        (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
-        (amount === null && mod.time === null) ||
-        (definition !== undefined &&
-          (definition.stat !== stat || definition.locked !== (amount === null)))
-      ) {
-        throw new Error(`Invalid mod at index ${index}.`);
-      }
-      definitions.set(mod.name, { stat, locked: amount === null });
+      definitions.set(mod.name, validateMod(mod, definitions.get(mod.name), index));
       all.push(mod);
     }
     if (rule) scheduled.push(rule);
@@ -101,14 +114,13 @@ export function createArenaMods(
   return mods.map((choice, index) => {
     const mod = resolveChoice(choice, random);
     const x = (ARENA_WIDTH * (index + 0.25 + random() * 0.5)) / mods.length;
-    return {
-      ...mod,
+    return Object.assign({}, mod, {
       id: `mod-${index + 1}`,
       position: {
         x: Math.max(MOD_RADIUS, Math.min(ARENA_WIDTH - MOD_RADIUS, x)),
         y: MOD_RADIUS + random() * (ARENA_HEIGHT - MOD_RADIUS * 2),
       },
-    };
+    });
   });
 }
 

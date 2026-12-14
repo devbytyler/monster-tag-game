@@ -1072,8 +1072,7 @@ describe("worker", () => {
           vi
             .mocked(player.send)
             .mock.calls.map(([message]) => ServerMessageSchema.parse(JSON.parse(String(message))))
-            .filter((message) => message.type === "match_feed")
-            .at(-1),
+            .findLast((message) => message.type === "match_feed"),
         ).toEqual(respawn);
       }
       const fullFrames = broadcast.mock.calls.length;

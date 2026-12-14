@@ -129,7 +129,7 @@ function connectRoom(origin, roomCode, playerId) {
       return sentAt;
     },
     async next(label, matches, deadline = performance.now() + timeoutMs) {
-      for (;;) {
+      const waitForMessage = async () => {
         if (failure) throw failure;
         while (inbox.length > 0) {
           const sample = inbox.shift();
@@ -145,7 +145,9 @@ function connectRoom(origin, roomCode, playerId) {
           };
         });
         wake = undefined;
-      }
+        return waitForMessage();
+      };
+      return waitForMessage();
     },
     async close() {
       unsubscribe("undici:client:connected", recordTransport);
@@ -157,6 +159,98 @@ function connectRoom(origin, roomCode, playerId) {
 }
 
 const isState = (message) => message.type === "room_state";
+
+async function repeatSequentially(count, action, index = 0) {
+  if (index >= count) return;
+  await action(index);
+  return repeatSequentially(count, action, index + 1);
+}
+
+function isTerminalSnapshot(message) {
+  return (
+    (message.type === "match_feed" &&
+      message.entries.some((entry) => entry.type === "game_over")) ||
+    (isState(message) && !message.started)
+  );
+}
+
+function recordPlayerMovement(
+  message,
+  delta,
+  result,
+  receivedAt,
+  moveAt,
+  spawnX,
+  x,
+  players,
+  playerId,
+) {
+  const player = delta ? undefined : message.players[0];
+  if (!delta && (message.players.length !== 1 || player?.id !== playerId)) {
+    throw new Error("Benchmark match is no longer solo");
+  }
+  const playerX = delta
+    ? message.p?.find(([index]) => index === 0)?.[1]
+    : player?.respawnVersion === players[0].respawnVersion
+      ? player.position?.x
+      : undefined;
+  if (
+    result.moveToAuthoritativeMs === null &&
+    playerX !== undefined &&
+    (playerX - spawnX) * x >= 0.1
+  ) {
+    result.moveToAuthoritativeMs = round(receivedAt - moveAt);
+  }
+}
+
+function recordSnapshot(sample, result, live, moveAt, spawnX, x, players, playerId, lastTick) {
+  const { message, receivedAt, bytes } = sample;
+  if (isTerminalSnapshot(message)) return { lastTick, stop: true };
+  if (message.type === "match_feed") return { lastTick, stop: false };
+  const delta = message.type === "d";
+  const tick = delta ? message.n : message.matchTick;
+  const serverMs = delta ? message.t : message.matchElapsedMs;
+  if (!Number.isInteger(tick) || !Number.isInteger(serverMs)) {
+    throw new Error("Match snapshot does not contain server timing");
+  }
+  if (tick <= lastTick) return { lastTick, stop: false };
+  lastTick = tick;
+  result.snapshots.push({
+    tick,
+    serverMs,
+    arrivalMs: round(receivedAt - live.receivedAt),
+    bytes,
+    type: message.type,
+  });
+  recordPlayerMovement(message, delta, result, receivedAt, moveAt, spawnX, x, players, playerId);
+  return { lastTick, stop: false };
+}
+
+async function collectSnapshots(room, result, live, moveAt, spawnX, x, players, playerId) {
+  const deadline = moveAt + timeoutMs;
+  const readNextSnapshot = async (lastTick = 0) => {
+    if (lastTick >= targetTick) return lastTick;
+    const sample = await room.next(
+      "match snapshot",
+      (message) => isState(message) || message.type === "d" || message.type === "match_feed",
+      deadline,
+    );
+    const next = recordSnapshot(
+      sample,
+      result,
+      live,
+      moveAt,
+      spawnX,
+      x,
+      players,
+      playerId,
+      lastTick,
+    );
+    if (next.stop) return lastTick;
+    return readNextSnapshot(next.lastTick);
+  };
+  return readNextSnapshot();
+}
 
 async function trial(origin, agent) {
   const roomCode = Array.from({ length: 6 }, () => String.fromCharCode(65 + randomInt(26))).join(
@@ -185,7 +279,7 @@ async function trial(origin, agent) {
       return sample;
     };
     result.workerWarmup = await probeWorker();
-    for (let i = 0; i < lobbyPings; i++) {
+    await repeatSequentially(lobbyPings, async () => {
       const sent = room.send({ type: "ping" });
       const [pong, worker] = await Promise.all([
         room.next("lobby pong", (message) => message.type === "pong"),
@@ -194,7 +288,7 @@ async function trial(origin, agent) {
       ]);
       if (pong.message.connections !== 1) throw new Error("Benchmark room is no longer solo");
       result.lobbyPings.push({ roomRttMs: round(pong.receivedAt - sent), worker });
-    }
+    });
 
     room.send({ type: "toggle_ready" });
     await room.next("ready state", (message) => isState(message) && message.players[0]?.ready);
@@ -214,51 +308,16 @@ async function trial(origin, agent) {
     result.ackToLiveMs = round(live.receivedAt - readyAt);
     const x = spawnX < 320 ? 1 : -1;
     const moveAt = room.send({ type: "move", x, y: 0 });
-    const deadline = moveAt + timeoutMs;
-    let lastTick = 0;
-    while (lastTick < targetTick) {
-      const { message, receivedAt, bytes } = await room.next(
-        "match snapshot",
-        (message) => isState(message) || message.type === "d" || message.type === "match_feed",
-        deadline,
-      );
-      if (message.type === "match_feed") {
-        if (message.entries.some((entry) => entry.type === "game_over")) break;
-        continue;
-      }
-      if (isState(message) && !message.started) break;
-      const delta = message.type === "d";
-      const tick = delta ? message.n : message.matchTick;
-      const serverMs = delta ? message.t : message.matchElapsedMs;
-      if (!Number.isInteger(tick) || !Number.isInteger(serverMs)) {
-        throw new Error("Match snapshot does not contain server timing");
-      }
-      if (tick <= lastTick) continue;
-      lastTick = tick;
-      result.snapshots.push({
-        tick,
-        serverMs,
-        arrivalMs: round(receivedAt - live.receivedAt),
-        bytes,
-        type: message.type,
-      });
-      const player = delta ? undefined : message.players[0];
-      if (!delta && (message.players.length !== 1 || player?.id !== playerId)) {
-        throw new Error("Benchmark match is no longer solo");
-      }
-      const playerX = delta
-        ? message.p?.find(([index]) => index === 0)?.[1]
-        : player?.respawnVersion === players[0].respawnVersion
-          ? player.position?.x
-          : undefined;
-      if (
-        result.moveToAuthoritativeMs === null &&
-        playerX !== undefined &&
-        (playerX - spawnX) * x >= 0.1
-      ) {
-        result.moveToAuthoritativeMs = round(receivedAt - moveAt);
-      }
-    }
+    const lastTick = await collectSnapshots(
+      room,
+      result,
+      live,
+      moveAt,
+      spawnX,
+      x,
+      players,
+      playerId,
+    );
     result.outcome = lastTick < targetTick ? "game_over" : "completed";
     if (result.moveToAuthoritativeMs === null) result.error = "No authoritative movement observed";
   } catch (error) {
@@ -372,7 +431,9 @@ async function main() {
   try {
     const { body, ...pageRequest } = await request(origin, agent);
     const clientBuild = body.match(/\/assets\/index-[\w-]+\.js/)?.[0] ?? null;
-    for (let i = 0; i < count; i++) results.push(await trial(origin, agent));
+    await repeatSequentially(count, async () => {
+      results.push(await trial(origin, agent));
+    });
     const report = {
       startedAt,
       origin: origin.origin,

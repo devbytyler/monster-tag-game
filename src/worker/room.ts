@@ -29,6 +29,7 @@ import {
   SNAPSHOT_VERSION_PARAM,
   canStartRoom,
   createRoomDelta,
+  type ClientMessage,
   type MatchFeedEntry,
   type RoomState,
   type ServerMessage,
@@ -306,24 +307,38 @@ export class GameRoom extends Server<Env> {
   }
 
   private projectPlayer(id: string, state: PlayerState): RoomState["players"][number] {
-    const health = this.game?.health.get(id) ?? state.health;
-    const active = this.game?.activePlayers.get(id);
+    const game = this.game;
+    const health = game?.health.get(id) ?? state.health;
+    const active = game?.activePlayers.get(id);
+    const movement = active
+      ? {
+          velocity: active.velocity,
+          acceleration: active.acceleration,
+          mods: [...active.mods],
+          respawnVersion: active.respawnVersion,
+          stamina: active.stamina,
+          exhaustion: active.exhaustion,
+          movementSpeed: playerMovementSpeed(active, this.inputs.get(id) ?? { x: 0, y: 0 }),
+          position: active.position,
+        }
+      : {
+          velocity: state.velocity ?? PLAYER_SPEED,
+          acceleration: PLAYER_ACCELERATION,
+          mods: [],
+          respawnVersion: 0,
+          stamina: MAX_STAMINA,
+          exhaustion: 0,
+          movementSpeed: 0,
+          position: state.position,
+        };
     return {
       id,
       name: state.name,
       ready: state.ready,
-      isCursed: this.game ? id === this.game.curse.cursedPlayerId : state.isCursed,
+      isCursed: game ? id === game.curse.cursedPlayerId : state.isCursed,
       health,
-      velocity: active?.velocity ?? state.velocity ?? PLAYER_SPEED,
-      acceleration: active?.acceleration ?? PLAYER_ACCELERATION,
-      mods: active ? [...active.mods] : [],
-      respawnVersion: active?.respawnVersion ?? 0,
-      stamina: active?.stamina ?? MAX_STAMINA,
-      exhaustion: active?.exhaustion ?? 0,
-      movementSpeed: active
-        ? playerMovementSpeed(active, this.inputs.get(id) ?? { x: 0, y: 0 })
-        : 0,
-      position: health === 0 ? null : (active?.position ?? state.position),
+      ...movement,
+      position: health === 0 ? null : movement.position,
     };
   }
 
@@ -490,104 +505,144 @@ export class GameRoom extends Server<Env> {
       return;
     }
 
-    if (parsed.data.type === "ping") {
-      let connections = 0;
-      for (const player of this.getConnections<PlayerState>()) {
-        if (player.state) connections++;
-      }
-      const reply: ServerMessage = { type: "pong", connections };
-      connection.send(JSON.stringify(reply));
-    } else if (parsed.data.type === "resync") {
-      const state = this.deltaBase ?? this.roomState(this.getPlayers());
-      connection.send(JSON.stringify({ ...state, impacts: undefined }));
-    } else if (parsed.data.type === "arena_ready") {
-      if (
-        parsed.data.startId === this.arenaStartId &&
-        this.pendingArena.delete(connection.id) &&
-        this.pendingArena.size === 0
-      ) {
-        this.beginMatch(true);
-      }
-    } else if (parsed.data.type === "move") {
-      // Input already in flight can arrive after the match ends.
-      if (!this.game || this.matchStartedAt === null) return;
-      if (!this.game.activePlayers.has(connection.id)) {
-        const reply: ServerMessage = { type: "error", message: "Spectators cannot move." };
-        connection.send(JSON.stringify(reply));
+    this.handleClientMessage(connection, parsed.data);
+  }
+
+  private handleClientMessage(connection: Connection<PlayerState>, message: ClientMessage) {
+    switch (message.type) {
+      case "ping":
+        this.handlePing(connection);
+        return;
+      case "resync": {
+        const state = this.deltaBase ?? this.roomState(this.getPlayers());
+        connection.send(JSON.stringify({ ...state, impacts: undefined }));
         return;
       }
-      const { x, y, sprint = false } = parsed.data;
-      const previous = this.inputs.get(connection.id);
-      if (previous?.x !== x || previous.y !== y || previous.sprint !== sprint) {
-        this.inputs.set(connection.id, { x, y, sprint });
-        this.inputChanged = true;
-      }
-    } else if (parsed.data.type === "leave_game") {
-      if (!this.game || !this.game.activePlayers.has(connection.id)) {
-        const reply: ServerMessage = { type: "error", message: "You are not playing a game." };
-        connection.send(JSON.stringify(reply));
-        return;
-      }
-      if (this.arenaReadyTimer !== null) {
-        this.cancelStart("Match start cancelled by a player.");
-        return;
-      }
-      this.inputs.delete(connection.id);
-      this.removeMatchPlayer(connection.id, connection.state.name, "forfeit");
-      connection.setState({ ...connection.state, health: 0 });
-      if (this.game && gameOutcome(this.game)) this.finishGame();
-      else this.broadcastRoomState();
-    } else {
-      if (this.game && parsed.data.type !== "start") {
-        const reply: ServerMessage = {
-          type: "error",
-          message: "Player settings cannot be changed after the room starts.",
-        };
-        connection.send(JSON.stringify(reply));
-        return;
-      }
-      if (parsed.data.type === "start") {
-        if (this.game || !canStartRoom(this.getPlayers())) {
-          const reply: ServerMessage = {
-            type: "error",
-            message: this.game ? "Room has already started." : "All players must be ready.",
-          };
-          connection.send(JSON.stringify(reply));
-          return;
-        }
-        const players = [...this.getConnections<PlayerState>()].filter(
-          (player) => player.state !== null,
-        );
-        this.game = createGame(
-          players.map((player) => {
-            if (!player.state) throw new Error(`Missing player state for ${player.id}`);
-            return {
-              id: player.id,
-              health: player.state.health,
-              velocity: player.state.velocity ?? PLAYER_SPEED,
-            };
-          }),
-          Math.random,
-        );
-        for (const player of players)
-          if (player.state?.deltaSnapshots) this.pendingArena.add(player.id);
-        if (this.pendingArena.size) {
-          this.arenaStartId++;
-          this.arenaReadyTimer = setTimeout(
-            () => this.cancelStart("Match start timed out waiting for players to draw the arena."),
-            ARENA_READY_TIMEOUT_MS,
-          );
-          this.broadcastRoomState();
-        } else {
-          this.beginMatch(false);
+      case "arena_ready":
+        if (
+          message.startId === this.arenaStartId &&
+          this.pendingArena.delete(connection.id) &&
+          this.pendingArena.size === 0
+        ) {
+          this.beginMatch(true);
         }
         return;
-      } else if (parsed.data.type === "set_name") {
-        connection.setState({ ...connection.state, name: parsed.data.name });
-      } else {
-        connection.setState({ ...connection.state, ready: !connection.state.ready });
-      }
-      this.broadcastRoomState();
+      case "move":
+        this.handleMove(connection, message);
+        return;
+      case "leave_game":
+        this.handleLeaveGame(connection);
+        return;
+      case "start":
+        this.handleStart(connection);
+        return;
+      case "set_name":
+      case "toggle_ready":
+        this.handlePlayerSettings(connection, message);
+        return;
     }
+  }
+
+  private handlePing(connection: Connection<PlayerState>) {
+    let connections = 0;
+    for (const player of this.getConnections<PlayerState>()) {
+      if (player.state) connections++;
+    }
+    const reply: ServerMessage = { type: "pong", connections };
+    connection.send(JSON.stringify(reply));
+  }
+
+  private handleMove(
+    connection: Connection<PlayerState>,
+    message: Extract<ClientMessage, { type: "move" }>,
+  ) {
+    // Input already in flight can arrive after the match ends.
+    if (!this.game || this.matchStartedAt === null) return;
+    if (!this.game.activePlayers.has(connection.id)) {
+      const reply: ServerMessage = { type: "error", message: "Spectators cannot move." };
+      connection.send(JSON.stringify(reply));
+      return;
+    }
+    const { x, y, sprint = false } = message;
+    const previous = this.inputs.get(connection.id);
+    if (previous?.x !== x || previous.y !== y || previous.sprint !== sprint) {
+      this.inputs.set(connection.id, { x, y, sprint });
+      this.inputChanged = true;
+    }
+  }
+
+  private handleLeaveGame(connection: Connection<PlayerState>) {
+    const player = connection.state;
+    if (!this.game || !this.game.activePlayers.has(connection.id) || !player) {
+      const reply: ServerMessage = { type: "error", message: "You are not playing a game." };
+      connection.send(JSON.stringify(reply));
+      return;
+    }
+    if (this.arenaReadyTimer !== null) {
+      this.cancelStart("Match start cancelled by a player.");
+      return;
+    }
+    this.inputs.delete(connection.id);
+    this.removeMatchPlayer(connection.id, player.name, "forfeit");
+    connection.setState({ ...player, health: 0 });
+    if (this.game && gameOutcome(this.game)) this.finishGame();
+    else this.broadcastRoomState();
+  }
+
+  private handleStart(connection: Connection<PlayerState>) {
+    if (this.game || !canStartRoom(this.getPlayers())) {
+      const reply: ServerMessage = {
+        type: "error",
+        message: this.game ? "Room has already started." : "All players must be ready.",
+      };
+      connection.send(JSON.stringify(reply));
+      return;
+    }
+    const players = [...this.getConnections<PlayerState>()].filter(
+      (player) => player.state !== null,
+    );
+    this.game = createGame(
+      players.map((player) => {
+        if (!player.state) throw new Error(`Missing player state for ${player.id}`);
+        return {
+          id: player.id,
+          health: player.state.health,
+          velocity: player.state.velocity ?? PLAYER_SPEED,
+        };
+      }),
+      Math.random,
+    );
+    for (const player of players) {
+      if (player.state?.deltaSnapshots) this.pendingArena.add(player.id);
+    }
+    if (this.pendingArena.size) {
+      this.arenaStartId++;
+      this.arenaReadyTimer = setTimeout(
+        () => this.cancelStart("Match start timed out waiting for players to draw the arena."),
+        ARENA_READY_TIMEOUT_MS,
+      );
+      this.broadcastRoomState();
+    } else {
+      this.beginMatch(false);
+    }
+  }
+
+  private handlePlayerSettings(
+    connection: Connection<PlayerState>,
+    message: Extract<ClientMessage, { type: "set_name" | "toggle_ready" }>,
+  ) {
+    const player = connection.state;
+    if (!player) return;
+    if (this.game) {
+      const reply: ServerMessage = {
+        type: "error",
+        message: "Player settings cannot be changed after the room starts.",
+      };
+      connection.send(JSON.stringify(reply));
+      return;
+    }
+    if (message.type === "set_name") connection.setState({ ...player, name: message.name });
+    else connection.setState({ ...player, ready: !player.ready });
+    this.broadcastRoomState();
   }
 }

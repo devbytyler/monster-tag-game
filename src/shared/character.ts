@@ -110,7 +110,8 @@ export function advanceCharacterMotion<T extends Character>(
   maxDistance: number,
   speedMultiplier = 1,
 ): { character: T; distance: number } {
-  let updated = character;
+  if (!(dt > 0)) return { character, distance: 0 };
+  let updated: T = Object.assign({}, character);
   let remaining = dt;
   let distance = 0;
   while (remaining > 0) {
@@ -137,7 +138,7 @@ export function advanceCharacterMotion<T extends Character>(
         const velocity = updated.velocity * Math.exp(rate * movingTime);
         if (!Number.isFinite(velocity))
           throw new Error("Character velocity exceeded numeric limits.");
-        updated = { ...updated, velocity };
+        Object.assign(updated, { velocity });
       }
     }
     distance = Math.min(maxDistance, distance + traveled);

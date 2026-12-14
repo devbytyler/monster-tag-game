@@ -2,11 +2,11 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "react"],
   "categories": {
-    "correctness": "error"
-    // "perf": "error"
+    "correctness": "error",
+    "perf": "error"
   },
   "rules": {
-    // "complexity": "error"
+    "complexity": "error"
   },
   "env": {
     "builtin": true,

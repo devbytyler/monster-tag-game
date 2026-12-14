@@ -10,34 +10,50 @@ const execute = promisify(execFile);
 const script = join(process.cwd(), "scripts/prepare-sprite.mjs");
 let directory: string;
 
+async function forEachSequential<T>(
+  items: readonly T[],
+  action: (item: T) => Promise<void>,
+  index = 0,
+) {
+  if (index >= items.length) return;
+  await action(items[index]);
+  return forEachSequential(items, action, index + 1);
+}
+
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "cursed-sprite-test-"));
-  for (const [animation, count, step] of [
-    ["Idle", 9, 2],
-    ["Walking", 8, 3],
-  ] as const) {
-    const folder = join(directory, animation);
-    await mkdir(folder);
-    for (let index = 0; index < count; index++) {
-      const number = index * step;
-      const rectangle = await sharp({
-        create: {
-          width: 20,
-          height: 40,
-          channels: 4,
-          background: number === 2 ? "#0000ffff" : "#ff0000ff",
+  await forEachSequential(
+    [
+      ["Idle", 9, 2],
+      ["Walking", 8, 3],
+    ] as const,
+    async ([animation, count, step]) => {
+      const folder = join(directory, animation);
+      await mkdir(folder);
+      await forEachSequential(
+        Array.from({ length: count }, (_, index) => index),
+        async (index) => {
+          const number = index * step;
+          const rectangle = await sharp({
+            create: {
+              width: 20,
+              height: 40,
+              channels: 4,
+              background: number === 2 ? "#0000ffff" : "#ff0000ff",
+            },
+          })
+            .png()
+            .toBuffer();
+          await sharp({
+            create: { width: 100, height: 100, channels: 4, background: "#00000000" },
+          })
+            .composite([{ input: rectangle, left: number === 2 ? 35 : 30, top: 20 }])
+            .png()
+            .toFile(join(folder, `character_${animation}_${String(number).padStart(3, "0")}.png`));
         },
-      })
-        .png()
-        .toBuffer();
-      await sharp({
-        create: { width: 100, height: 100, channels: 4, background: "#00000000" },
-      })
-        .composite([{ input: rectangle, left: number === 2 ? 35 : 30, top: 20 }])
-        .png()
-        .toFile(join(folder, `character_${animation}_${String(number).padStart(3, "0")}.png`));
-    }
-  }
+      );
+    },
+  );
 });
 
 afterAll(async () => {

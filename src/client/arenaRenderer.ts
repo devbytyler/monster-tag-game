@@ -331,10 +331,9 @@ export async function createArenaRenderer() {
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   stage.addChild(pickups.container, players.container, enemies.container, impacts);
 
-  const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5, true).map((mod) => ({
-    ...mod,
-    id: `preview-${mod.id}`,
-  }));
+  const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5, true).map((mod) =>
+    Object.assign(mod, { id: `preview-${mod.id}` }),
+  );
   const enemyLayout = monsters.map(([name], index) => ({
     id: `enemy-${index + 1}`,
     name,

@@ -21,11 +21,11 @@ class TestClient {
     });
   }
 
-  async next(predicate: (message: ServerMessage) => boolean): Promise<ServerMessage> {
+  next(predicate: (message: ServerMessage) => boolean): Promise<ServerMessage> {
     const deadline = Date.now() + 5000;
     const timeoutError = () =>
       new Error(`Timed out waiting for a room message matching ${predicate.toString()}`);
-    for (;;) {
+    const waitForMessage = async (): Promise<ServerMessage> => {
       const index = this.messages.findIndex(predicate);
       if (index !== -1) return this.messages.splice(index, 1)[0];
       const remaining = deadline - Date.now();
@@ -41,7 +41,9 @@ class TestClient {
           resolve();
         };
       });
-    }
+      return waitForMessage();
+    };
+    return waitForMessage();
   }
 
   send(message: object) {
@@ -55,6 +57,39 @@ class TestClient {
       this.socket.close();
     });
   }
+}
+
+async function repeatSequentially(count: number, action: () => Promise<void>, index = 0) {
+  if (index >= count) return;
+  await action();
+  return repeatSequentially(count, action, index + 1);
+}
+
+async function nextDelta(
+  client: TestClient,
+  preparing: (message: ServerMessage) => boolean,
+  before: Extract<ServerMessage, { type: "room_state" }>,
+): Promise<{
+  before: Extract<ServerMessage, { type: "room_state" }>;
+  delta: ServerMessage;
+}> {
+  const delta = await client.next((message) => message.type === "d" || preparing(message));
+  if (delta.type !== "room_state") return { before, delta };
+  if (delta.matchElapsedMs === undefined || delta.matchTick === undefined)
+    throw new Error("Missing live time");
+  return nextDelta(client, preparing, {
+    ...delta,
+    matchElapsedMs: delta.matchElapsedMs,
+    matchTick: delta.matchTick,
+  });
+}
+
+function requireRoomState(
+  message: ServerMessage,
+  error: string,
+): Extract<ServerMessage, { type: "room_state" }> {
+  if (message.type !== "room_state") throw new Error(error);
+  return message;
 }
 
 describe("room WebSocket integration", () => {
@@ -106,11 +141,13 @@ describe("room WebSocket integration", () => {
       (message) => message.type === "room_state" && message.players.every((player) => player.ready),
     );
     first.send({ type: "start" });
-    const started = await second.next(stateWith(2, true));
+    const started = requireRoomState(
+      await second.next(stateWith(2, true)),
+      "Missing started state",
+    );
     expect(
       started.type === "room_state" && started.players.every((player) => player.position),
     ).toBe(true);
-    if (started.type !== "room_state") throw new Error("Missing started state");
     expect(started.players.filter((player) => player.isCursed)).toHaveLength(1);
     const feed = (message: ServerMessage) => message.type === "match_feed";
     const opening = {
@@ -134,8 +171,11 @@ describe("room WebSocket integration", () => {
       const position = message.players.find((player) => player.id === "one")?.position;
       return position !== null && position !== undefined && position.x !== firstSpawn.x;
     });
-    if (moved.type !== "room_state") throw new Error("Missing movement state");
-    expect(moved.players.find((player) => player.id === "two")?.position).toEqual(secondSpawn);
+    expect(
+      requireRoomState(moved, "Missing movement state").players.find(
+        (player) => player.id === "two",
+      )?.position,
+    ).toEqual(secondSpawn);
     first.send({ type: "move", x: 0, y: 0 });
 
     second.send({ type: "toggle_ready" });
@@ -313,7 +353,7 @@ describe("room WebSocket integration", () => {
       message.type === "room_tick" || (message.type === "room_state" && message.started);
     let compactCount = 0;
     let previous = first;
-    for (let i = 0; i < 10; i++) {
+    await repeatSequentially(10, async () => {
       const [legacy, compact, unknown, otherCompact] = await Promise.all(
         players.map((client) => client.next(live)),
       );
@@ -329,7 +369,7 @@ describe("room WebSocket integration", () => {
         if (legacy.type !== "room_state") throw new Error("Missing legacy update");
         previous = legacy;
       }
-    }
+    });
     expect(compactCount).toBeGreaterThan(0);
     const late = connect("mixed-late", "2");
     const joined = await late.next(live);
@@ -374,14 +414,11 @@ describe("room WebSocket integration", () => {
     const alicePosition = spawn.players[aliceIndex]?.position;
     if (!alicePosition) throw new Error("Missing Alice's spawn position");
     alice.send({ type: "move", x: alicePosition.x < 320 ? 1 : -1, y: 0 });
-    let before = { ...spawn, matchElapsedMs: 0, matchTick: 0 };
-    let delta = await alice.next((m) => m.type === "d" || preparing(m));
-    while (delta.type === "room_state") {
-      if (delta.matchElapsedMs === undefined || delta.matchTick === undefined)
-        throw new Error("Missing live time");
-      before = { ...delta, matchElapsedMs: delta.matchElapsedMs, matchTick: delta.matchTick };
-      delta = await alice.next((m) => m.type === "d" || preparing(m));
-    }
+    const { before, delta } = await nextDelta(alice, preparing, {
+      ...spawn,
+      matchElapsedMs: 0,
+      matchTick: 0,
+    });
     if (delta.type !== "d") throw new Error("Missing movement frame");
     expect(delta.p?.some(([index]) => index === aliceIndex)).toBe(true);
     const state = applyRoomDelta(before, delta);
