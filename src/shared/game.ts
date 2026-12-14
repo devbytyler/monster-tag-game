@@ -111,15 +111,10 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
       sample([
         { name: "shield", health: null, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
-      ]),
-    ),
-    every(
-      30,
-      sample([
         { name: "drag", velocity: -50, time: 10 },
-        { name: "life", health: 1, time: null },
       ]),
     ),
+    every(ish(30), sample([{ name: "life", health: 1, time: null }])),
   ],
 };
 
