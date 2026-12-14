@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
+import { addCharacterMod, clearCharacterMods } from "./character";
 import {
   PLAYER_RADIUS,
   PLAYER_SIDE_EDGE,
@@ -8,10 +9,45 @@ import {
   clampPlayerPosition,
   movePlayer,
   playerMovementSpeed,
+  type Player,
 } from "./player";
 
 describe("player", () => {
   describe("player movement", () => {
+    it("reverses both axes while disoriented, including expiry during a tick and wall speed", () => {
+      const player: Player = {
+        visible: true,
+        position: { x: 200, y: 200 },
+        velocity: 20,
+        acceleration: 0,
+        magnetism: 0,
+        mods: [],
+        respawnVersion: 0,
+        stamina: 100,
+        exhaustion: 0,
+      };
+      const effect = { name: "disorientation", reverseControls: true, time: 1 } as const;
+      const disoriented = addCharacterMod(player, effect);
+      const input = { x: 1, y: -1 };
+      const reversed = advancePlayer(disoriented, input, 0.5);
+      expect(reversed.position.x).toBeCloseTo(200 - 10 / Math.SQRT2);
+      expect(reversed.position.y).toBeCloseTo(200 + 10 / Math.SQRT2);
+      const whole = advancePlayer(disoriented, input, 1.5);
+      const stepped = advancePlayer(advancePlayer(disoriented, input, 1), input, 0.5);
+      expect(whole.position.x).toBeCloseTo(stepped.position.x);
+      expect(whole.position.y).toBeCloseTo(stepped.position.y);
+      expect(whole.mods).toEqual([]);
+      const atWall = { ...disoriented, position: { x: PLAYER_SIDE_EDGE, y: 100 } };
+      expect(playerMovementSpeed(atWall, { x: 1, y: 0 })).toBe(0);
+      expect(playerMovementSpeed(atWall, { x: -1, y: 0 })).toBe(20);
+      expect(advancePlayer(atWall, { x: 1, y: 0 }, 1.5).position.x).toBeCloseTo(
+        PLAYER_SIDE_EDGE + 10,
+      );
+      const stacked = addCharacterMod(disoriented, effect);
+      expect(stacked.mods[0]).toMatchObject({ time: 2, stacks: 2 });
+      expect(advancePlayer(stacked, { x: 1, y: 0 }, 1.5).position.x).toBeCloseTo(170);
+      expect(advancePlayer(clearCharacterMods(stacked), { x: 1, y: 0 }, 0.5).position.x).toBe(210);
+    });
     it("reports the computed speed used by sprinting, stat changes, and exhaustion", () => {
       const player = {
         visible: true,

@@ -43,7 +43,7 @@ export function clearCharacterMods<T extends Character>(character: T): T {
   };
   for (const mod of character.mods) {
     const stat = modStat(mod);
-    if (stat === "visible" || stat === "allSeeing") continue;
+    if (stat === "visible" || stat === "allSeeing" || stat === "reverseControls") continue;
     const amount = mod[stat];
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
     if (amount !== null) amounts[stat] += amount;
@@ -75,7 +75,7 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
       visibilityExpired = true;
       continue;
     }
-    if (stat === "allSeeing") continue;
+    if (stat === "allSeeing" || stat === "reverseControls") continue;
     const amount = mod[stat];
     if (amount === null) continue;
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
@@ -89,7 +89,10 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
 }
 
 function addBooleanMod<T extends Character>(character: T, mod: Mod): T {
-  if ((mod.visible !== false && mod.allSeeing !== true) || mod.time === null)
+  if (
+    (mod.visible !== false && mod.allSeeing !== true && mod.reverseControls !== true) ||
+    mod.time === null
+  )
     throw new Error(`Invalid mod ${mod.name}.`);
   const existing = character.mods.find((active) => active.name === mod.name);
   if (existing && modStat(existing) !== modStat(mod))
@@ -110,7 +113,8 @@ function addBooleanMod<T extends Character>(character: T, mod: Mod): T {
 
 export function addCharacterMod<T extends Character>(character: T, mod: Mod): T {
   const stat = modStat(mod);
-  if (stat === "visible" || stat === "allSeeing") return addBooleanMod(character, mod);
+  if (stat === "visible" || stat === "allSeeing" || stat === "reverseControls")
+    return addBooleanMod(character, mod);
   const amount = mod[stat];
   if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
   const value = character[stat];

@@ -23,6 +23,25 @@ import { every } from "./every";
 import { sample } from "./sample";
 
 describe("mods", () => {
+  it("validates and stacks temporary control reversal", () => {
+    const character = {
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 0,
+      magnetism: 0,
+      visible: true,
+      mods: [],
+    };
+    const effect: Mod = { name: "disorientation", reverseControls: true, time: 3 };
+    const stacked = addCharacterMod(addCharacterMod(character, effect), effect);
+    expect(stacked.mods).toEqual([{ ...effect, time: 6, duration: 6, stacks: 2 }]);
+    expect(advanceCharacterMods(stacked, 6).mods).toEqual([]);
+    expect(clearCharacterMods(stacked).mods).toEqual([]);
+    // @ts-expect-error Control reversal must be enabled temporarily.
+    expect(() => createArenaMods([{ ...effect, reverseControls: false }], () => 0)).toThrow();
+    // @ts-expect-error Control reversal cannot be permanent.
+    expect(() => createArenaMods([{ ...effect, time: null }], () => 0)).toThrow();
+  });
   it("stacks magnetism and restores it on expiration or clearing", () => {
     const character = {
       position: { x: 100, y: 100 },

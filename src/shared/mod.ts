@@ -20,7 +20,7 @@ const NUMERIC_MOD_STATS = [
   "health",
   "magnetism",
 ] as const satisfies readonly (keyof CharacterStats)[];
-const MOD_STATS = [...NUMERIC_MOD_STATS, "visible", "allSeeing"] as const;
+const MOD_STATS = [...NUMERIC_MOD_STATS, "visible", "allSeeing", "reverseControls"] as const;
 const MOD_PROPERTIES = new Set<string>(["name", "time", "hidden", ...MOD_STATS]);
 export type ModStat = (typeof MOD_STATS)[number];
 export type NumericModStat = (typeof NUMERIC_MOD_STATS)[number];
@@ -32,7 +32,11 @@ type ModEffect =
         | (Record<S, null> & Partial<Record<Exclude<ModStat, S>, never>> & { time: number });
     }[NumericModStat]
   | ({ visible: false; time: number } & Partial<Record<Exclude<ModStat, "visible">, never>>)
-  | ({ allSeeing: true; time: number } & Partial<Record<Exclude<ModStat, "allSeeing">, never>>);
+  | ({ allSeeing: true; time: number } & Partial<Record<Exclude<ModStat, "allSeeing">, never>>)
+  | ({
+      reverseControls: true;
+      time: number;
+    } & Partial<Record<Exclude<ModStat, "reverseControls">, never>>);
 export type Mod = { name: string; hidden?: boolean } & ModEffect;
 export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
 
@@ -46,8 +50,8 @@ function validHidden(hidden: unknown): boolean {
 }
 
 function validAmount(stat: ModStat | undefined, amount: unknown, time: number | null): boolean {
-  if (stat === "visible" || stat === "allSeeing")
-    return amount === (stat === "allSeeing") && time !== null;
+  if (stat === "visible" || stat === "allSeeing" || stat === "reverseControls")
+    return amount === (stat !== "visible") && time !== null;
   return amount === null || (typeof amount === "number" && Number.isFinite(amount));
 }
 

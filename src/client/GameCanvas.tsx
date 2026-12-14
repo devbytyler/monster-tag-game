@@ -223,6 +223,17 @@ function drawFrame(
     state.localPosition,
   );
   const visibleEnemies = buildVisibleEnemies(sample, current);
+  const localPosition = visiblePlayers.find((player) => player.isLocal)?.position;
+  const cursedThreatDistance = localPosition
+    ? current.enemies.reduce(
+        (nearest, enemy) =>
+          Math.min(
+            nearest,
+            Math.hypot(enemy.position.x - localPosition.x, enemy.position.y - localPosition.y),
+          ),
+        Infinity,
+      )
+    : Infinity;
   options.renderer.draw(
     now,
     visiblePlayers,
@@ -230,6 +241,7 @@ function drawFrame(
     current.arenaMods,
     cues,
     hasAllSeeing(current.players, options.currentPlayerId),
+    cursedThreatDistance,
   );
   if (
     !state.notified &&

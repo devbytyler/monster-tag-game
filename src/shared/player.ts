@@ -47,6 +47,12 @@ function movementMultiplier(player: Player, input: MovementInput): number {
   return isSprinting(player, input) ? SPRINT_MULTIPLIER : 1;
 }
 
+function movementInput(player: Player, input: MovementInput): MovementInput {
+  return player.mods.some((mod) => mod.reverseControls)
+    ? { ...input, x: -input.x, y: -input.y }
+    : input;
+}
+
 /**
  * Returns the current movement speed, including sprint, exhaustion, and stat effects.
  *
@@ -54,6 +60,7 @@ function movementMultiplier(player: Player, input: MovementInput): number {
  * const speed = playerMovementSpeed(player, { x: 1, y: 0, sprint: true });
  */
 export function playerMovementSpeed(player: Player, input: MovementInput): number {
+  input = movementInput(player, input);
   const magnitude = Math.hypot(input.x, input.y);
   if (magnitude === 0) return 0;
   const x =
@@ -111,8 +118,14 @@ export function advancePlayer<T extends Player>(player: T, input: MovementInput,
         : updated.exhaustion > 0
           ? (MAX_STAMINA - updated.stamina) / STAMINA_RECOVERY
           : remaining,
+      ...updated.mods.filter((mod) => mod.reverseControls).map((mod) => mod.time),
     );
-    updated = advancePlayerMotion(updated, input, duration, movementMultiplier(updated, input));
+    updated = advancePlayerMotion(
+      updated,
+      movementInput(updated, input),
+      duration,
+      movementMultiplier(updated, input),
+    );
     const nextStamina = sprinting
       ? Math.max(0, updated.stamina - SPRINT_DRAIN * duration)
       : Math.min(MAX_STAMINA, updated.stamina + STAMINA_RECOVERY * duration);

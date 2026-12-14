@@ -14,6 +14,47 @@ import {
 } from "./protocol";
 
 describe("protocol schemas", () => {
+  it("transmits hidden disorientation pickups and active control reversal", () => {
+    const effect = { name: "disorientation", reverseControls: true, time: 10 } as const;
+    const player = {
+      id: "one",
+      name: "One",
+      ready: true,
+      isCursed: false,
+      health: 1,
+      velocity: 100,
+      acceleration: 0,
+      magnetism: 0,
+      visible: true,
+      mods: [{ ...effect, duration: 10, stacks: 1 }],
+      respawnVersion: 0,
+      stamina: 100,
+      exhaustion: 0,
+      movementSpeed: 0,
+      position: { x: 100, y: 100 },
+    };
+    const state = {
+      type: "room_state",
+      started: true,
+      connections: 1,
+      players: [player],
+      enemies: [],
+      arenaMods: [{ ...effect, id: "box", hidden: true, position: { x: 200, y: 100 } }],
+    } as const;
+    expect(ServerMessageSchema.parse(state)).toEqual(state);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ ...state.arenaMods[0], reverseControls: false }],
+      }).success,
+    ).toBe(false);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        players: [{ ...player, mods: [{ ...player.mods[0], velocity: 10 }] }],
+      }).success,
+    ).toBe(false);
+  });
   it("validates the floor bounds for delta positions and pickups", () => {
     const playerEdge = ARENA_PLAY_INSET + PLAYER_RADIUS;
     const enemyEdge = ARENA_PLAY_INSET + ENEMY_RADIUS;

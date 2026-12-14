@@ -61,6 +61,33 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("spawns hidden disorientation and reverses movement after collection", () => {
+    expect(prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all).toContainEqual({
+      name: "disorientation",
+      reverseControls: true,
+      time: 10,
+      hidden: true,
+    });
+    const base = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 100],
+    ]);
+    const pickup = {
+      id: "mushroom",
+      name: "disorientation",
+      reverseControls: true as const,
+      time: 10,
+      hidden: true,
+      position: { x: 100, y: 100 },
+    };
+    const collected = advanceGame({ ...base, arenaMods: [pickup] }, new Map(), 0.1, random).state;
+    expect(collected.arenaMods).toEqual([]);
+    expect(collected.activePlayers.get("one")?.mods).toMatchObject([
+      { name: "disorientation", reverseControls: true },
+    ]);
+    const moved = advanceGame(collected, new Map([["one", { x: 1, y: 0 }]]), 1, random).state;
+    expect(moved.activePlayers.get("one")?.position.x).toBeCloseTo(90);
+  });
   it.each(["player", "enemy"] as const)(
     "lets a %s collect magnetism and draw in another pickup",
     (collector) => {

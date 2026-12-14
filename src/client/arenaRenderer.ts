@@ -25,11 +25,14 @@ const MARKER_RADIUS = 7;
 const MYSTERY_BOX_SIZE = 21;
 const IMPACT_RADIUS = 5;
 const SHIELD_RADIUS = 13;
+const PICKUP_BOB_PERIOD_MS = 2200;
+const PICKUP_BOB_HEIGHT = 1.2;
 // The soldier's feet end 10 pixels below the center of the sprite frame.
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
+const CURSE_THREAT_DISTANCE = 300;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, and hidden pickups are mystery boxes.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber and sees a steady pulsing red arena boundary that tightens as an enemy approaches. Shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, disorientation pickups are mushrooms, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -241,7 +244,11 @@ function createPickupMarker(
   let name = mod.name;
   let hidden = !!mod.hidden;
   let revealed = false;
-  const container = createPickupContent(mod, hidden, potion, sprites);
+  const container = new Container();
+  const shadow = new Graphics().ellipse(0, 0, 6, 1.8).fill({ color: 0x000000, alpha: 0.24 });
+  const content = createPickupContent(mod, hidden, potion, sprites);
+  const phase = [...mod.id].reduce((value, character) => value + character.charCodeAt(0), 0);
+  container.addChild(shadow, content);
   return Object.assign(container, {
     update(next: ArenaMod, allSeeing: boolean) {
       const nextHidden = !!next.hidden && !allSeeing;
@@ -250,21 +257,21 @@ function createPickupMarker(
       name = next.name;
       hidden = nextHidden;
       revealed = nextRevealed;
-      while (container.children.length) {
-        const child = container.children[0];
-        container.removeChild(child);
-        child.destroy({ children: true });
-      }
-      const content = createPickupContent(next, hidden, potion, sprites);
       while (content.children.length) {
         const child = content.children[0];
         content.removeChild(child);
-        container.addChild(child);
+        child.destroy({ children: true });
       }
-      content.destroy();
+      const nextContent = createPickupContent(next, hidden, potion, sprites);
+      while (nextContent.children.length) {
+        const child = nextContent.children[0];
+        nextContent.removeChild(child);
+        content.addChild(child);
+      }
+      nextContent.destroy();
       if (revealed) {
         const box = sprites.get(modSprites.hidden);
-        container.addChild(
+        content.addChild(
           box
             ? new Sprite({
                 texture: box,
@@ -284,6 +291,14 @@ function createPickupMarker(
                 .fill({ color: 0xb87333, alpha: 0.2 }),
         );
       }
+    },
+    animate(now: number, reducedMotion: boolean) {
+      const bob = reducedMotion
+        ? 0
+        : ((1 - Math.cos(((now + phase * 23) / PICKUP_BOB_PERIOD_MS) * 2 * Math.PI)) / 2) *
+          PICKUP_BOB_HEIGHT;
+      content.position.y = -bob;
+      shadow.alpha = 0.24 - bob * 0.06;
     },
   });
 }
@@ -425,8 +440,16 @@ export async function createArenaRenderer() {
     createEnemyMarker(enemy.name, getSkin),
   );
   const impacts = new Graphics();
+  const curseBoundary = new Graphics();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  stage.addChild(background, pickups.container, players.container, enemies.container, impacts);
+  stage.addChild(
+    background,
+    pickups.container,
+    players.container,
+    enemies.container,
+    impacts,
+    curseBoundary,
+  );
 
   const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5, true).map((mod) =>
     Object.assign(mod, { id: `preview-${mod.id}` }),
@@ -479,6 +502,7 @@ export async function createArenaRenderer() {
         );
         view.updateTrail(player, 33, false);
       });
+      curseBoundary.clear();
       impacts.clear();
       impacts.visible = false;
       renderer.render(stage);
@@ -493,9 +517,43 @@ export async function createArenaRenderer() {
       arenaMods: readonly ArenaMod[],
       cues: readonly { impacts: readonly EnemyImpact[] }[],
       allSeeing = false,
+      cursedThreatDistance = Infinity,
     ) {
       preparedRoster = null;
-      pickups.sync(arenaMods, (view, mod) => view.update(mod, allSeeing));
+      pickups.sync(arenaMods, (view, mod) => {
+        view.update(mod, allSeeing);
+        view.animate(now, reducedMotion.matches);
+      });
+      const localPlayer = visiblePlayers.find((player) => player.isLocal);
+      curseBoundary.clear();
+      if (localPlayer?.isCursed) {
+        const threat = Math.max(0, Math.min(1, 1 - cursedThreatDistance / CURSE_THREAT_DISTANCE));
+        const phase = (now / 1000) * 0.9 * Math.PI * 2;
+        const beat = reducedMotion.matches ? 0 : (Math.sin(phase) + 1) / 2;
+        const inset = 8 + threat * 13 + beat * (reducedMotion.matches ? 0 : 2);
+        const glowAlpha = 0.16 + threat * 0.2 + beat * 0.12;
+        curseBoundary
+          .roundRect(
+            inset - 3,
+            inset - 3,
+            ARENA_WIDTH - 2 * (inset - 3),
+            ARENA_HEIGHT - 2 * (inset - 3),
+            12,
+          )
+          .stroke({ color: 0xff2b1c, width: 14, alpha: glowAlpha * 0.45 });
+        curseBoundary
+          .roundRect(inset, inset, ARENA_WIDTH - 2 * inset, ARENA_HEIGHT - 2 * inset, 10)
+          .stroke({ color: 0xff351f, width: 6, alpha: glowAlpha });
+        curseBoundary
+          .roundRect(
+            inset + 2,
+            inset + 2,
+            ARENA_WIDTH - 2 * (inset + 2),
+            ARENA_HEIGHT - 2 * (inset + 2),
+            8,
+          )
+          .stroke({ color: 0xffb05a, width: 1.5, alpha: 0.65 + beat * 0.3 });
+      }
       syncCharacters(players, visiblePlayers, allSeeing, (view, player) => {
         if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
         const { label } = view;

@@ -14,6 +14,7 @@ const NumericModSchema = z.strictObject({
   magnetism: z.never().optional(),
   visible: z.never().optional(),
   allSeeing: z.never().optional(),
+  reverseControls: z.never().optional(),
   time: z.number().finite().positive().nullable(),
 });
 const LockModSchema = NumericModSchema.extend({
@@ -39,6 +40,10 @@ const allSeeingMod = NumericModSchema.extend({
   allSeeing: z.literal(true),
   time: z.number().finite().positive(),
 });
+const reverseControlsMod = NumericModSchema.extend({
+  reverseControls: z.literal(true),
+  time: z.number().finite().positive(),
+});
 const activeFields = {
   time: z.number().finite().positive(),
   duration: z.number().finite().positive(),
@@ -55,6 +60,7 @@ const ActiveModSchema = z.union([
   lockMods[3].extend(activeFields),
   visibilityMod.extend(activeFields),
   allSeeingMod.extend(activeFields),
+  reverseControlsMod.extend(activeFields),
 ]);
 const arenaFields = {
   id: z.string().min(1),
@@ -80,6 +86,7 @@ const ArenaModSchema = z.union([
   lockMods[3].extend(arenaFields),
   visibilityMod.extend(arenaFields),
   allSeeingMod.extend(arenaFields),
+  reverseControlsMod.extend(arenaFields),
 ]);
 
 export const PlayerNameSchema = z
@@ -326,6 +333,7 @@ function entityMoves(
           mod.magnetism !== previous.magnetism ||
           mod.visible !== previous.visible ||
           mod.allSeeing !== previous.allSeeing ||
+          mod.reverseControls !== previous.reverseControls ||
           mod.hidden !== previous.hidden
         );
       }) ||

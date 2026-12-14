@@ -31,6 +31,7 @@ describe("active mod display", () => {
           { name: "invisibility", visible: false, time: 5, duration: 10, stacks: 1 },
           { name: "all-seeing", allSeeing: true, time: 5, duration: 10, stacks: 1 },
           { name: "magnetism", magnetism: 2, time: 5, duration: 10, stacks: 2 },
+          { name: "disorientation", reverseControls: true, time: 5, duration: 10, stacks: 1 },
         ],
         onTimerRef: () => {},
       }),
@@ -45,6 +46,8 @@ describe("active mod display", () => {
     expect(markup).toContain(getModAppearance("all-seeing").sprite);
     expect(markup).toContain("Magnetism +2");
     expect(markup).toContain(getModAppearance("magnetism").sprite);
+    expect(markup).toContain("Movement controls reversed");
+    expect(markup).toContain(getModAppearance("disorientation").sprite);
     expect(markup).toContain("17 seconds remaining");
     expect(markup).toContain('stroke-dashoffset="0.5"');
     expect(markup).not.toContain(">Speed ");
@@ -67,7 +70,15 @@ vi.mock("pixi.js", () => {
   class Container {
     children: Container[] = [];
     parent: Container | null = null;
-    position = { set: vi.fn() };
+    position = {
+      x: 0,
+      y: 0,
+      set(x: number, y: number) {
+        this.x = x;
+        this.y = y;
+      },
+    };
+    alpha = 1;
     addChild(...children: Container[]) {
       for (const child of children) child.parent = this;
       this.children.push(...children);
@@ -93,6 +104,9 @@ vi.mock("pixi.js", () => {
       this.rectangles.push(coordinates);
       return this;
     }
+    ellipse() {
+      return this;
+    }
     fill() {
       return this;
     }
@@ -113,6 +127,7 @@ vi.mock("pixi.js", () => {
     clear() {
       this.clearCalls++;
       this.strokes = [];
+      this.rectangles = [];
     }
   }
   class FillGradient {
@@ -189,7 +204,7 @@ describe("player trails", () => {
     const draw = (allSeeing: boolean) => arena.draw(0, [player], [enemy], [pickup], [], allSeeing);
     draw(false);
     const stage = mocks.render.mock.lastCall?.[0];
-    const icon = () => stage.children[1].children[0].children[0].options;
+    const icon = () => stage.children[1].children[0].children[1].children[0].options;
     expect(stage.children[2].children).toHaveLength(0);
     expect(stage.children[3].children).toHaveLength(0);
     expect(icon().texture.source.url).toContain("mystery-box.webp");
@@ -200,7 +215,7 @@ describe("player trails", () => {
     expect(stage.children[3].children[0].alpha).toBe(0.45);
     expect(icon().texture.source.url).toBe(getModAppearance("life").sprite);
     expect(icon().width).toBe(15);
-    expect(stage.children[1].children[0].children[1].options).toMatchObject({
+    expect(stage.children[1].children[0].children[1].children[1].options).toMatchObject({
       texture: { source: { url: expect.stringContaining("mystery-box.webp") } },
       width: 21,
       height: 21,
@@ -213,7 +228,7 @@ describe("player trails", () => {
     expect(stage.children[3].children).toHaveLength(0);
     expect(icon().texture.source.url).toContain("mystery-box.webp");
     expect(icon().width).toBe(21);
-    expect(stage.children[1].children[0].children).toHaveLength(1);
+    expect(stage.children[1].children[0].children[1].children).toHaveLength(1);
     arena.destroy();
   });
   it("shows only the translucent local player when characters are invisible", async () => {
@@ -259,6 +274,33 @@ describe("player trails", () => {
     const markers = mocks.render.mock.lastCall?.[0].children[2].children;
     expect(markers[0].children.at(-1).style.fill).toBe(0x4ade80);
     expect(markers[1].children.at(-1).style.fill).toBe(0xffffff);
+    arena.destroy();
+  });
+  it("tightens the arena boundary as an enemy approaches the cursed local player", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    const player = {
+      id: "local",
+      name: "Local",
+      position: { x: 50, y: 50 },
+      velocity: 100,
+      respawnVersion: 0,
+      isLocal: true,
+      isCursed: true,
+      shielded: false,
+      visible: true,
+    };
+    const draw = (isCursed: boolean, distance: number) =>
+      arena.draw(0, [{ ...player, isCursed }], [], [], [], false, distance);
+    draw(true, 300);
+    const boundary = mocks.render.mock.lastCall?.[0].children.at(-1);
+    expect(boundary?.rectangles).toHaveLength(3);
+    const farInset = boundary?.rectangles[1][0];
+    draw(true, 0);
+    const nearInset = boundary?.rectangles[1][0];
+    expect(nearInset).toBeGreaterThan(farInset);
+    draw(false, 0);
+    expect(boundary?.rectangles).toHaveLength(0);
     arena.destroy();
   });
   it("draws behind moving players and clears for respawns and reduced motion", async () => {
@@ -341,7 +383,7 @@ describe("arena background", () => {
 
   it("keeps the arena usable if the background cannot load", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    for (let index = 0; index < 10; index++) {
+    for (let index = 0; index < 11; index++) {
       mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
     }
     mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
@@ -374,7 +416,7 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(21);
+    expect(mocks.initSource).toHaveBeenCalledTimes(22);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -401,6 +443,37 @@ describe("enemy skins", () => {
 });
 
 describe("potion pickups", () => {
+  it("adds a soft shadow and subtle bob to every pickup, respecting reduced motion", async () => {
+    const motionPreference = { matches: false };
+    vi.stubGlobal("window", { matchMedia: () => motionPreference });
+    const arena = await createArenaRenderer();
+    const pickups = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all.map((mod, index) =>
+      Object.assign({}, mod, {
+        id: `pickup-${index}`,
+        position: { x: 20 + index, y: 30 },
+      }),
+    );
+
+    arena.draw(540, [], [], pickups, []);
+    let markers = mocks.render.mock.lastCall?.[0].children[1].children;
+    expect(markers).toHaveLength(pickups.length);
+    for (const marker of markers) {
+      expect(marker.children[0].alpha).toBeGreaterThanOrEqual(0.168);
+      expect(marker.children[0].alpha).toBeLessThanOrEqual(0.24);
+      expect(marker.children[1].position.y).toBeGreaterThanOrEqual(-1.2);
+      expect(marker.children[1].position.y).toBeLessThanOrEqual(0);
+    }
+
+    motionPreference.matches = true;
+    arena.draw(800, [], [], pickups, []);
+    markers = mocks.render.mock.lastCall?.[0].children[1].children;
+    for (const marker of markers) {
+      expect(marker.children[1].position.y).toBeCloseTo(0);
+      expect(marker.children[0].alpha).toBe(0.24);
+    }
+    arena.destroy();
+  });
+
   it("shows a translucent box over revealed contents, including potion fallbacks", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
@@ -411,7 +484,7 @@ describe("potion pickups", () => {
       time: 10,
       position: { x: 100, y: 100 },
     };
-    const marker = () => mocks.render.mock.lastCall?.[0].children[1].children[0];
+    const marker = () => mocks.render.mock.lastCall?.[0].children[1].children[0].children[1];
     arena.draw(0, [], [], [pickup], [], true);
     expect(marker().children).toHaveLength(2);
     arena.draw(1, [], [], [{ ...pickup, hidden: true }], [], true);
@@ -455,7 +528,7 @@ describe("potion pickups", () => {
       [],
       true,
     );
-    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0];
+    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0].children[1];
     expect(marker.children[0].options.texture.source.url).toBe(getModAppearance("life").sprite);
     expect(marker.children[1].rectangles).toEqual([[-10.5, -10.5, 21, 21, 3]]);
     arena.destroy();
@@ -469,7 +542,8 @@ describe("potion pickups", () => {
     if (!definition) throw new Error("Missing magnetism pickup definition");
     const arena = await createArenaRenderer();
     const pickup = { ...definition, hidden: false, id: "pickup", position: { x: 100, y: 100 } };
-    const icon = () => mocks.render.mock.lastCall?.[0].children[1].children[0].children[0].options;
+    const icon = () =>
+      mocks.render.mock.lastCall?.[0].children[1].children[0].children[1].children[0].options;
     arena.draw(0, [], [], [pickup], []);
     expect(icon().texture.source.url).toContain("magnet.webp");
     arena.draw(1, [], [], [{ ...pickup, name: "magnet" }], []);
@@ -483,7 +557,7 @@ describe("potion pickups", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.loadTexture).toHaveBeenCalledTimes(11);
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(12);
     const mods = ["haste", "snare", "life", "shield", "other"].map((name) => ({
       id: name,
       name,
@@ -515,17 +589,24 @@ describe("potion pickups", () => {
         },
         { ...mods[0], id: "visible-haste", hidden: false },
         { id: "magnet", name: "magnetism", magnetism: 1, time: 10, position: { x: 10, y: 10 } },
+        {
+          id: "mushroom",
+          name: "disorientation",
+          reverseControls: true,
+          time: 10,
+          position: { x: 10, y: 10 },
+        },
       ],
       [],
     );
     const stage = mocks.render.mock.lastCall?.[0];
     const markers = stage.children[1].children;
-    expect(markers[4].children).toHaveLength(2);
-    expect(markers[4].children[0].options).toMatchObject({
+    expect(markers[4].children[1].children).toHaveLength(2);
+    expect(markers[4].children[1].children[0].options).toMatchObject({
       tint: getModAppearance("other").color,
       texture: { source: { url: expect.stringContaining("potion-tint") } },
     });
-    expect(markers[4].children[1].options).toMatchObject({
+    expect(markers[4].children[1].children[1].options).toMatchObject({
       texture: { source: { url: expect.stringContaining("potion-base") } },
     });
     for (const [index, name] of [
@@ -535,29 +616,38 @@ describe("potion pickups", () => {
       [3, "shield"],
       [5, "invisibility"],
     ] as const) {
-      expect(markers[index].children).toHaveLength(1);
-      expect(markers[index].children[0].options).toMatchObject({
+      expect(markers[index].children[1].children).toHaveLength(1);
+      expect(markers[index].children[1].children[0].options).toMatchObject({
         texture: { source: { url: getModAppearance(name).sprite } },
       });
-      expect(markers[index].children[0].options.tint).toBeUndefined();
+      expect(markers[index].children[1].children[0].options.tint).toBeUndefined();
     }
     expect(getModAppearance("haste").sprite).toContain("haste.webp");
     expect(getModAppearance("snare").sprite).toContain("snare.webp");
-    expect(markers[2].children[0].options.width).toBeLessThan(markers[3].children[0].options.width);
-    expect(markers[5].children[0].options.width).toBe(markers[0].children[0].options.width);
-    expect(markers[5].children[0].options.height).toBe(markers[0].children[0].options.height);
+    expect(markers[2].children[1].children[0].options.width).toBeLessThan(
+      markers[3].children[1].children[0].options.width,
+    );
+    expect(markers[5].children[1].children[0].options.width).toBe(
+      markers[0].children[1].children[0].options.width,
+    );
+    expect(markers[5].children[1].children[0].options.height).toBe(
+      markers[0].children[1].children[0].options.height,
+    );
     for (const index of [6, 7]) {
-      expect(markers[index].children[0].options).toMatchObject({
+      expect(markers[index].children[1].children[0].options).toMatchObject({
         texture: { source: { url: expect.stringContaining("mystery-box.webp") } },
         width: 21,
         height: 21,
       });
     }
-    expect(markers[8].children[0].options.texture.source.url).toBe(
+    expect(markers[8].children[1].children[0].options.texture.source.url).toBe(
       getModAppearance("haste").sprite,
     );
-    expect(markers[9].children[0].options.texture.source.url).toBe(
+    expect(markers[9].children[1].children[0].options.texture.source.url).toBe(
       getModAppearance("magnetism").sprite,
+    );
+    expect(markers[10].children[1].children[0].options.texture.source.url).toBe(
+      getModAppearance("disorientation").sprite,
     );
     arena.destroy();
   });
@@ -602,7 +692,7 @@ describe("potion pickups", () => {
       [],
     );
     const stage = mocks.render.mock.lastCall?.[0];
-    expect(stage.children[1].children[0].children).toHaveLength(2);
+    expect(stage.children[1].children[0].children[1].children).toHaveLength(2);
     expect(warn).toHaveBeenCalledWith(
       "Could not load potion artwork; using pickup markers.",
       expect.any(Error),
@@ -625,7 +715,7 @@ describe("potion pickups", () => {
       [{ id: "1", name: "life", position: { x: 10, y: 10 }, health: 1, time: null }],
       [],
     );
-    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0];
+    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0].children[1];
     expect(marker.children).toHaveLength(2);
     expect(marker.children[0].options.tint).toBe(getModAppearance("life").color);
     expect(warn).toHaveBeenCalledWith(
@@ -659,7 +749,7 @@ describe("potion pickups", () => {
       ],
       [],
     );
-    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0];
+    const marker = mocks.render.mock.lastCall?.[0].children[1].children[0].children[1];
     expect(marker.children).toHaveLength(2);
     expect(marker.children[0].options.tint).toBe(getModAppearance("unknown").color);
     expect(warn).toHaveBeenCalledWith(

@@ -111,17 +111,18 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   ],
   mods: [
     every(
-      ish(10),
+      ish(12),
       sample([
         { name: "shield", health: null, time: 10, hidden: true },
         { name: "haste", velocity: 50, time: 10, hidden: true },
         { name: "snare", velocity: -50, time: 10, hidden: true },
         { name: "invisibility", visible: false, time: 10, hidden: true },
         { name: "magnetism", magnetism: 1, time: 10, hidden: true },
+        { name: "disorientation", reverseControls: true, time: 10, hidden: true },
       ]),
     ),
     every(
-      ish(30),
+      ish(33),
       sample([
         { name: "life", health: 1, time: null },
         { name: "all-seeing", allSeeing: true, time: 10 },
