@@ -428,10 +428,12 @@ function MessageBoard({
   connectionNotice,
   errorNotice,
   matchFeed,
+  localPlayerName,
 }: {
   connectionNotice: React.ReactNode;
   errorNotice: React.ReactNode;
   matchFeed: MatchFeedEntry[];
+  localPlayerName: string | undefined;
 }) {
   return (
     <section
@@ -445,7 +447,21 @@ function MessageBoard({
         {matchFeed.length > 0 ? (
           <ol>
             {matchFeed.map((entry) => (
-              <li key={entry.id}>{formatMatchEvent(entry)}</li>
+              <li
+                key={entry.id}
+                className={
+                  localPlayerName &&
+                  (entry.type === "game_over"
+                    ? entry.winner === localPlayerName
+                    : entry.type !== "enemy_spawned" &&
+                      (entry.type !== "pickup_collected" || entry.collector === "player") &&
+                      entry.name === localPlayerName)
+                    ? "text-green-400"
+                    : undefined
+                }
+              >
+                {formatMatchEvent(entry)}
+              </li>
             ))}
           </ol>
         ) : (
@@ -993,6 +1009,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       connectionNotice={connectionNotice}
       errorNotice={errorNotice}
       matchFeed={matchFeed}
+      localPlayerName={currentPlayer?.name}
     />
   );
 

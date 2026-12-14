@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, type Position } from "./arena";
 import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
-import { MOD_RADIUS } from "./mod";
+import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
 import { EXHAUSTION_SECONDS, MAX_STAMINA, PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
 
 const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
@@ -11,6 +11,7 @@ const NumericModSchema = z.strictObject({
   velocity: z.never().optional(),
   acceleration: z.never().optional(),
   health: z.never().optional(),
+  magnetism: z.never().optional(),
   visible: z.never().optional(),
   allSeeing: z.never().optional(),
   time: z.number().finite().positive().nullable(),
@@ -22,11 +23,13 @@ const numericMods = [
   NumericModSchema.extend({ velocity: z.number().finite() }),
   NumericModSchema.extend({ acceleration: z.number().finite() }),
   NumericModSchema.extend({ health: z.number().finite() }),
+  NumericModSchema.extend({ magnetism: z.number().finite() }),
 ] as const;
 const lockMods = [
   LockModSchema.extend({ velocity: z.null() }),
   LockModSchema.extend({ acceleration: z.null() }),
   LockModSchema.extend({ health: z.null() }),
+  LockModSchema.extend({ magnetism: z.null() }),
 ] as const;
 const visibilityMod = NumericModSchema.extend({
   visible: z.literal(false),
@@ -45,9 +48,11 @@ const ActiveModSchema = z.union([
   numericMods[0].extend(activeFields),
   numericMods[1].extend(activeFields),
   numericMods[2].extend(activeFields),
+  numericMods[3].extend(activeFields),
   lockMods[0].extend(activeFields),
   lockMods[1].extend(activeFields),
   lockMods[2].extend(activeFields),
+  lockMods[3].extend(activeFields),
   visibilityMod.extend(activeFields),
   allSeeingMod.extend(activeFields),
 ]);
@@ -56,8 +61,8 @@ const arenaFields = {
   position: z.object({
     x: z
       .number()
-      .min(ARENA_PLAY_INSET + MOD_RADIUS)
-      .max(ARENA_WIDTH - ARENA_PLAY_INSET - MOD_RADIUS),
+      .min(MOD_SIDE_EDGE)
+      .max(ARENA_WIDTH - MOD_SIDE_EDGE),
     y: z
       .number()
       .min(ARENA_PLAY_INSET + MOD_RADIUS)
@@ -68,9 +73,11 @@ const ArenaModSchema = z.union([
   numericMods[0].extend(arenaFields),
   numericMods[1].extend(arenaFields),
   numericMods[2].extend(arenaFields),
+  numericMods[3].extend(arenaFields),
   lockMods[0].extend(arenaFields),
   lockMods[1].extend(arenaFields),
   lockMods[2].extend(arenaFields),
+  lockMods[3].extend(arenaFields),
   visibilityMod.extend(arenaFields),
   allSeeingMod.extend(arenaFields),
 ]);
@@ -112,6 +119,7 @@ const EnemySchema = z.object({
   name: z.string().trim().min(1),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
+  magnetism: z.number().finite(),
   visible: z.boolean(),
   mods: z.array(ActiveModSchema),
   position: EnemyPositionSchema,
@@ -122,6 +130,7 @@ const PlayerTickSchema = z.object({
   health: z.number().finite().nonnegative(),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
+  magnetism: z.number().finite(),
   visible: z.boolean(),
   mods: z.array(ActiveModSchema),
   respawnVersion: z.number().int().nonnegative(),
@@ -142,16 +151,20 @@ const RoomStateSchema = z.object({
   players: z.array(PlayerTickSchema.extend({ name: PlayerNameSchema, ready: z.boolean() })),
   impacts: SnapshotImpactsSchema,
 });
+const rosterIndex = z.number().int().nonnegative();
+const pickupMovesSchema = z.array(
+  z.tuple([rosterIndex, arenaFields.position.shape.x, arenaFields.position.shape.y]),
+);
 const RoomTickSchema = z.object({
   type: z.literal("room_tick"),
   matchElapsedMs: RoomStateSchema.shape.matchElapsedMs,
   matchTick: RoomStateSchema.shape.matchTick,
   enemies: z.array(EnemySchema),
   players: z.array(PlayerTickSchema),
+  m: pickupMovesSchema.optional(),
   impacts: SnapshotImpactsSchema,
 });
 
-const rosterIndex = z.number().int().nonnegative();
 const RoomDeltaSchema = z.object({
   type: z.literal("d"),
   t: z.number().int().nonnegative(),
@@ -162,6 +175,7 @@ const RoomDeltaSchema = z.object({
   e: z
     .array(z.tuple([rosterIndex, EnemyPositionSchema.shape.x, EnemyPositionSchema.shape.y]))
     .optional(),
+  m: pickupMovesSchema.optional(),
   s: z
     .array(
       z.tuple([
@@ -256,6 +270,8 @@ type RoomDelta = z.infer<typeof RoomDeltaSchema>;
 
 export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState | null {
   if (!base?.started || tick.players.length !== base.players.length) return null;
+  const arenaMods = applyPickupMoves(base.arenaMods, tick.m);
+  if (!arenaMods) return null;
   const players: RoomState["players"] = [];
   for (let index = 0; index < tick.players.length; index++) {
     const player = tick.players[index];
@@ -268,6 +284,7 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
     ...(tick.matchElapsedMs !== undefined && { matchElapsedMs: tick.matchElapsedMs }),
     ...(tick.matchTick !== undefined && { matchTick: tick.matchTick }),
     enemies: tick.enemies,
+    arenaMods,
     players,
     impacts: tick.impacts,
   };
@@ -292,6 +309,7 @@ function entityMoves(
     if (
       entity.id !== old.id ||
       entity.visible !== old.visible ||
+      entity.magnetism !== old.magnetism ||
       ("name" in entity && "name" in old && entity.name !== old.name) ||
       (trackStats &&
         (entity.velocity !== old.velocity || entity.acceleration !== old.acceleration)) ||
@@ -305,6 +323,7 @@ function entityMoves(
           mod.velocity !== previous.velocity ||
           mod.acceleration !== previous.acceleration ||
           mod.health !== previous.health ||
+          mod.magnetism !== previous.magnetism ||
           mod.visible !== previous.visible ||
           mod.allSeeing !== previous.allSeeing ||
           mod.hidden !== previous.hidden
@@ -329,7 +348,8 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
   const p = entityMoves(previous.players, current.players, true);
   // Enemy movement is never predicted on the client; only keyframes carry its stats.
   const e = entityMoves(previous.enemies, current.enemies, false);
-  if (!p || !e) return null;
+  const m = pickupMoves(previous.arenaMods, current.arenaMods);
+  if (!p || !e || !m) return null;
   const s: [number, number, number, number][] = [];
   for (const [index, player] of current.players.entries()) {
     const old = previous.players[index];
@@ -350,8 +370,45 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
     n,
     ...(p.length && { p }),
     ...(e.length && { e }),
+    ...(m.length && { m }),
     ...(s.length && { s }),
   };
+}
+
+/**
+ * Returns changed pickup positions, or null if the pickup roster changed.
+ *
+ * @example
+ * const moves = pickupMoves(previous.arenaMods, current.arenaMods);
+ */
+export function pickupMoves(
+  previous: readonly RoomState["arenaMods"][number][],
+  current: readonly RoomState["arenaMods"][number][],
+): Move[] | null {
+  if (previous.length !== current.length) return null;
+  const moves: Move[] = [];
+  for (const [index, mod] of current.entries()) {
+    const old = previous[index];
+    if (mod.id !== old.id) return null;
+    const x = wireCoordinate(mod.position.x);
+    const y = wireCoordinate(mod.position.y);
+    if (x !== wireCoordinate(old.position.x) || y !== wireCoordinate(old.position.y))
+      moves.push([index, x, y]);
+  }
+  return moves;
+}
+
+function applyPickupMoves(mods: RoomState["arenaMods"], moves: Move[] | undefined) {
+  let next = mods;
+  let previousIndex = -1;
+  for (const [index, x, y] of moves ?? []) {
+    const mod = mods[index];
+    if (!mod || index <= previousIndex) return null;
+    if (next === mods) next = mods.slice();
+    next[index] = { ...mod, position: { x, y } };
+    previousIndex = index;
+  }
+  return next;
 }
 
 function applyMoves<T extends MovingEntity>(entities: T[], moves: Move[] | undefined, dt: number) {
@@ -390,7 +447,8 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
   const dt = (delta.n - base.matchTick) * TICK_SECONDS;
   let players = applyMoves(base.players, delta.p, dt);
   const enemies = applyMoves(base.enemies, delta.e, dt);
-  if (!players || !enemies) return null;
+  const arenaMods = applyPickupMoves(base.arenaMods, delta.m);
+  if (!players || !enemies || !arenaMods) return null;
   let previousIndex = -1;
   for (const [index, stamina, exhaustion, movementSpeed] of delta.s ?? []) {
     const player = players[index];
@@ -405,6 +463,7 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
     matchTick: delta.n,
     players,
     enemies,
+    arenaMods,
     impacts: undefined,
   };
 }

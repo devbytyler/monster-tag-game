@@ -8,6 +8,7 @@ import {
   isStatLocked,
 } from "./character";
 import { ENEMY_RADIUS } from "./enemy";
+import { advanceMagneticPickup } from "./magnetism";
 import {
   createArenaMods,
   MOD_RADIUS,
@@ -22,11 +23,73 @@ import { every } from "./every";
 import { sample } from "./sample";
 
 describe("mods", () => {
+  it("stacks magnetism and restores it on expiration or clearing", () => {
+    const character = {
+      position: { x: 100, y: 100 },
+      velocity: 10,
+      acceleration: 0,
+      magnetism: 0,
+      visible: true,
+      mods: [],
+    };
+    const magnet: Mod = { name: "magnetism", magnetism: 1, time: 10 };
+    const stacked = addCharacterMod(addCharacterMod(character, magnet), magnet);
+    expect(stacked.magnetism).toBe(2);
+    expect(stacked.mods).toEqual([{ ...magnet, magnetism: 2, time: 20, duration: 20, stacks: 2 }]);
+    expect(advanceCharacterMods(stacked, 20).magnetism).toBe(0);
+    expect(clearCharacterMods(stacked).magnetism).toBe(0);
+    expect(character.magnetism).toBe(0);
+  });
+
+  it("pulls closer pickups harder and expands range with magnetism", () => {
+    const source = { position: { x: 100, y: 100 }, magnetism: 1 };
+    const velocity = { x: 0, y: 0 };
+    const step = (x: number, magnetism = 1) =>
+      advanceMagneticPickup({ x, y: 100 }, velocity, [{ ...source, magnetism }], [], 1 / 30);
+    expect(step(190).position.x).toBe(190);
+    expect(step(190, 2).position.x).toBeLessThan(190);
+    expect(Math.abs(step(130).velocity.x)).toBeGreaterThan(Math.abs(step(170).velocity.x));
+    const first = step(170);
+    const second = advanceMagneticPickup(first.position, first.velocity, [source], [], 1 / 30);
+    expect(Math.abs(second.velocity.x)).toBeGreaterThan(Math.abs(first.velocity.x));
+    expect(step(170, 2).velocity.x).toBeLessThan(step(170).velocity.x);
+  });
+
+  it("draws a pickup gently with one magnet before accelerating it closer", () => {
+    const source = { position: { x: 100, y: 100 }, magnetism: 1 };
+    let motion = { position: { x: 150, y: 100 }, velocity: { x: 0, y: 0 } };
+    for (let tick = 0; tick < 15; tick++) {
+      motion = advanceMagneticPickup(motion.position, motion.velocity, [source], [], 1 / 30);
+    }
+    expect(150 - motion.position.x).toBeGreaterThan(7);
+    expect(150 - motion.position.x).toBeLessThan(9);
+  });
+
+  it("combines opposing magnets, keeps pickups within walls, and detects swept collection", () => {
+    const sources = [
+      { position: { x: 100, y: 100 }, magnetism: 2 },
+      { position: { x: 200, y: 100 }, magnetism: 2 },
+    ];
+    const still = advanceMagneticPickup({ x: 150, y: 100 }, { x: 0, y: 0 }, sources, [], 0.1);
+    expect(still.position.x).toBe(150);
+    const moving = advanceMagneticPickup(
+      { x: 200, y: 100 },
+      { x: 0, y: 0 },
+      [{ ...sources[0], magnetism: 5 }],
+      [{ position: sources[0].position, radius: PLAYER_RADIUS }],
+      1,
+    );
+    expect(moving.position.x).toBeCloseTo(100 + PLAYER_RADIUS + MOD_RADIUS - 5);
+    const wall = advanceMagneticPickup({ x: 32, y: 100 }, { x: -180, y: 0 }, [], [], 1);
+    expect(wall.position.x).toBeGreaterThanOrEqual(17);
+  });
+
   it("stacks and expires All-Seeing without changing other character stats", () => {
     const character = {
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
+      magnetism: 0,
       visible: false,
       mods: [],
     };
@@ -50,6 +113,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
+      magnetism: 0,
       visible: true,
       mods: [],
     };
@@ -183,6 +247,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 8,
       acceleration: 0,
+      magnetism: 0,
       mods: [],
     };
     const player = { ...enemy, health: 1 };
@@ -205,6 +270,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
+      magnetism: 0,
       mods: [],
     };
     const boosted = addCharacterMod(player, {
@@ -227,6 +293,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
+      magnetism: 0,
       mods: [],
     };
     const boosted = addCharacterMod(
@@ -242,6 +309,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 100,
       acceleration: 10,
+      magnetism: 0,
       mods: [],
     };
     const boosted = addCharacterMod(enemy, {
@@ -260,6 +328,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 100,
       acceleration: 0,
+      magnetism: 0,
       health: 1,
       mods: [],
     };
@@ -297,6 +366,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 30,
       acceleration: 0,
+      magnetism: 0,
       mods: [],
     };
     const haste: Mod = { name: "haste", velocity: 50, time: 3 };
@@ -325,6 +395,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 30,
       acceleration: 10,
+      magnetism: 0,
       mods: [],
     };
     const snare: Mod = { name: "snare", velocity: -50, time: 10 };
@@ -347,6 +418,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
+      magnetism: 0,
       health: 1,
       mods: [],
     };
@@ -372,6 +444,7 @@ describe("mods", () => {
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 10,
+      magnetism: 0,
       mods: [],
     };
     const locked = addCharacterMod(character, {

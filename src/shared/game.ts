@@ -4,6 +4,8 @@ import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { every, type Every } from "./every";
 import { ish, sampleIsh, type Ish } from "./ish";
+import { advanceMagneticPickup } from "./magnetism";
+import type { Character } from "./character";
 import {
   createArenaMods,
   prepareModDefinitions,
@@ -30,6 +32,7 @@ export interface GameState {
   health: ReadonlyMap<string, number>;
   enemies: readonly Enemy[];
   arenaMods: readonly ArenaMod[];
+  pickupVelocities: ReadonlyMap<string, Position>;
   enemySchedules: readonly EnemySchedule[];
   nextEnemyId: number;
   modSchedules: readonly ModSchedule[];
@@ -108,13 +111,14 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   ],
   mods: [
     every(
-      ish(1),
+      ish(7),
       sample([
         { name: "shield", health: null, time: 10 },
         { name: "haste", velocity: 50, time: 10 },
         { name: "snare", velocity: -50, time: 10 },
         { name: "invisibility", visible: false, time: 10 },
         { name: "all-seeing", allSeeing: true, time: 10 },
+        { name: "magnetism", magnetism: 1, time: 10 },
       ]),
     ),
     every(ish(30), sample([{ name: "life", health: 1, time: null }])),
@@ -171,6 +175,7 @@ function spawnEnemy(
     name: name.trim(),
     velocity,
     acceleration,
+    magnetism: 0,
     visible: true,
     position,
     mods: [],
@@ -245,6 +250,7 @@ export function createGame(
       position,
       velocity: player.velocity,
       acceleration: player.acceleration ?? PLAYER_ACCELERATION,
+      magnetism: 0,
       visible: true,
       mods: [],
       respawnVersion: 0,
@@ -257,6 +263,7 @@ export function createGame(
     health,
     ...initialEnemies(config.enemies, occupied, random),
     ...initialMods(config.mods, random),
+    pickupVelocities: new Map(),
     curse: { cursedPlayerId, immunity: new Map() },
     multiplayer: players.length > 1,
   };
@@ -286,6 +293,7 @@ export function restoreGame(
         position: clampPlayerPosition(player.position),
         velocity: player.velocity,
         acceleration: player.acceleration ?? PLAYER_ACCELERATION,
+        magnetism: 0,
         visible: true,
         mods: [],
         respawnVersion: 0,
@@ -304,6 +312,7 @@ export function restoreGame(
     health,
     ...initialEnemies(config.enemies, occupied, random),
     ...initialMods(config.mods, random),
+    pickupVelocities: new Map(),
     curse: {
       cursedPlayerId:
         survivors.find((player) => player.isCursed)?.id ??
@@ -359,6 +368,7 @@ type AdvanceContext = {
   health: Map<string, number>;
   enemies: readonly Enemy[];
   arenaMods: ArenaMod[] | undefined;
+  pickupVelocities: ReadonlyMap<string, Position>;
   enemySchedules: readonly EnemySchedule[];
   nextEnemyId: number;
   modSchedules: readonly ModSchedule[];
@@ -553,15 +563,16 @@ function collectEnemyMod(context: AdvanceContext, enemyIndex: number, mod: Arena
 }
 
 function collectArenaMods(context: AdvanceContext) {
-  const { state } = context;
-  for (let index = 0; index < state.arenaMods.length; index++) {
-    const mod = state.arenaMods[index];
+  const mods = context.arenaMods ?? context.state.arenaMods;
+  let retained: ArenaMod[] | undefined;
+  for (let index = 0; index < mods.length; index++) {
+    const mod = mods[index];
     const { collector, enemyIndex } = findModCollector(context, mod);
     if (!collector && enemyIndex === -1) {
-      context.arenaMods?.push(mod);
+      retained?.push(mod);
       continue;
     }
-    context.arenaMods ??= state.arenaMods.slice(0, index);
+    retained ??= mods.slice(0, index);
     const { id: _id, position: _position, hidden: _hidden, ...effect } = mod;
     if (collector) {
       const [id, player] = collector;
@@ -571,6 +582,63 @@ function collectArenaMods(context: AdvanceContext) {
     }
     context.changed = true;
   }
+  if (retained) context.arenaMods = retained;
+}
+
+function averageMagnetism(previous: Character | undefined, current: Character, dt: number): number {
+  let result = current.magnetism;
+  if (previous) {
+    for (const mod of previous.mods) {
+      if (typeof mod.magnetism === "number" && mod.time <= dt) {
+        result += mod.magnetism * (mod.time / dt);
+      }
+    }
+  }
+  return Math.max(0, result);
+}
+
+function moveArenaMods(context: AdvanceContext) {
+  const { state, dt } = context;
+  if (dt === 0) return;
+  const players = [...context.activePlayers].map(([id, player]) => ({
+    character: player,
+    previous:
+      state.activePlayers.get(id)?.respawnVersion === player.respawnVersion
+        ? state.activePlayers.get(id)
+        : undefined,
+    radius: PLAYER_RADIUS,
+  }));
+  const enemies = context.enemies.map((enemy) => ({
+    character: enemy,
+    previous: state.enemies.find((old) => old.id === enemy.id),
+    radius: ENEMY_RADIUS,
+  }));
+  const characters = [...players, ...enemies];
+  const sources = characters.map(({ character, previous }) => {
+    const magnetism = Math.max(0, character.magnetism, previous?.magnetism ?? 0);
+    return {
+      position: character.position,
+      magnetism,
+      fraction: magnetism > 0 ? averageMagnetism(previous, character, dt) / magnetism : 0,
+    };
+  });
+  if (!sources.some((source) => source.magnetism > 0) && !state.pickupVelocities.size) return;
+  const collectors = characters.map(({ character, radius }) => ({
+    position: character.position,
+    radius,
+  }));
+  const velocities = new Map<string, Position>();
+  const mods = context.arenaMods ?? state.arenaMods;
+  const moved = mods.map((mod) => {
+    const velocity = state.pickupVelocities.get(mod.id) ?? { x: 0, y: 0 };
+    const next = advanceMagneticPickup(mod.position, velocity, sources, collectors, dt);
+    if (Math.hypot(next.velocity.x, next.velocity.y) > 0.001) velocities.set(mod.id, next.velocity);
+    if (next.position.x === mod.position.x && next.position.y === mod.position.y) return mod;
+    context.changed = true;
+    return { ...mod, position: next.position };
+  });
+  context.pickupVelocities = velocities;
+  if (context.changed && moved.some((mod, index) => mod !== mods[index])) context.arenaMods = moved;
 }
 
 function updateCurse(context: AdvanceContext) {
@@ -700,6 +768,7 @@ export function advanceGame(
     health: new Map(state.health),
     enemies: state.enemies,
     arenaMods: undefined,
+    pickupVelocities: state.pickupVelocities,
     enemySchedules: state.enemySchedules,
     nextEnemyId: state.nextEnemyId,
     modSchedules: state.modSchedules,
@@ -714,9 +783,17 @@ export function advanceGame(
   advancePlayers(context);
   processEnemyHits(context, advanceEnemyMovement(context));
   collectArenaMods(context);
+  moveArenaMods(context);
+  collectArenaMods(context);
   updateCurse(context);
   advanceEnemySchedules(context);
   advanceModSchedules(context);
+  const arenaMods = context.arenaMods ?? state.arenaMods;
+  let pickupVelocities = context.pickupVelocities;
+  if (pickupVelocities.size && context.arenaMods) {
+    const remaining = new Set(arenaMods.map((mod) => mod.id));
+    pickupVelocities = new Map([...pickupVelocities].filter(([id]) => remaining.has(id)));
+  }
   return {
     state: {
       ...state,
@@ -727,7 +804,8 @@ export function advanceGame(
       nextEnemyId: context.nextEnemyId,
       modSchedules: context.modSchedules,
       nextModId: context.nextModId,
-      arenaMods: context.arenaMods ?? state.arenaMods,
+      arenaMods,
+      pickupVelocities,
       curse: context.curse,
     },
     changed: context.changed,

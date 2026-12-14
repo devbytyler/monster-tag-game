@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
+import { prepareModDefinitions } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
 import { choiceOptions } from "../shared/sample";
 import { createArenaRenderer } from "./arenaRenderer";
@@ -29,6 +30,7 @@ describe("active mod display", () => {
           { name: "focus", acceleration: 0.5, time: 1, duration: 10, stacks: 1 },
           { name: "invisibility", visible: false, time: 5, duration: 10, stacks: 1 },
           { name: "all-seeing", allSeeing: true, time: 5, duration: 10, stacks: 1 },
+          { name: "magnetism", magnetism: 2, time: 5, duration: 10, stacks: 2 },
         ],
         onTimerRef: () => {},
       }),
@@ -41,6 +43,8 @@ describe("active mod display", () => {
     expect(markup).toContain("Invisible");
     expect(markup).toContain("Reveals hidden pickups and invisible players");
     expect(markup).toContain(getModAppearance("all-seeing").sprite);
+    expect(markup).toContain("Magnetism +2");
+    expect(markup).toContain(getModAppearance("magnetism").sprite);
     expect(markup).toContain("17 seconds remaining");
     expect(markup).toContain('stroke-dashoffset="0.5"');
     expect(markup).not.toContain(">Speed ");
@@ -114,6 +118,7 @@ vi.mock("pixi.js", () => {
     width = 8;
     height = 4;
     anchor = { y: 0 };
+    style: { fill: number | string } = { fill: 0xffffff };
   }
   class Sprite extends Container {
     constructor(public options: { texture: unknown; tint?: string }) {
@@ -219,6 +224,26 @@ describe("player trails", () => {
     expect(stage.children[3].children).toHaveLength(1);
     arena.destroy();
   });
+  it("colors only the local player's name green", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    const player = {
+      id: "local",
+      name: "Local",
+      position: { x: 50, y: 50 },
+      velocity: 100,
+      respawnVersion: 0,
+      isLocal: true,
+      isCursed: false,
+      shielded: false,
+      visible: true,
+    };
+    arena.draw(0, [player, { ...player, id: "other", name: "Other", isLocal: false }], [], [], []);
+    const markers = mocks.render.mock.lastCall?.[0].children[2].children;
+    expect(markers[0].children.at(-1).style.fill).toBe(0x4ade80);
+    expect(markers[1].children.at(-1).style.fill).toBe(0xffffff);
+    arena.destroy();
+  });
   it("draws behind moving players and clears for respawns and reduced motion", async () => {
     const preference = { matches: false };
     vi.stubGlobal("window", { matchMedia: () => preference });
@@ -299,7 +324,7 @@ describe("arena background", () => {
 
   it("keeps the arena usable if the background cannot load", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    for (let index = 0; index < 9; index++) {
+    for (let index = 0; index < 10; index++) {
       mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
     }
     mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
@@ -332,7 +357,7 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(20);
+    expect(mocks.initSource).toHaveBeenCalledTimes(21);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -359,11 +384,29 @@ describe("enemy skins", () => {
 });
 
 describe("potion pickups", () => {
+  it("renders magnetism artwork for current and already-spawned pickups", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const definition = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all.find(
+      (mod) => mod.name === "magnetism",
+    );
+    if (!definition) throw new Error("Missing magnetism pickup definition");
+    const arena = await createArenaRenderer();
+    const pickup = { ...definition, id: "pickup", position: { x: 100, y: 100 } };
+    const icon = () => mocks.render.mock.lastCall?.[0].children[1].children[0].children[0].options;
+    arena.draw(0, [], [], [pickup], []);
+    expect(icon().texture.source.url).toContain("magnet.webp");
+    arena.draw(1, [], [], [{ ...pickup, name: "magnet" }], []);
+    expect(icon().texture.source.url).toContain("magnet.webp");
+    arena.draw(2, [], [], [{ ...pickup, name: "magnet", hidden: true }], []);
+    expect(icon().texture.source.url).toContain("mystery-box.webp");
+    arena.destroy();
+  });
+
   it("warms pickup artwork and uses sprites or tinted potions by mod name", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.loadTexture).toHaveBeenCalledTimes(10);
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(11);
     const mods = ["haste", "snare", "life", "shield", "other"].map((name) => ({
       id: name,
       name,
@@ -394,6 +437,7 @@ describe("potion pickups", () => {
           position: { x: 10, y: 10 },
         },
         { ...mods[0], id: "visible-haste", hidden: false },
+        { id: "magnet", name: "magnetism", magnetism: 1, time: 10, position: { x: 10, y: 10 } },
       ],
       [],
     );
@@ -434,6 +478,9 @@ describe("potion pickups", () => {
     }
     expect(markers[8].children[0].options.texture.source.url).toBe(
       getModAppearance("haste").sprite,
+    );
+    expect(markers[9].children[0].options.texture.source.url).toBe(
+      getModAppearance("magnetism").sprite,
     );
     arena.destroy();
   });
@@ -513,7 +560,7 @@ describe("potion pickups", () => {
 
   it("uses a generic fallback when mystery box artwork cannot load", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    for (let index = 0; index < 8; index++) {
+    for (let index = 0; index < 9; index++) {
       mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
     }
     mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));

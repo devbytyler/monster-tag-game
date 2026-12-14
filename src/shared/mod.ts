@@ -1,6 +1,7 @@
 import {
   ARENA_HEIGHT,
   ARENA_PLAY_INSET,
+  ARENA_SIDE_WALL,
   ARENA_WIDTH,
   circlesCollide,
   type Position,
@@ -10,12 +11,14 @@ import { every, type Every } from "./every";
 import { choiceOptions, resolveChoice, type Choice } from "./sample";
 
 export const MOD_RADIUS = 9;
+export const MOD_SIDE_EDGE = ARENA_SIDE_WALL + MOD_RADIUS;
 const MOD_EDGE = ARENA_PLAY_INSET + MOD_RADIUS;
 
 const NUMERIC_MOD_STATS = [
   "velocity",
   "acceleration",
   "health",
+  "magnetism",
 ] as const satisfies readonly (keyof CharacterStats)[];
 const MOD_STATS = [...NUMERIC_MOD_STATS, "visible", "allSeeing"] as const;
 const MOD_PROPERTIES = new Set<string>(["name", "time", "hidden", ...MOD_STATS]);

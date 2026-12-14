@@ -11,6 +11,7 @@ describe("enemies", () => {
     name: "golem",
     velocity: 100,
     acceleration: 0,
+    magnetism: 0,
     position: { x: 100, y: 100 },
     mods: [],
   };

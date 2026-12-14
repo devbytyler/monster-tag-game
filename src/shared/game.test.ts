@@ -36,6 +36,7 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
           position: { x, y },
           velocity: 10,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
           respawnVersion: 0,
           stamina: 100,
@@ -51,6 +52,7 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
         position: { x: 300, y: 300 },
         velocity: 0,
         acceleration: 0,
+        magnetism: 0,
         mods: [],
       },
     ],
@@ -59,6 +61,98 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it.each(["player", "enemy"] as const)(
+    "lets a %s collect magnetism and draw in another pickup",
+    (collector) => {
+      expect(prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all).toContainEqual({
+        name: "magnetism",
+        magnetism: 1,
+        time: 10,
+      });
+      const base = playersAt([
+        ["one", 100, 100],
+        ["two", 400, 100],
+      ]);
+      const position = collector === "player" ? { x: 100, y: 100 } : base.enemies[0].position;
+      const state = {
+        ...base,
+        arenaMods: [
+          { id: "magnet", name: "magnetism", magnetism: 1, time: 10, position },
+          {
+            id: "haste",
+            name: "haste",
+            velocity: 50,
+            time: 10,
+            hidden: true,
+            position: { x: position.x + 50, y: position.y },
+          },
+        ],
+      };
+      let next = advanceGame(state, new Map(), TICK_SECONDS, random).state;
+      expect(next.arenaMods).toHaveLength(1);
+      expect(next.arenaMods[0].position.x).toBeLessThan(position.x + 50);
+      expect(
+        collector === "player"
+          ? next.activePlayers.get("one")?.magnetism
+          : next.enemies[0].magnetism,
+      ).toBe(1);
+      expect(state.arenaMods[1].position.x).toBe(position.x + 50);
+      for (let tick = 0; tick < 300 && next.arenaMods.length; tick++) {
+        next = advanceGame(next, new Map(), TICK_SECONDS, random).state;
+      }
+      expect(next.arenaMods).toEqual([]);
+      expect(next.pickupVelocities.size).toBe(0);
+      const character = collector === "player" ? next.activePlayers.get("one") : next.enemies[0];
+      expect(character?.mods.some((mod) => mod.name === "haste")).toBe(true);
+    },
+  );
+
+  it("only attracts while magnetism is active and does not teleport pickups after fast movement", () => {
+    const base = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 100],
+    ]);
+    const player = base.activePlayers.get("one")!;
+    const boosted = addCharacterMod(player, { name: "magnetism", magnetism: 1, time: 0.05 });
+    const state = {
+      ...base,
+      activePlayers: new Map(base.activePlayers).set("one", boosted),
+      arenaMods: [
+        { id: "life", name: "life", health: 1, time: null, position: { x: 175, y: 100 } },
+      ],
+    };
+    const expired = advanceGame(state, new Map(), 0.1, random).state;
+    expect(expired.activePlayers.get("one")?.magnetism).toBe(0);
+    expect(expired.arenaMods[0].position.x).toBeLessThan(175);
+    const fast = {
+      ...state,
+      activePlayers: new Map(state.activePlayers).set("one", { ...boosted, velocity: 500 }),
+    };
+    const escaped = advanceGame(fast, new Map([["one", { x: -1, y: 0 }]]), 0.2, random).state;
+    expect(escaped.arenaMods[0].position.x).toBe(175);
+  });
+
+  it("pulls pickups close enough to collect at the side wall", () => {
+    const base = playersAt([
+      ["one", PLAYER_SIDE_EDGE, 100],
+      ["two", 400, 100],
+    ]);
+    const player = base.activePlayers.get("one")!;
+    let state: GameState = {
+      ...base,
+      activePlayers: new Map(base.activePlayers).set(
+        "one",
+        addCharacterMod(player, { name: "magnetism", magnetism: 1, time: 10 }),
+      ),
+      arenaMods: [{ id: "life", name: "life", health: 1, time: null, position: { x: 65, y: 100 } }],
+    };
+    for (let tick = 0; tick < 300 && state.arenaMods.length; tick++) {
+      state = advanceGame(state, new Map(), TICK_SECONDS, random).state;
+    }
+    expect(state.arenaMods).toHaveLength(0);
+    expect(state.health.get("one")).toBe(2);
+  });
+
   it("keeps random and fallback spawns inside the walls", () => {
     const edge = ARENA_PLAY_INSET + PLAYER_RADIUS;
     expect(trySafeSpawn(PLAYER_RADIUS, [], () => 0)).toEqual({ x: edge, y: edge });
@@ -501,6 +595,7 @@ describe("game simulation", () => {
         position: { x: 8 + (i % 32) * 20, y: 8 + Math.floor(i / 32) * 20 },
         velocity: 0,
         acceleration: 0,
+        magnetism: 0,
         mods: [],
       })).filter(({ position }) => Math.hypot(position.x - 320, position.y - 200) > 20),
     };
@@ -928,6 +1023,7 @@ describe("game simulation", () => {
           position: { x: 100, y: 100 },
           velocity: 8,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -975,6 +1071,7 @@ describe("game simulation", () => {
           position: { x: 118, y: 100 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
         {
@@ -984,6 +1081,7 @@ describe("game simulation", () => {
           position: { x: 118, y: 100 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1077,6 +1175,7 @@ describe("game simulation", () => {
           position: { x: 300, y: 100 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1100,6 +1199,7 @@ describe("game simulation", () => {
             position: survivor.position,
             velocity: 0,
             acceleration: 0,
+            magnetism: 0,
             mods: [],
           },
         ],
@@ -1333,6 +1433,7 @@ describe("game simulation", () => {
           position: { x: 100, y: 100 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1399,6 +1500,7 @@ describe("game simulation", () => {
           position: { x: 300, y: 300 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1489,6 +1591,7 @@ describe("game simulation", () => {
           position: { x: 140, y: 100 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1671,6 +1774,7 @@ describe("game simulation", () => {
           position: { x: 123, y: 100 },
           velocity: 2,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1720,6 +1824,7 @@ describe("game simulation", () => {
           position: { x: 100, y: 100 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1755,6 +1860,7 @@ describe("game simulation", () => {
           position: { x: 30, y: 30 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],
@@ -1788,6 +1894,7 @@ describe("game simulation", () => {
           position: { x: 100, y: 100 },
           velocity: 0,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
         },
       ],

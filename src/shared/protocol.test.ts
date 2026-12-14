@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
 import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
-import { MOD_RADIUS } from "./mod";
+import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
 import { PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
 import {
   applyRoomTick,
@@ -52,11 +52,66 @@ describe("protocol schemas", () => {
     expect(
       ServerMessageSchema.safeParse({
         ...state,
-        arenaMods: [
-          { ...state.arenaMods[0], position: { x: ARENA_PLAY_INSET + MOD_RADIUS - 0.1, y: 100 } },
-        ],
+        arenaMods: [{ ...state.arenaMods[0], position: { x: MOD_SIDE_EDGE - 0.1, y: 100 } }],
       }).success,
     ).toBe(false);
+  });
+
+  it("sends and applies sparse pickup movement for compact and delta snapshots", () => {
+    const base: RoomState = {
+      type: "room_state",
+      started: true,
+      connections: 0,
+      matchTick: 1,
+      matchElapsedMs: 33,
+      players: [],
+      enemies: [],
+      arenaMods: [
+        {
+          id: "box",
+          name: "magnetism",
+          magnetism: 1,
+          time: 10,
+          hidden: true,
+          position: { x: 50, y: 50 },
+        },
+      ],
+    };
+    expect(ServerMessageSchema.parse(base)).toEqual(base);
+    const next = {
+      ...base,
+      matchTick: 2,
+      matchElapsedMs: 66,
+      arenaMods: [{ ...base.arenaMods[0], position: { x: 49.54, y: 50 } }],
+    };
+    const delta = createRoomDelta(base, next);
+    expect(delta).toMatchObject({ m: [[0, 49.5, 50]] });
+    if (!delta) throw new Error("Missing pickup delta");
+    const parsed = ServerMessageSchema.parse(delta);
+    if (parsed.type !== "d") throw new Error("Expected pickup delta");
+    expect(applyRoomDelta(base, parsed)?.arenaMods[0].position).toEqual({ x: 49.5, y: 50 });
+    const tick = ServerMessageSchema.parse({
+      type: "room_tick",
+      players: [],
+      enemies: [],
+      m: [[0, 49.5, 50]],
+    });
+    if (tick.type !== "room_tick") throw new Error("Expected pickup tick");
+    expect(applyRoomTick(base, tick)?.arenaMods[0].position).toEqual({ x: 49.5, y: 50 });
+    expect(applyRoomTick(base, { ...tick, m: [[1, 50, 50]] })).toBeNull();
+    expect(
+      applyRoomDelta(base, {
+        ...delta,
+        m: [
+          [0, 50, 50],
+          [0, 51, 50],
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      ServerMessageSchema.safeParse({ ...delta, m: [[0, MOD_SIDE_EDGE - 1, 50]] }).success,
+    ).toBe(false);
+    expect(createRoomDelta(base, { ...next, arenaMods: [] })).toBeNull();
   });
 
   it("parses valid client ping message", () => {
@@ -82,6 +137,7 @@ describe("protocol schemas", () => {
       health: 1,
       velocity: 150,
       acceleration: 0,
+      magnetism: 0,
       mods: [],
       respawnVersion: 0,
       stamina: 100,
@@ -187,6 +243,7 @@ describe("protocol schemas", () => {
       health: 1,
       velocity: 150,
       acceleration: 0,
+      magnetism: 0,
       mods: [{ name: "shield", health: null, time: 5, duration: 5, stacks: 1 }],
       respawnVersion: 0,
       stamina: 100,
@@ -200,6 +257,7 @@ describe("protocol schemas", () => {
       name: "golem",
       velocity: 50,
       acceleration: 5,
+      magnetism: 0,
       mods: [],
       position: { x: 320, y: 200 },
     };
@@ -382,6 +440,7 @@ describe("protocol schemas", () => {
           health: 1,
           velocity: 150,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
           respawnVersion: 0,
           stamina: 100,
@@ -398,6 +457,7 @@ describe("protocol schemas", () => {
           health: 1,
           velocity: 150,
           acceleration: 0,
+          magnetism: 0,
           mods: [],
           respawnVersion: 0,
           stamina: 100,
@@ -427,6 +487,7 @@ describe("protocol schemas", () => {
             health: 1,
             velocity: 150,
             acceleration: 0,
+            magnetism: 0,
             mods: [],
             respawnVersion: 0,
             stamina: 100,
@@ -451,6 +512,7 @@ describe("protocol schemas", () => {
             health: 1,
             velocity: 150,
             acceleration: 0,
+            magnetism: 0,
             mods: [],
             respawnVersion: 0,
             stamina: 100,
@@ -473,6 +535,7 @@ describe("protocol schemas", () => {
       health: 1,
       velocity: 0,
       acceleration: 0,
+      magnetism: 0,
       mods: [],
       respawnVersion: 0,
       stamina: 100,
@@ -486,6 +549,7 @@ describe("protocol schemas", () => {
       name: "golem",
       velocity: 80,
       acceleration: 10,
+      magnetism: 0,
       position: { x: 100, y: 100 },
       mods: [],
     };
@@ -538,6 +602,7 @@ describe("protocol schemas", () => {
       health: 1,
       velocity: 150,
       acceleration: 0,
+      magnetism: 0,
       mods: [],
       respawnVersion: 0,
       stamina: 100,
@@ -587,6 +652,7 @@ describe("protocol schemas", () => {
       name: "golem",
       velocity: 100,
       acceleration: 10,
+      magnetism: 0,
       position,
       mods: [{ ...mod, duration: 10, stacks: 1 }],
     };
@@ -606,6 +672,7 @@ describe("protocol schemas", () => {
           health: 1,
           velocity: 200,
           acceleration: 0,
+          magnetism: 0,
           position: { x: 50, y: 50 },
           mods: [{ ...mod, duration: 10, stacks: 1 }],
           respawnVersion: 0,

@@ -28,7 +28,7 @@ const SHIELD_RADIUS = 13;
 const SOLDIER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible players and mystery box contents. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, and hidden pickups are mystery boxes.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible players and mystery box contents. Without player sprites, your player is red and other players are blue. The cursed player glows amber, and shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -453,6 +453,7 @@ export async function createArenaRenderer() {
           if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
           const { label } = view;
           if (label.text !== player.name) label.text = player.name;
+          label.style.fill = player.isLocal ? 0x4ade80 : 0xffffff;
           const { x, y } = player.position;
           const halfWidth = label.width / 2;
           const labelOffset = view.preview ? SOLDIER_LABEL_OFFSET : MARKER_RADIUS + 2;

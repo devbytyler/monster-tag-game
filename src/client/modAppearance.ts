@@ -4,6 +4,7 @@ import hasteUrl from "./assets/haste.webp";
 import snareUrl from "./assets/snare.webp";
 import invisibilityUrl from "./assets/invisibility.webp";
 import allSeeingUrl from "./assets/all-seeing.webp";
+import magnetUrl from "./assets/magnet.webp";
 import hiddenUrl from "./assets/mystery-box.webp";
 
 export const modSprites = {
@@ -13,6 +14,7 @@ export const modSprites = {
   snare: snareUrl,
   invisibility: invisibilityUrl,
   allSeeing: allSeeingUrl,
+  magnet: magnetUrl,
   hidden: hiddenUrl,
 };
 
@@ -36,6 +38,7 @@ const modAppearances = new Map<string, ModAppearance>([
     "all-seeing",
     { color: "#bc82eb", textColor: "#1d1030", symbol: "A", sprite: modSprites.allSeeing },
   ],
+  ["magnetism", { color: "#ef4444", textColor: "#450a0a", symbol: "M", sprite: modSprites.magnet }],
 ]);
 const unknownModAppearance = {
   color: "#a1a1aa",
@@ -46,5 +49,5 @@ const hiddenModAppearance = { ...unknownModAppearance, sprite: modSprites.hidden
 
 export function getModAppearance(name: string, hidden = false): ModAppearance {
   if (hidden) return hiddenModAppearance;
-  return modAppearances.get(name) ?? unknownModAppearance;
+  return modAppearances.get(name === "magnet" ? "magnetism" : name) ?? unknownModAppearance;
 }

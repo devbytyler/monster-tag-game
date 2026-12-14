@@ -132,6 +132,7 @@ function arrangeHastePickup(collector: "player" | "enemy") {
               position: { x: x - 100, y },
               velocity: 50,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
             },
@@ -292,6 +293,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -324,6 +326,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -340,6 +343,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -385,6 +389,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -401,6 +406,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -437,6 +443,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -453,6 +460,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -519,6 +527,7 @@ describe("worker", () => {
           name: "golem",
           velocity: 45,
           acceleration: 2.25,
+          magnetism: 0,
           visible: true,
           position: { x: expect.any(Number), y: expect.any(Number) },
           mods: [],
@@ -532,6 +541,7 @@ describe("worker", () => {
             health: 1,
             velocity: PLAYER_SPEED,
             acceleration: 0,
+            magnetism: 0,
             visible: true,
             mods: [],
             respawnVersion: 0,
@@ -548,6 +558,7 @@ describe("worker", () => {
             health: 1,
             velocity: PLAYER_SPEED,
             acceleration: 0,
+            magnetism: 0,
             visible: true,
             mods: [],
             respawnVersion: 0,
@@ -622,6 +633,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -664,6 +676,7 @@ describe("worker", () => {
               health: 1,
               velocity: PLAYER_SPEED,
               acceleration: 0,
+              magnetism: 0,
               visible: true,
               mods: [],
               respawnVersion: 0,
@@ -812,6 +825,70 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenCalledTimes(broadcasts);
       room.onClose(player);
     });
+
+    it.each(["2", "3"])(
+      "sends moving pickups to snapshot=%s clients without full broadcasts",
+      (version) => {
+        vi.useFakeTimers();
+        const createGame = gameSimulation.createGame;
+        vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) => {
+          const game = createGame(players, rng, { enemies: [], mods: [] });
+          const player = game.activePlayers.get(players[0].id);
+          if (!player) throw new Error("Missing player");
+          return {
+            ...game,
+            activePlayers: new Map([
+              [
+                players[0].id,
+                addCharacterMod(player, { name: "magnetism", magnetism: 1, time: 10 }),
+              ],
+            ]),
+            arenaMods: [
+              {
+                id: "pickup",
+                name: "haste",
+                velocity: 50,
+                time: 10,
+                position: { x: player.position.x + 50, y: player.position.y },
+              },
+            ],
+          };
+        });
+        vi.spyOn(Math, "random").mockReturnValue(0.5);
+        const room = new GameRoom({} as DurableObjectState, {} as Env);
+        const player = makeConnection("one");
+        vi.spyOn(room, "getConnections").mockReturnValue([player]);
+        const broadcast = vi.spyOn(room, "broadcast");
+        room.onConnect(player, {
+          request: new Request(`https://example.test/room?snapshot=${version}`),
+        });
+        room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+        room.onMessage(player, JSON.stringify({ type: "start" }));
+        const opening = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+        if (opening.type !== "room_state") throw new Error("Missing opening state");
+        room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
+        broadcast.mockClear();
+        vi.mocked(player.send).mockClear();
+        vi.advanceTimersByTime(200);
+        let updated: typeof opening = { ...opening, matchElapsedMs: 0, matchTick: 0 };
+        let movementFrames = 0;
+        for (const [raw] of vi.mocked(player.send).mock.calls) {
+          const message = ServerMessageSchema.parse(JSON.parse(String(raw)));
+          if (message.type !== "room_tick" && message.type !== "d") continue;
+          if (message.m?.length) movementFrames++;
+          const next =
+            message.type === "d"
+              ? applyRoomDelta(updated, message)
+              : applyRoomTick(updated, message);
+          if (!next) throw new Error("Could not apply pickup movement");
+          updated = next;
+        }
+        expect(movementFrames).toBeGreaterThan(0);
+        expect(updated.arenaMods[0].position.x).toBeLessThan(opening.arenaMods[0].position.x);
+        expect(broadcast).not.toHaveBeenCalled();
+        room.onClose(player);
+      },
+    );
 
     it("sends stamina-only sparse deltas while recovering in place", () => {
       vi.useFakeTimers();

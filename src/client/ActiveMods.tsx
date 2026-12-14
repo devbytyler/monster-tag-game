@@ -7,7 +7,14 @@ function effectLabel(mod: ActiveMod): string {
   if (stat === "visible") return "Invisible";
   if (stat === "allSeeing") return "Reveals hidden pickups and invisible players";
   const amount = mod[stat];
-  const label = stat === "velocity" ? "Speed" : stat === "acceleration" ? "Acceleration" : "Health";
+  const label =
+    stat === "velocity"
+      ? "Speed"
+      : stat === "acceleration"
+        ? "Acceleration"
+        : stat === "magnetism"
+          ? "Magnetism"
+          : "Health";
   if (amount === null) return stat === "health" ? "Health protected" : `${label} locked`;
   if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
   return `${label} ${amount > 0 ? "+" : ""}${amount}${stat === "acceleration" ? "%" : ""}`;

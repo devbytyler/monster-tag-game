@@ -4,6 +4,7 @@ import { modStat, type ActiveMod, type Mod, type NumericModStat } from "./mod";
 export interface CharacterStats {
   velocity: number;
   acceleration: number;
+  magnetism: number;
   health?: number;
   visible: boolean;
 }
@@ -34,7 +35,12 @@ function addToStat<T extends Character>(character: T, stat: NumericModStat, amou
  */
 export function clearCharacterMods<T extends Character>(character: T): T {
   if (character.mods.length === 0) return character;
-  const amounts: Record<NumericModStat, number> = { velocity: 0, acceleration: 0, health: 0 };
+  const amounts: Record<NumericModStat, number> = {
+    velocity: 0,
+    acceleration: 0,
+    health: 0,
+    magnetism: 0,
+  };
   for (const mod of character.mods) {
     const stat = modStat(mod);
     if (stat === "visible" || stat === "allSeeing") continue;
@@ -43,7 +49,7 @@ export function clearCharacterMods<T extends Character>(character: T): T {
     if (amount !== null) amounts[stat] += amount;
   }
   let updated = character;
-  for (const stat of ["velocity", "acceleration", "health"] as const) {
+  for (const stat of ["velocity", "acceleration", "health", "magnetism"] as const) {
     if (amounts[stat] !== 0) updated = addToStat(updated, stat, -amounts[stat]);
   }
   return {
