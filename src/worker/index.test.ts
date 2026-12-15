@@ -28,6 +28,7 @@ import { ish } from "../shared/ish";
 import { repeat } from "../shared/repeat";
 import * as enemySimulation from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
+import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
 import * as gameSimulation from "../shared/game";
 import { createArenaMods, MOD_RADIUS } from "../shared/mod";
 import {
@@ -60,6 +61,7 @@ function useImmediateEnemies(mods = DEFAULT_GAME_CONFIG.mods) {
 
 type State = {
   name: string;
+  skin?: PlayerSkin;
   ready: boolean;
   isCursed: boolean;
   position: Position | null;
@@ -538,6 +540,7 @@ describe("worker", () => {
             name: "Alice",
             ready: true,
             isCursed: true,
+            skin: "forest-ranger-1",
             health: 1,
             velocity: PLAYER_SPEED,
             acceleration: 0,
@@ -554,6 +557,7 @@ describe("worker", () => {
             id: "two",
             name: secondName,
             ready: true,
+            skin: "forest-ranger-1",
             isCursed: false,
             health: 1,
             velocity: PLAYER_SPEED,
@@ -628,6 +632,7 @@ describe("worker", () => {
             {
               id: "two",
               name: secondName,
+              skin: "forest-ranger-1",
               ready: false,
               isCursed: false,
               health: 1,
@@ -974,7 +979,63 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenCalledTimes(broadcastsAfterClose);
     });
 
-    it("restores the initially cursed survivor after a room restart", () => {
+    it("assigns random skins once per match and shares them with late spectators", () => {
+      vi.useFakeTimers();
+      const { createGame } = gameSimulation;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players) =>
+        createGame(players, () => 0, { enemies: [], mods: [] }),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const players = [makeConnection("one"), makeConnection("two"), makeConnection("three")];
+      const connections = vi.spyOn(room, "getConnections").mockReturnValue(players);
+      const broadcast = vi.spyOn(room, "broadcast");
+      for (const player of players) {
+        room.onConnect(player);
+        room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      }
+      const random = vi
+        .spyOn(Math, "random")
+        .mockReturnValueOnce(0)
+        .mockReturnValueOnce(0.5)
+        .mockReturnValueOnce(1 - Number.EPSILON)
+        .mockReturnValue(0.25);
+      room.onMessage(players[0], JSON.stringify({ type: "start" }));
+      const skins = ["forest-ranger-1", "fallen-angel-2", "seer-3"];
+      expect(players.map((player) => player.state?.skin)).toEqual(skins);
+      expect(random).toHaveBeenCalledTimes(3);
+      room.onMessage(players[0], JSON.stringify({ type: "move", x: 1, y: 0 }));
+      vi.advanceTimersToNextTimer();
+      const moved = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (moved.type !== "room_state") throw new Error("Missing movement state");
+      expect(moved.players.map((player) => player.skin)).toEqual(skins);
+      expect(random).toHaveBeenCalledTimes(3);
+
+      const spectator = makeConnection("late");
+      const everyone = [...players, spectator];
+      connections.mockReturnValue(everyone);
+      room.onConnect(spectator);
+      const joined = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (joined.type !== "room_state") throw new Error("Missing spectator state");
+      expect(joined.players.slice(0, 3).map((player) => player.skin)).toEqual(skins);
+      expect(joined.players[3].skin).toBeUndefined();
+      room.onMessage(players[0], JSON.stringify({ type: "leave_game" }));
+      room.onMessage(players[1], JSON.stringify({ type: "leave_game" }));
+      expect(vi.getTimerCount()).toBe(0);
+      random.mockReturnValue(0.25);
+      for (const player of everyone) {
+        room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      }
+      room.onMessage(players[0], JSON.stringify({ type: "start" }));
+      expect(everyone.map((player) => player.state?.skin)).toEqual(
+        everyone.map(() => PLAYER_SKINS[3]),
+      );
+      for (const player of players) {
+        room.onMessage(player, JSON.stringify({ type: "leave_game" }));
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("restores the initially cursed survivor and player skins after a room restart", () => {
       vi.useFakeTimers();
       const restoredAt = Date.now();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
@@ -982,6 +1043,7 @@ describe("worker", () => {
       const second = makeConnection("two");
       first.setState({
         name: "One",
+        skin: "valkyrie-3",
         ready: true,
         isCursed: false,
         health: 1,
@@ -989,6 +1051,7 @@ describe("worker", () => {
       });
       second.setState({
         name: "Two",
+        skin: "forest-ranger-2",
         ready: true,
         isCursed: true,
         health: 1,
@@ -1009,6 +1072,7 @@ describe("worker", () => {
       expect(moved.players[0].velocity).toBe(PLAYER_SPEED);
       expect(moved.players[1].velocity).toBe(60);
       expect(moved.players[1].position?.x).toBeCloseTo(594);
+      expect(moved.players.map((player) => player.skin)).toEqual(["valkyrie-3", "forest-ranger-2"]);
       room.onClose(first);
       const state = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (state.type !== "room_state") throw new Error("Missing room state");
@@ -1140,6 +1204,13 @@ describe("worker", () => {
       expect(state.impacts).toEqual(tick.impacts);
       expect(state.players.map((player) => player.health)).toEqual([1, 1]);
       expect(state.players.map((player) => player.respawnVersion)).toEqual([1, 0]);
+      expect(state.players.map((player) => player.skin)).toEqual(
+        start.players.map((player) => player.skin),
+      );
+      expect(tick.players.every((player) => !("skin" in player))).toBe(true);
+      expect(applyRoomTick(start, tick)).toMatchObject({
+        players: start.players.map(({ id, skin }) => ({ id, skin })),
+      });
       expect(state.players[0].position).toEqual({ x: ARENA_PLAY_INSET + PLAYER_RADIUS, y: 200 });
       expect(state.players[1].position).toEqual(second.state?.position);
       const nextTargetPosition = state.players[1].position;

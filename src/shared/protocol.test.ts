@@ -201,7 +201,7 @@ describe("protocol schemas", () => {
       ],
       enemies: [],
       players: [
-        { ...player, name: "One", ready: true },
+        { ...player, name: "One", ready: true, skin: "valkyrie-1" },
         { ...player, id: "two", name: "Two", ready: false },
       ],
     };
@@ -222,11 +222,18 @@ describe("protocol schemas", () => {
     });
 
     if (tick.type !== "room_tick") throw new Error("Missing compact snapshot");
+    expect(tick.players[0]).not.toHaveProperty("skin");
+    expect(
+      ServerMessageSchema.safeParse({
+        ...base,
+        players: [{ ...base.players[0], skin: "unknown" }],
+      }).success,
+    ).toBe(false);
     const merged = applyRoomTick(base, tick);
     expect(merged).toEqual({
       ...base,
       players: [
-        { ...moved, name: "One", ready: true, mods: [activeMod] },
+        { ...moved, name: "One", ready: true, skin: "valkyrie-1", mods: [activeMod] },
         { ...player, id: "two", name: "Two", ready: false, position: null, health: 0 },
       ],
     });
@@ -279,6 +286,7 @@ describe("protocol schemas", () => {
       visible: true,
       id: "one",
       name: "One",
+      skin: "fallen-angel-1" as const,
       ready: true,
       isCursed: true,
       health: 1,
@@ -320,6 +328,18 @@ describe("protocol schemas", () => {
       enemies: [{ ...enemy, velocity: 50.321, position: { x: 317, y: 197.95 } }],
     };
     const delta = createRoomDelta(before, current);
+    expect(
+      createRoomDelta(before, {
+        ...current,
+        players: [{ ...player, skin: "forest-ranger-3" }, current.players[1]],
+      }),
+    ).toBeNull();
+    expect(
+      createRoomDelta(before, {
+        ...current,
+        players: [{ ...player, skin: undefined }, current.players[1]],
+      }),
+    ).toBeNull();
     const invisibility = {
       name: "invisibility",
       visible: false as const,
@@ -379,6 +399,7 @@ describe("protocol schemas", () => {
     const parsed = ServerMessageSchema.parse(delta);
     if (parsed.type !== "d") throw new Error("Missing movement delta");
     const merged = applyRoomDelta(before, parsed);
+    expect(merged?.players.map(({ skin }) => skin)).toEqual(["fallen-angel-1", "fallen-angel-1"]);
     expect(merged?.players.map(({ position }) => position)).toEqual([
       { x: 50, y: 50 },
       { x: 56.5, y: 52.4 },

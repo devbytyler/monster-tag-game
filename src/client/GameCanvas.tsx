@@ -159,6 +159,7 @@ function buildVisiblePlayers(
           {
             id: player.id,
             name: player.name,
+            skin: player.skin,
             position,
             velocity: player.movementSpeed,
             respawnVersion,

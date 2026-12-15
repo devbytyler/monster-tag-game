@@ -3,6 +3,7 @@ import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, type Positio
 import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
 import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
 import { EXHAUSTION_SECONDS, MAX_STAMINA, PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
+import { PLAYER_SKINS } from "./playerSkins";
 
 const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
 const NumericModSchema = z.strictObject({
@@ -155,7 +156,13 @@ const RoomStateSchema = z.object({
   connections: z.number().int().nonnegative(),
   arenaMods: z.array(ArenaModSchema),
   enemies: z.array(EnemySchema),
-  players: z.array(PlayerTickSchema.extend({ name: PlayerNameSchema, ready: z.boolean() })),
+  players: z.array(
+    PlayerTickSchema.extend({
+      name: PlayerNameSchema,
+      ready: z.boolean(),
+      skin: z.enum(PLAYER_SKINS).optional(),
+    }),
+  ),
   impacts: SnapshotImpactsSchema,
 });
 const rosterIndex = z.number().int().nonnegative();
@@ -284,7 +291,12 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
     const player = tick.players[index];
     const previous = base.players[index];
     if (player.id !== previous.id) return null;
-    players.push({ ...player, name: previous.name, ready: previous.ready });
+    players.push({
+      ...player,
+      name: previous.name,
+      ready: previous.ready,
+      skin: previous.skin,
+    });
   }
   return {
     ...base,
@@ -361,6 +373,7 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
   const s: [number, number, number, number][] = [];
   for (const [index, player] of current.players.entries()) {
     const old = previous.players[index];
+    if (player.skin !== old.skin) return null;
     const stamina = wireCoordinate(player.stamina);
     const exhaustion = wireExhaustion(player.exhaustion);
     const movementSpeed = player.movementSpeed;

@@ -1,6 +1,7 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { PLAYER_SKINS } from "../shared/playerSkins";
 import {
   applyRoomDelta,
   applyRoomTick,
@@ -343,6 +344,7 @@ describe("room WebSocket integration", () => {
     if (first.type !== "room_state") throw new Error("Missing initial full snapshot");
     expect(starts.every((state) => JSON.stringify(state) === JSON.stringify(first))).toBe(true);
     for (const player of first.players) {
+      expect(PLAYER_SKINS).toContain(player.skin);
       const client = playersById.get(player.id);
       const position = player.position;
       if (!client || !position) throw new Error("Missing player");
@@ -361,6 +363,7 @@ describe("room WebSocket integration", () => {
       expect(unknown).toEqual(legacy);
       expect(otherCompact).toEqual(compact);
       if (compact.type === "room_tick") {
+        expect(compact.players.every((player) => !("skin" in player))).toBe(true);
         expect(compact.matchElapsedMs).toBeGreaterThan(first.matchElapsedMs ?? 0);
         expect(applyRoomTick(previous, compact)).toEqual(legacy);
         compactCount++;

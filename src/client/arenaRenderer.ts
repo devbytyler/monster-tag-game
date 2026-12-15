@@ -13,6 +13,7 @@ import type { EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
+import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
 import { loadCharacterPreview } from "./characterPreview";
 import { enemySkins } from "./enemySkins";
 import { getModAppearance, modSprites } from "./modAppearance";
@@ -27,8 +28,7 @@ const IMPACT_RADIUS = 5;
 const SHIELD_RADIUS = 13;
 const PICKUP_BOB_PERIOD_MS = 2200;
 const PICKUP_BOB_HEIGHT = 1.2;
-// The soldier's feet end 10 pixels below the center of the sprite frame.
-const SOLDIER_LABEL_OFFSET = 12;
+const PLAYER_LABEL_OFFSET = 12;
 const CURSE_PULSE_MS = 2000;
 const CURSE_THREAT_DISTANCE = 300;
 const ARENA_LABEL =
@@ -41,6 +41,7 @@ interface PositionedMarker {
 
 interface PlayerMarker extends PositionedMarker {
   name: string;
+  skin?: PlayerSkin;
   isLocal: boolean;
   isCursed: boolean;
   shielded: boolean;
@@ -90,20 +91,29 @@ function createCurse(gradient: FillGradient) {
   };
 }
 
-function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient, name: string) {
-  const preview = soldier?.create();
+function createPlayerMarker(
+  player: Pick<PlayerMarker, "name" | "skin">,
+  getSkin: (skin: PlayerSkin | undefined) => CharacterPreview,
+  curseGlow: FillGradient,
+) {
+  let currentSkin = player.skin;
+  const preview = getSkin(currentSkin)?.create();
   const trail = new Graphics();
   const trailPath = createVelocityTrail();
   let renderedTrail: readonly Position[] | null = null;
   let trailDisabled = false;
-  const body = preview ? null : new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xffffff);
+  const body = new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xffffff);
+  body.visible = !preview;
+  const character = new Container();
+  character.addChild(body);
+  if (preview) character.addChild(preview.sprite);
   const shield = new Graphics()
     .circle(0, 0, SHIELD_RADIUS)
     .fill({ color: 0x60a5fa, alpha: 0.09 })
     .stroke({ color: 0x60a5fa, width: 1, alpha: 0.64 });
   const curse = createCurse(curseGlow);
   const label = new Text({
-    text: name,
+    text: player.name,
     style: {
       fill: 0xffffff,
       stroke: { color: 0x09090b, width: 1 },
@@ -114,16 +124,25 @@ function createPlayerMarker(soldier: CharacterPreview, curseGlow: FillGradient, 
     anchor: { x: 0.5, y: 0 },
   });
   const container = new Container();
-  container.addChild(trail, curse.container);
-  if (body) container.addChild(body);
-  if (preview) container.addChild(preview.sprite);
-  container.addChild(shield, label);
+  container.addChild(trail, curse.container, character, shield, label);
   return Object.assign(container, {
     body,
     shield,
     curse,
     preview,
     label,
+    setSkin(skin: PlayerSkin | undefined) {
+      if (skin === currentSkin) return;
+      currentSkin = skin;
+      if (this.preview) {
+        character.removeChild(this.preview.sprite);
+        this.preview.sprite.destroy();
+      }
+      this.preview = getSkin(skin)?.create();
+      body.visible = !this.preview;
+      if (this.preview) character.addChild(this.preview.sprite);
+      this.resetTrail();
+    },
     resetTrail() {
       trailPath.reset();
       if (renderedTrail?.length) trail.clear();
@@ -359,8 +378,8 @@ function syncCharacters<
 }
 
 export async function createArenaRenderer() {
-  const [renderer, [soldier, monsters], potion, spriteEntries, arenaBackground] = await Promise.all(
-    [
+  const [renderer, [soldier, monsters, characters], potion, spriteEntries, arenaBackground] =
+    await Promise.all([
       autoDetectRenderer({
         width: ARENA_WIDTH,
         height: ARENA_HEIGHT,
@@ -376,6 +395,7 @@ export async function createArenaRenderer() {
             async (name) => [name, await loadPreview(name)] as const,
           ),
         ),
+        Promise.all(PLAYER_SKINS.map(async (name) => [name, await loadPreview(name)] as const)),
       ]),
       Promise.all([Assets.load<Texture>(potionBaseUrl), Assets.load<Texture>(potionTintUrl)]).catch(
         (error: unknown) => {
@@ -397,10 +417,12 @@ export async function createArenaRenderer() {
         console.warn("Could not load the arena background; using the plain background.", error);
         return null;
       }),
-    ],
-  );
+    ]);
   const pickupSprites = new Map<string, Texture | null>(spriteEntries);
   const skins = new Map<string, CharacterPreview>(monsters);
+  const characterSkins = new Map<PlayerSkin, CharacterPreview>(characters);
+  const getPlayerSkin = (skin: PlayerSkin | undefined) =>
+    skin ? (characterSkins.get(skin) ?? null) : soldier;
   const unknownSkins = new Set<string>();
   const getSkin = (name: string) => {
     if (!skins.has(name) && !unknownSkins.has(name)) {
@@ -434,7 +456,7 @@ export async function createArenaRenderer() {
   }
   const pickups = markerLayer((mod: ArenaMod) => createPickupMarker(mod, potion, pickupSprites));
   const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>((player) =>
-    createPlayerMarker(soldier, curseGlow, player.name),
+    createPlayerMarker(player, getPlayerSkin, curseGlow),
   );
   const enemies = markerLayer<EnemyMarker, ReturnType<typeof createEnemyMarker>>((enemy) =>
     createEnemyMarker(enemy.name, getSkin),
@@ -460,7 +482,11 @@ export async function createArenaRenderer() {
     visible: true,
     position: { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 },
   }));
-  for (const preview of [soldier, ...monsters.map(([, skin]) => skin)]) {
+  for (const preview of [
+    soldier,
+    ...monsters.map(([, skin]) => skin),
+    ...characters.map(([, skin]) => skin),
+  ]) {
     for (const sheet of preview?.sheets ?? []) renderer.texture.initSource(sheet.source);
   }
   for (const texture of potion ?? []) renderer.texture.initSource(texture.source);
@@ -479,6 +505,7 @@ export async function createArenaRenderer() {
       enemies.sync(enemyLayout, (view) => view.reset());
       const playerLayout = roster.map((player, index) => ({
         ...player,
+        skin: PLAYER_SKINS[index % PLAYER_SKINS.length],
         position: { x: ((index + 1) * ARENA_WIDTH) / (roster.length + 1), y: ARENA_HEIGHT / 3 },
         isLocal: false,
         isCursed: false,
@@ -488,8 +515,9 @@ export async function createArenaRenderer() {
         respawnVersion: 0,
       }));
       players.sync(playerLayout, (view, player) => {
+        view.setSkin(player.skin);
         view.label.text = player.name;
-        view.label.position.set(0, SOLDIER_LABEL_OFFSET);
+        view.label.position.set(0, PLAYER_LABEL_OFFSET);
         view.label.anchor.y = 0;
         view.curse.container.visible = true;
         view.shield.visible = true;
@@ -555,13 +583,14 @@ export async function createArenaRenderer() {
           .stroke({ color: 0xffb05a, width: 1.5, alpha: 0.65 + beat * 0.3 });
       }
       syncCharacters(players, visiblePlayers, allSeeing, (view, player) => {
-        if (view.body) view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
+        view.setSkin(player.skin);
+        view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
         const { label } = view;
         if (label.text !== player.name) label.text = player.name;
         label.style.fill = player.isLocal ? 0x4ade80 : 0xffffff;
         const { x, y } = player.position;
         const halfWidth = label.width / 2;
-        const labelOffset = view.preview ? SOLDIER_LABEL_OFFSET : MARKER_RADIUS + 2;
+        const labelOffset = view.preview ? PLAYER_LABEL_OFFSET : MARKER_RADIUS + 2;
         const labelAbove = y + labelOffset + label.height > ARENA_HEIGHT;
         label.anchor.y = labelAbove ? 1 : 0;
         label.position.set(
@@ -594,6 +623,7 @@ export async function createArenaRenderer() {
       curseGlow.destroy();
       soldier?.destroy();
       for (const [, monster] of monsters) monster?.destroy();
+      for (const [, character] of characters) character?.destroy();
       renderer.destroy({ removeView: true });
     },
   };

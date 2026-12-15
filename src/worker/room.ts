@@ -2,6 +2,7 @@ import { Server, type Connection, type ConnectionContext } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
 import type { EnemyImpact } from "../shared/enemy";
+import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
 import {
   PLAYER_ACCELERATION,
   PLAYER_DEFAULT_HEALTH,
@@ -44,6 +45,7 @@ type PlayerState = {
   deltaSnapshots?: boolean;
   matchFeed?: boolean;
   name: string;
+  skin?: PlayerSkin;
   ready: boolean;
   isCursed: boolean;
   position: Position | null;
@@ -339,6 +341,7 @@ export class GameRoom extends Server<Env> {
     return {
       id,
       name: state.name,
+      skin: state.skin,
       ready: state.ready,
       isCursed: game ? id === game.curse.cursedPlayerId : state.isCursed,
       health,
@@ -421,7 +424,9 @@ export class GameRoom extends Server<Env> {
         type: "room_tick",
         matchElapsedMs: state.matchElapsedMs,
         matchTick: state.matchTick,
-        players: state.players.map(({ name: _name, ready: _ready, ...player }) => player),
+        players: state.players.map(
+          ({ name: _name, ready: _ready, skin: _skin, ...player }) => player,
+        ),
         enemies: state.enemies,
         ...(moves?.length && { m: moves }),
         impacts,
@@ -634,6 +639,11 @@ export class GameRoom extends Server<Env> {
       Math.random,
     );
     for (const player of players) {
+      if (!player.state) throw new Error(`Missing player state for ${player.id}`);
+      player.setState({
+        ...player.state,
+        skin: PLAYER_SKINS[Math.floor(Math.random() * PLAYER_SKINS.length)],
+      });
       if (player.state?.deltaSnapshots) this.pendingArena.add(player.id);
     }
     if (this.pendingArena.size) {

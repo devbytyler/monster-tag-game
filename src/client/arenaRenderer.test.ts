@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { prepareModDefinitions } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
+import { PLAYER_SKINS } from "../shared/playerSkins";
 import { choiceOptions } from "../shared/sample";
 import { createArenaRenderer } from "./arenaRenderer";
 import { enemySkins } from "./enemySkins";
@@ -415,8 +416,8 @@ describe("enemy skins", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.load).toHaveBeenCalledTimes(10);
-    expect(mocks.initSource).toHaveBeenCalledTimes(22);
+    expect(mocks.load).toHaveBeenCalledTimes(25);
+    expect(mocks.initSource).toHaveBeenCalledTimes(37);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -438,6 +439,45 @@ describe("enemy skins", () => {
     arena.draw(1, [], [enemy("1", "goblin"), enemy("3", "unknown")], [], []);
     expect(bodies().map((body: { skin?: string }) => body.skin)).toEqual(["goblin", undefined]);
     expect(warn).toHaveBeenCalledOnce();
+    arena.destroy();
+  });
+});
+
+describe("player skins", () => {
+  it("preloads every skin and replaces a player's sprite for the next match", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    for (const skin of PLAYER_SKINS) {
+      expect(mocks.load).toHaveBeenCalledWith(skin);
+      expect(mocks.initSource).toHaveBeenCalledWith({ name: skin });
+    }
+    arena.prepareRoster([{ id: "one", name: "One" }]);
+    const player = {
+      id: "one",
+      name: "One",
+      skin: "valkyrie-2" as const,
+      isLocal: true,
+      isCursed: true,
+      shielded: true,
+      visible: true,
+      position: { x: 50, y: 50 },
+      velocity: PLAYER_SPEED,
+      respawnVersion: 0,
+    };
+    arena.draw(0, [player], [], [], []);
+    const marker = mocks.render.mock.lastCall?.[0].children[2].children[0];
+    const firstSprite = marker.preview.sprite;
+    expect(firstSprite.skin).toBe("valkyrie-2");
+    expect(marker.body.visible).toBe(false);
+    expect(marker.shield.visible).toBe(true);
+    expect(marker.curse.container.visible).toBe(true);
+    arena.draw(33, [{ ...player, respawnVersion: 1 }], [], [], []);
+    expect(marker.preview.sprite).toBe(firstSprite);
+    arena.draw(66, [{ ...player, skin: "fallen-angel-3" }], [], [], []);
+    expect(marker.preview.sprite.skin).toBe("fallen-angel-3");
+    expect(firstSprite.parent).toBeNull();
+    expect(marker.preview.sprite.parent.children).toHaveLength(2);
+    expect(marker.label.text).toBe("One");
     arena.destroy();
   });
 });

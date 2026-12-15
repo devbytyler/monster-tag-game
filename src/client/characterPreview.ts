@@ -1,6 +1,7 @@
 import { Assets, Rectangle, Sprite, Texture } from "pixi.js";
 import type { Position } from "../shared/arena";
 import { enemySkins } from "./enemySkins";
+import { playerSkins } from "./playerSkins";
 
 const SHEETS = import.meta.glob<string>("./assets/Soldier_{Idle,Walk}.png", {
   eager: true,
@@ -8,9 +9,10 @@ const SHEETS = import.meta.glob<string>("./assets/Soldier_{Idle,Walk}.png", {
   query: "?inline",
 });
 const FRAME_SIZE = 100;
-const ENEMY_FRAME_SIZE = 48;
-const ENEMY_IDLE_FRAMES = 9;
-const ENEMY_WALK_FRAMES = 8;
+const CHIBI_FRAME_SIZE = 48;
+const CHIBI_IDLE_FRAMES = 9;
+const CHIBI_WALK_FRAMES = 8;
+const skins = { ...enemySkins, ...playerSkins };
 
 function sliceFrames(sheet: Texture, size: number) {
   sheet.source.scaleMode = "nearest";
@@ -78,20 +80,20 @@ function createPreview(
   };
 }
 
-export async function loadCharacterPreview(name: "Soldier" | keyof typeof enemySkins) {
+export async function loadCharacterPreview(name: "Soldier" | keyof typeof skins) {
   if (name !== "Soldier") {
-    const sheet = await Assets.load<Texture>(enemySkins[name]);
+    const sheet = await Assets.load<Texture>(skins[name]);
     if (
-      sheet.height !== ENEMY_FRAME_SIZE ||
-      sheet.width !== ENEMY_FRAME_SIZE * (ENEMY_IDLE_FRAMES + ENEMY_WALK_FRAMES)
+      sheet.height !== CHIBI_FRAME_SIZE ||
+      sheet.width !== CHIBI_FRAME_SIZE * (CHIBI_IDLE_FRAMES + CHIBI_WALK_FRAMES)
     ) {
       throw new Error(`${name} sheet must contain 9 idle and 8 walking frames of 48×48 pixels.`);
     }
-    const frames = sliceFrames(sheet, ENEMY_FRAME_SIZE);
+    const frames = sliceFrames(sheet, CHIBI_FRAME_SIZE);
     return createPreview(
       [sheet],
-      frames.slice(0, ENEMY_IDLE_FRAMES),
-      frames.slice(ENEMY_IDLE_FRAMES),
+      frames.slice(0, CHIBI_IDLE_FRAMES),
+      frames.slice(CHIBI_IDLE_FRAMES),
       0.5,
       0.5,
     );
