@@ -416,8 +416,8 @@ describe("enemy skins", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.load).toHaveBeenCalledTimes(25);
-    expect(mocks.initSource).toHaveBeenCalledTimes(37);
+    expect(mocks.load).toHaveBeenCalledTimes(20);
+    expect(mocks.initSource).toHaveBeenCalledTimes(32);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -455,7 +455,7 @@ describe("player skins", () => {
     const player = {
       id: "one",
       name: "One",
-      skin: "valkyrie-2" as const,
+      skin: "valkyrie-3" as const,
       isLocal: true,
       isCursed: true,
       shielded: true,
@@ -467,14 +467,14 @@ describe("player skins", () => {
     arena.draw(0, [player], [], [], []);
     const marker = mocks.render.mock.lastCall?.[0].children[2].children[0];
     const firstSprite = marker.preview.sprite;
-    expect(firstSprite.skin).toBe("valkyrie-2");
+    expect(firstSprite.skin).toBe("valkyrie-3");
     expect(marker.body.visible).toBe(false);
     expect(marker.shield.visible).toBe(true);
     expect(marker.curse.container.visible).toBe(true);
     arena.draw(33, [{ ...player, respawnVersion: 1 }], [], [], []);
     expect(marker.preview.sprite).toBe(firstSprite);
-    arena.draw(66, [{ ...player, skin: "fallen-angel-3" }], [], [], []);
-    expect(marker.preview.sprite.skin).toBe("fallen-angel-3");
+    arena.draw(66, [{ ...player, skin: "dark-oracle-3" }], [], [], []);
+    expect(marker.preview.sprite.skin).toBe("dark-oracle-3");
     expect(firstSprite.parent).toBeNull();
     expect(marker.preview.sprite.parent.children).toHaveLength(2);
     expect(marker.label.text).toBe("One");

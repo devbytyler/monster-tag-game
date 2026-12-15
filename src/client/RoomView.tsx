@@ -29,6 +29,7 @@ import {
 } from "../shared/protocol";
 import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
 import { HealthHearts } from "./HealthHearts";
+import { CharacterPicker, PlayerPortrait } from "./PlayerCharacter";
 import { ActiveMods, updateModIndicator } from "./ActiveMods";
 import type { createArenaRenderer } from "./arenaRenderer";
 import { createSnapshotBuffer } from "./snapshotBuffer";
@@ -79,6 +80,7 @@ function sameRoomSummary(
       return (
         player.id === other.id &&
         player.name === other.name &&
+        player.skin === other.skin &&
         player.ready === other.ready &&
         player.health === other.health &&
         (player.id !== localPlayerId ||
@@ -490,33 +492,42 @@ function LobbyPlayers({
   return (
     <ul aria-label="Connected players" className="space-y-2 text-sm text-zinc-300">
       {currentPlayer && (
-        <li className="flex items-start gap-2">
-          <PlayerNameInput
-            key={currentPlayer.id}
-            name={currentPlayer.name}
+        <li className="space-y-3">
+          <CharacterPicker
+            selected={currentPlayer.skin}
             disabled={!connected}
-            onUpdate={(name) => sendMessage({ type: "set_name", name })}
+            onSelect={(skin) => sendMessage({ type: "set_skin", skin })}
           />
-          <button
-            type="button"
-            aria-pressed={currentPlayer.ready}
-            disabled={!connected || (!renderer && !currentPlayer.ready)}
-            onClick={() => sendMessage({ type: "toggle_ready" })}
-            className={`h-11 cursor-pointer rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
-              currentPlayer.ready
-                ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
-                : "border-zinc-700 text-zinc-200 hover:bg-zinc-800"
-            }`}
-          >
-            Ready
-          </button>
+          <div className="flex items-start gap-2">
+            <PlayerPortrait skin={currentPlayer.skin} />
+            <PlayerNameInput
+              key={currentPlayer.id}
+              name={currentPlayer.name}
+              disabled={!connected}
+              onUpdate={(name) => sendMessage({ type: "set_name", name })}
+            />
+            <button
+              type="button"
+              aria-pressed={currentPlayer.ready}
+              disabled={!connected || (!renderer && !currentPlayer.ready)}
+              onClick={() => sendMessage({ type: "toggle_ready" })}
+              className={`h-11 cursor-pointer rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
+                currentPlayer.ready
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                  : "border-zinc-700 text-zinc-200 hover:bg-zinc-800"
+              }`}
+            >
+              Ready
+            </button>
+          </div>
         </li>
       )}
       {roomState.players
         .filter((player) => player.id !== socketId)
         .map((player) => (
-          <li key={player.id} className="flex items-center justify-between gap-2">
-            <span className="min-w-0 break-all">{player.name}</span>
+          <li key={player.id} className="flex items-center gap-2">
+            <PlayerPortrait skin={player.skin} />
+            <span className="min-w-0 flex-1 break-all">{player.name}</span>
             <span className="shrink-0 text-xs text-zinc-400">
               {player.ready ? "Ready" : "Not ready"}
             </span>
@@ -583,8 +594,9 @@ function LobbyPanel({
             <p className="text-sm text-zinc-400">Game in progress</p>
             <ul aria-label="Connected players" className="space-y-2 text-sm text-zinc-300">
               {roomState?.players.map((player) => (
-                <li key={player.id} className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 break-all">{player.name}</span>
+                <li key={player.id} className="flex items-center gap-2">
+                  <PlayerPortrait skin={player.skin} />
+                  <span className="min-w-0 flex-1 break-all">{player.name}</span>
                   <span className="shrink-0 text-xs text-zinc-400">
                     {player.health > 0 ? "Playing" : "Spectating"}
                   </span>

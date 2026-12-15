@@ -238,6 +238,10 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     name: PlayerNameSchema,
   }),
   z.object({
+    type: z.literal("set_skin"),
+    skin: z.enum(PLAYER_SKINS),
+  }),
+  z.object({
     type: z.literal("toggle_ready"),
   }),
   z.object({

@@ -278,6 +278,7 @@ describe("worker", () => {
 
       room.onConnect(first);
       const firstName = first.state?.name;
+      const firstSkin = first.state!.skin;
       expect(firstName).toMatch(/^[a-z]+-[a-z]+$/);
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
@@ -290,6 +291,7 @@ describe("worker", () => {
             {
               id: "one",
               name: firstName,
+              skin: firstSkin,
               ready: false,
               isCursed: false,
               health: 1,
@@ -311,6 +313,7 @@ describe("worker", () => {
       connections.mockReturnValue([first, second]);
       room.onConnect(second);
       const secondName = second.state?.name;
+      const secondSkin = second.state!.skin;
       expect(secondName).toMatch(/^[a-z]+-[a-z]+$/);
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
@@ -323,6 +326,7 @@ describe("worker", () => {
             {
               id: "one",
               name: firstName,
+              skin: firstSkin,
               ready: false,
               isCursed: false,
               health: 1,
@@ -340,6 +344,7 @@ describe("worker", () => {
             {
               id: "two",
               name: secondName,
+              skin: secondSkin,
               ready: false,
               isCursed: false,
               health: 1,
@@ -361,6 +366,7 @@ describe("worker", () => {
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "  Alice  ", id: "two" }));
       expect(first.state).toEqual({
         name: "Alice",
+        skin: firstSkin,
         ready: false,
         isCursed: false,
         position: null,
@@ -369,6 +375,7 @@ describe("worker", () => {
       });
       expect(second.state).toEqual({
         name: secondName,
+        skin: secondSkin,
         ready: false,
         isCursed: false,
         position: null,
@@ -386,6 +393,7 @@ describe("worker", () => {
             {
               id: "one",
               name: "Alice",
+              skin: firstSkin,
               ready: false,
               isCursed: false,
               health: 1,
@@ -403,6 +411,7 @@ describe("worker", () => {
             {
               id: "two",
               name: secondName,
+              skin: secondSkin,
               ready: false,
               isCursed: false,
               health: 1,
@@ -423,6 +432,7 @@ describe("worker", () => {
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
       expect(first.state).toEqual({
         name: "Alice",
+        skin: firstSkin,
         ready: true,
         isCursed: false,
         position: null,
@@ -440,6 +450,7 @@ describe("worker", () => {
             {
               id: "one",
               name: "Alice",
+              skin: firstSkin,
               ready: true,
               isCursed: false,
               health: 1,
@@ -457,6 +468,7 @@ describe("worker", () => {
             {
               id: "two",
               name: secondName,
+              skin: secondSkin,
               ready: false,
               isCursed: false,
               health: 1,
@@ -477,6 +489,7 @@ describe("worker", () => {
       room.onMessage(first, JSON.stringify({ type: "toggle_ready" }));
       expect(first.state).toEqual({
         name: "Alice",
+        skin: firstSkin,
         ready: false,
         isCursed: false,
         position: null,
@@ -487,6 +500,7 @@ describe("worker", () => {
       room.onMessage(first, JSON.stringify({ type: "set_name", name: "  " }));
       expect(first.state).toEqual({
         name: "Alice",
+        skin: firstSkin,
         ready: false,
         isCursed: false,
         position: null,
@@ -540,7 +554,7 @@ describe("worker", () => {
             name: "Alice",
             ready: true,
             isCursed: true,
-            skin: "forest-ranger-1",
+            skin: firstSkin,
             health: 1,
             velocity: PLAYER_SPEED,
             acceleration: 0,
@@ -557,7 +571,7 @@ describe("worker", () => {
             id: "two",
             name: secondName,
             ready: true,
-            skin: "forest-ranger-1",
+            skin: secondSkin,
             isCursed: false,
             health: 1,
             velocity: PLAYER_SPEED,
@@ -632,7 +646,7 @@ describe("worker", () => {
             {
               id: "two",
               name: secondName,
-              skin: "forest-ranger-1",
+              skin: secondSkin,
               ready: false,
               isCursed: false,
               health: 1,
@@ -676,6 +690,7 @@ describe("worker", () => {
             {
               id: "one",
               name: first.state?.name,
+              skin: "forest-ranger-1",
               ready: false,
               isCursed: false,
               health: 1,
@@ -979,7 +994,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenCalledTimes(broadcastsAfterClose);
     });
 
-    it("assigns random skins once per match and shares them with late spectators", () => {
+    it("shares lobby character choices and preserves them through matches and rematches", () => {
       vi.useFakeTimers();
       const { createGame } = gameSimulation;
       vi.spyOn(gameSimulation, "createGame").mockImplementation((players) =>
@@ -991,24 +1006,34 @@ describe("worker", () => {
       const broadcast = vi.spyOn(room, "broadcast");
       for (const player of players) {
         room.onConnect(player);
+        expect(PLAYER_SKINS).toContain(player.state?.skin);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
-      const random = vi
-        .spyOn(Math, "random")
-        .mockReturnValueOnce(0)
-        .mockReturnValueOnce(0.5)
-        .mockReturnValueOnce(1 - Number.EPSILON)
-        .mockReturnValue(0.25);
+      const skins = ["forest-ranger-1", "fallen-angel-1", "seer-3"];
+      for (const [index, player] of players.entries()) {
+        room.onMessage(player, JSON.stringify({ type: "set_skin", skin: skins[index], id: "two" }));
+      }
+      const lobby = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (lobby.type !== "room_state") throw new Error("Missing lobby state");
+      expect(lobby.players.map((player) => player.skin)).toEqual(skins);
+      room.onMessage(players[0], JSON.stringify({ type: "set_skin", skin: "unknown" }));
+      expect(lastMessage(players[0])).toEqual({
+        type: "error",
+        message: "Invalid room message.",
+      });
+      expect(players[0].state?.skin).toBe(skins[0]);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
-      const skins = ["forest-ranger-1", "fallen-angel-2", "seer-3"];
       expect(players.map((player) => player.state?.skin)).toEqual(skins);
-      expect(random).toHaveBeenCalledTimes(3);
+      room.onMessage(players[0], JSON.stringify({ type: "set_skin", skin: "dark-oracle-3" }));
+      expect(lastMessage(players[0])).toEqual({
+        type: "error",
+        message: "Player settings cannot be changed after the room starts.",
+      });
       room.onMessage(players[0], JSON.stringify({ type: "move", x: 1, y: 0 }));
       vi.advanceTimersToNextTimer();
       const moved = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (moved.type !== "room_state") throw new Error("Missing movement state");
       expect(moved.players.map((player) => player.skin)).toEqual(skins);
-      expect(random).toHaveBeenCalledTimes(3);
 
       const spectator = makeConnection("late");
       const everyone = [...players, spectator];
@@ -1017,22 +1042,39 @@ describe("worker", () => {
       const joined = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
       if (joined.type !== "room_state") throw new Error("Missing spectator state");
       expect(joined.players.slice(0, 3).map((player) => player.skin)).toEqual(skins);
-      expect(joined.players[3].skin).toBeUndefined();
+      expect(PLAYER_SKINS).toContain(joined.players[3].skin);
       room.onMessage(players[0], JSON.stringify({ type: "leave_game" }));
       room.onMessage(players[1], JSON.stringify({ type: "leave_game" }));
       expect(vi.getTimerCount()).toBe(0);
-      random.mockReturnValue(0.25);
+      room.onMessage(spectator, JSON.stringify({ type: "set_skin", skin: "dark-oracle-3" }));
       for (const player of everyone) {
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
-      expect(everyone.map((player) => player.state?.skin)).toEqual(
-        everyone.map(() => PLAYER_SKINS[3]),
-      );
+      expect(everyone.map((player) => player.state?.skin)).toEqual([...skins, "dark-oracle-3"]);
       for (const player of players) {
         room.onMessage(player, JSON.stringify({ type: "leave_game" }));
       }
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("replaces a retired character saved on a hibernated connection", () => {
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player);
+      Reflect.set(player.state!, "skin", "fallen-angel-3");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const restored = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restored, "getConnections").mockReturnValue([player]);
+      restored.onStart();
+      expect(player.state?.skin).toBe(PLAYER_SKINS[0]);
+      expect(warn).toHaveBeenCalledWith('Replacing retired player skin "fallen-angel-3".');
+      restored.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({
+        type: "room_state",
+        players: [{ id: "one", skin: PLAYER_SKINS[0] }],
+      });
     });
 
     it("restores the initially cursed survivor and player skins after a room restart", () => {

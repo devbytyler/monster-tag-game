@@ -74,10 +74,17 @@ async function artworkBounds(frames) {
 }
 
 async function main() {
-  const [sequenceDirectory, output, ...extra] = process.argv.slice(2);
-  if (!sequenceDirectory || !output || extra.length || extname(output).toLowerCase() !== ".webp") {
+  const [sequenceDirectory, output, portraitOutput, ...extra] = process.argv.slice(2);
+  if (
+    !sequenceDirectory ||
+    !output ||
+    extra.length ||
+    extname(output).toLowerCase() !== ".webp" ||
+    (portraitOutput && extname(portraitOutput).toLowerCase() !== ".webp") ||
+    portraitOutput === output
+  ) {
     throw new Error(
-      "Usage: node scripts/prepare-sprite.mjs <PNG Sequences directory> <output.webp>",
+      "Usage: node scripts/prepare-sprite.mjs <PNG Sequences directory> <output.webp> [portrait.webp]",
     );
   }
 
@@ -110,6 +117,15 @@ async function main() {
   console.log(
     `Created ${output}: ${frames.length} frames, artwork fits ${artworkSize}×${artworkSize}.`,
   );
+  if (portraitOutput) {
+    await sharp(frames[0])
+      .extract(bounds)
+      .resize(224, 224, { fit: "contain", background: "#00000000" })
+      .extend({ top: 16, bottom: 16, left: 16, right: 16, background: "#00000000" })
+      .webp({ quality: 90, alphaQuality: 100 })
+      .toFile(portraitOutput);
+    console.log(`Created ${portraitOutput}: 256×256 portrait from source artwork.`);
+  }
 }
 
 main().catch((error) => {

@@ -3,6 +3,7 @@ import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
 import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
 import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
 import { PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
+import { PLAYER_SKINS } from "./playerSkins";
 import {
   applyRoomTick,
   applyRoomDelta,
@@ -14,6 +15,28 @@ import {
 } from "./protocol";
 
 describe("protocol schemas", () => {
+  it("accepts registered character selections and rejects invalid ones", () => {
+    for (const skin of PLAYER_SKINS) {
+      expect(ClientMessageSchema.parse({ type: "set_skin", skin })).toEqual({
+        type: "set_skin",
+        skin,
+      });
+    }
+    for (const skin of [
+      "unknown",
+      "",
+      null,
+      1,
+      undefined,
+      "fallen-angel-3",
+      "dark-oracle-1",
+      "valkyrie-2",
+      "fallen-angel-2",
+      "dark-oracle-2",
+    ]) {
+      expect(ClientMessageSchema.safeParse({ type: "set_skin", skin }).success).toBe(false);
+    }
+  });
   it("transmits hidden disorientation pickups and active control reversal", () => {
     const effect = { name: "disorientation", reverseControls: true, time: 10 } as const;
     const player = {

@@ -136,6 +136,8 @@ describe("room WebSocket integration", () => {
     await Promise.all([first.next(stateWith(2, false)), second.next(stateWith(2, false))]);
     first.send({ type: "set_name", name: "Alice" });
     second.send({ type: "set_name", name: "Blake" });
+    first.send({ type: "set_skin", skin: "dark-oracle-3" });
+    second.send({ type: "set_skin", skin: "seer-3" });
     first.send({ type: "toggle_ready" });
     second.send({ type: "toggle_ready" });
     await first.next(
@@ -150,6 +152,10 @@ describe("room WebSocket integration", () => {
       started.type === "room_state" && started.players.every((player) => player.position),
     ).toBe(true);
     expect(started.players.filter((player) => player.isCursed)).toHaveLength(1);
+    expect(Object.fromEntries(started.players.map((player) => [player.id, player.skin]))).toEqual({
+      one: "dark-oracle-3",
+      two: "seer-3",
+    });
     const feed = (message: ServerMessage) => message.type === "match_feed";
     const opening = {
       id: 1,

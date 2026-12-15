@@ -72,6 +72,12 @@ export class GameRoom extends Server<Env> {
   private matchFeed: MatchFeedEntry[] = [];
 
   onStart() {
+    for (const connection of this.getConnections<PlayerState>()) {
+      const state = connection.state;
+      if (!state?.skin || PLAYER_SKINS.includes(state.skin)) continue;
+      console.warn(`Replacing retired player skin "${state.skin}".`);
+      connection.setState({ ...state, skin: PLAYER_SKINS[0] });
+    }
     // Positions exist only after starting and survive hibernation on each socket.
     const players = this.getPlayers();
     const participants = [...this.getConnections<PlayerState>()].filter(
@@ -477,6 +483,7 @@ export class GameRoom extends Server<Env> {
       ...(deltaSnapshots ? { deltaSnapshots } : {}),
       ...(matchFeed ? { matchFeed } : {}),
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
+      skin: PLAYER_SKINS[Math.floor(Math.random() * PLAYER_SKINS.length)],
       ready: false,
       isCursed: false,
       position: null,
@@ -563,6 +570,7 @@ export class GameRoom extends Server<Env> {
         this.handleStart(connection);
         return;
       case "set_name":
+      case "set_skin":
       case "toggle_ready":
         this.handlePlayerSettings(connection, message);
         return;
@@ -640,10 +648,12 @@ export class GameRoom extends Server<Env> {
     );
     for (const player of players) {
       if (!player.state) throw new Error(`Missing player state for ${player.id}`);
-      player.setState({
-        ...player.state,
-        skin: PLAYER_SKINS[Math.floor(Math.random() * PLAYER_SKINS.length)],
-      });
+      if (!player.state.skin) {
+        player.setState({
+          ...player.state,
+          skin: PLAYER_SKINS[Math.floor(Math.random() * PLAYER_SKINS.length)],
+        });
+      }
       if (player.state?.deltaSnapshots) this.pendingArena.add(player.id);
     }
     if (this.pendingArena.size) {
@@ -660,7 +670,7 @@ export class GameRoom extends Server<Env> {
 
   private handlePlayerSettings(
     connection: Connection<PlayerState>,
-    message: Extract<ClientMessage, { type: "set_name" | "toggle_ready" }>,
+    message: Extract<ClientMessage, { type: "set_name" | "set_skin" | "toggle_ready" }>,
   ) {
     const player = connection.state;
     if (!player) return;
@@ -673,6 +683,7 @@ export class GameRoom extends Server<Env> {
       return;
     }
     if (message.type === "set_name") connection.setState({ ...player, name: message.name });
+    else if (message.type === "set_skin") connection.setState({ ...player, skin: message.skin });
     else connection.setState({ ...player, ready: !player.ready });
     this.broadcastRoomState();
   }

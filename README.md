@@ -39,7 +39,7 @@ Open [http://localhost:5173](http://localhost:5173) in 2–4 browser tabs to tes
 
 Player sprites are adapted from CraftPix's free Forest Ranger, Chibi Valkyrie, Fallen Angel, Dark Oracle, and Seer packs under its [Freebie license](https://craftpix.net/file-licenses/). The fallback soldier is from [Zerie's Tiny RPG Character Asset Pack 01](https://zerie.itch.io/tiny-rpg-character-asset-pack). Enemy sprites are adapted from CraftPix's free golem, skeleton crusader, and orc/ogre/goblin packs under the same Freebie license.
 
-At each match start, the server independently assigns each player one of fifteen random skins (three variants from each player pack); duplicates are allowed. Everyone sees the same assignments, which stay fixed through movement, respawns, and room restarts. Skins are cosmetic and do not change stats or collision sizes. The lobby preloads every skin. Player skin IDs live in `src/shared/playerSkins.ts`, with artwork registered in `src/client/playerSkins.ts`. Skins travel with full roster snapshots, not movement deltas or compact ticks.
+Each player starts with a random character on joining the room and can choose from ten skins in the grid above their lobby name. The selected character is highlighted, and every player's portrait appears beside their name. Selections are shared with the room and kept through match starts, respawns, rematches, and room restarts; duplicates are allowed. Characters cannot be changed during a match. Skins are cosmetic and do not change stats or collision sizes. The lobby preloads every skin. Player skin IDs live in `src/shared/playerSkins.ts`, with artwork registered in `src/client/playerSkins.ts`. Skins travel with full roster snapshots, not movement deltas or compact ticks.
 
 The arena background is composed from Szadi art's public-domain RF Catacombs tiles. Walls constrain movement, and characters and pickups spawn inside them.
 
@@ -52,6 +52,12 @@ pnpm sprites:prepare "/path/to/Ogre/PNG/PNG Sequences" src/client/assets/ogre.we
 ```
 
 It selects every second idle frame and every third walking frame, crops all selected frames using one shared transparent boundary to preserve animation alignment, and fits the artwork inside 42×42 pixels. The output is a lossless strip of 9 idle and 8 walking 48×48 frames. Add the resulting file to `src/client/enemySkins.ts` for an enemy, or register its ID and artwork in the player skin registries for a player.
+
+Player pickers and roster portraits use separate 256×256 WebP images generated directly from the original artwork, rather than enlarging gameplay frames. Pass an optional third path to generate a portrait alongside the gameplay strip, then register it in `playerPortraits` in `src/client/playerSkins.ts`:
+
+```sh
+pnpm sprites:prepare "/path/to/Seer_1/PNG/PNG Sequences" src/client/assets/seer-1.webp src/client/assets/seer-1-portrait.webp
+```
 
 Each player receives a random adjective-animal name on connection, which they can edit in the room. Names must contain 1–32 characters, may be duplicated, and are reassigned on reconnect. In the arena, each visible player is labeled with their name, even without sprites. Once all connected players are ready, anyone can start the room. Joining a game in progress, including after a refresh or reconnect, places you in the room as a spectator until the next game. Disconnecting forfeits your current game. The room resets when everyone leaves. Rooms display the latest server-broadcast state for debugging, including PartySocket connection IDs, which are not authenticated identities. The debug view does not expose Durable Object internals or storage.
 If the connection drops, room controls are disabled and the last snapshot may be stale. You can return to the room from the game and leave the room. Movement inputs that arrive after the match ends are ignored.
