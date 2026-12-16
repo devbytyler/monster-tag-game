@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
-import { prepareModDefinitions } from "../shared/mod";
+import { createArenaMods, prepareModDefinitions } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS } from "../shared/playerSkins";
 import { choiceOptions } from "../shared/sample";
@@ -12,6 +12,7 @@ import { HealthHearts } from "./HealthHearts";
 import { ActiveMods } from "./ActiveMods";
 import { getModAppearance } from "./modAppearance";
 import { hasAllSeeing } from "./GameCanvas";
+import { targetAcquisitions } from "./targetCues";
 
 const mocks = vi.hoisted(() => ({
   render: vi.fn(),
@@ -140,6 +141,11 @@ vi.mock("pixi.js", () => {
     height = 4;
     anchor = { y: 0 };
     style: { fill: number | string } = { fill: 0xffffff };
+    constructor(options: { text?: string; style?: object }) {
+      super();
+      this.text = options.text ?? "";
+      this.style = { ...this.style, ...options.style };
+    }
   }
   class Sprite extends Container {
     constructor(public options: { texture: unknown; tint?: string }) {
@@ -161,6 +167,73 @@ vi.mock("pixi.js", () => {
       destroy: vi.fn(),
     }),
   };
+});
+
+describe("enemy target cues", () => {
+  const player = { id: "one", isCursed: true, visible: true, health: 1 };
+  const enemy = { id: "enemy", mods: [] };
+  const live = { started: true, matchElapsedMs: 1, players: [player], enemies: [enemy] };
+  const eye = { name: "all-seeing", allSeeing: true as const, time: 1, duration: 1, stacks: 1 };
+
+  it("alerts on match start, a new enemy, and a different cursed player", () => {
+    expect(targetAcquisitions(null, live)).toEqual([]);
+    expect(targetAcquisitions({ ...live, matchElapsedMs: undefined }, live)).toEqual(["enemy"]);
+    expect(targetAcquisitions(live, live)).toEqual([]);
+    expect(
+      targetAcquisitions(live, { ...live, enemies: [enemy, { ...enemy, id: "new" }] }),
+    ).toEqual(["new"]);
+    expect(targetAcquisitions(live, { ...live, players: [{ ...player, id: "two" }] })).toEqual([
+      "enemy",
+    ]);
+  });
+
+  it("alerts only enemies that regain or retain sight of a newly cursed target", () => {
+    const hidden = { ...live, players: [{ ...player, visible: false }] };
+    const seeing = { ...enemy, id: "seer", mods: [eye] };
+    const withSeer = { ...hidden, enemies: [enemy, seeing] };
+    expect(targetAcquisitions(live, hidden)).toEqual([]);
+    expect(targetAcquisitions(hidden, { ...hidden, enemies: [enemy, seeing] })).toEqual(["seer"]);
+    expect(targetAcquisitions(withSeer, { ...live, enemies: [enemy, seeing] })).toEqual(["enemy"]);
+    expect(
+      targetAcquisitions(withSeer, {
+        ...withSeer,
+        players: [{ ...player, id: "two", visible: false }],
+      }),
+    ).toEqual(["seer"]);
+    expect(
+      targetAcquisitions(withSeer, {
+        ...withSeer,
+        enemies: [enemy, seeing, { ...enemy, id: "new" }],
+      }),
+    ).toEqual([]);
+    expect(targetAcquisitions(withSeer, { ...withSeer, matchElapsedMs: undefined })).toEqual([]);
+  });
+
+  it("draws a brief cue above the visible monster and honors reduced motion", async () => {
+    const preference = { matches: false };
+    vi.stubGlobal("window", { matchMedia: () => preference });
+    const arena = await createArenaRenderer();
+    const monster = { ...enemy, name: "golem-1", visible: true, position: { x: 100, y: 100 } };
+    const cues = new Map([["enemy", 100]]);
+    const draw = (time: number, monsters = [monster]) =>
+      arena.draw(time, [], monsters, [], [], false, Infinity, cues);
+    draw(100);
+    const marker = mocks.render.mock.lastCall?.[0].children[3].children[0];
+    expect(marker.alert.text).toBe("!!");
+    expect(marker.alert.visible).toBe(true);
+    const firstY = marker.alert.position.y;
+    draw(550);
+    expect(marker.alert.position.y).toBeLessThan(firstY);
+    preference.matches = true;
+    draw(550);
+    expect(marker.alert.position.y).toBe(firstY);
+    expect(marker.alert.alpha).toBe(1);
+    draw(1000);
+    expect(marker.alert.visible).toBe(false);
+    draw(200, [{ ...monster, visible: false }]);
+    expect(mocks.render.mock.lastCall?.[0].children[3].children).toHaveLength(0);
+    arena.destroy();
+  });
 });
 
 describe("player trails", () => {
@@ -483,11 +556,72 @@ describe("player skins", () => {
 });
 
 describe("potion pickups", () => {
+  it("reveals collected mystery pickups and floats and fades the icon and name", async () => {
+    const preference = { matches: false };
+    vi.stubGlobal("window", { matchMedia: () => preference });
+    const arena = await createArenaRenderer();
+    const cue = {
+      id: "box",
+      name: "haste",
+      position: { x: 100, y: 100 },
+      startedAt: 0,
+      expiresAt: 1000,
+    };
+    const player = {
+      id: "player",
+      name: "Player",
+      position: { x: 120, y: 100 },
+      velocity: 100,
+      respawnVersion: 0,
+      isLocal: false,
+      isCursed: false,
+      shielded: false,
+      visible: true,
+    };
+    const draw = (time: number) =>
+      arena.draw(time, [player], [], [], [], false, Infinity, undefined, [cue]);
+    draw(0);
+    const marker = mocks.render.mock.lastCall?.[0].children[4].children[0];
+    expect(marker.children[0].children[0].options.texture.source.url).toBe(
+      getModAppearance("haste").sprite,
+    );
+    expect(marker.label.text).toBe("haste");
+    expect(marker.label.style).toEqual(
+      mocks.render.mock.lastCall?.[0].children[2].children[0].label.style,
+    );
+    expect(marker.position.y).toBe(100);
+    draw(500);
+    expect(marker.position.y).toBe(88);
+    expect(marker.alpha).toBe(0.5);
+    preference.matches = true;
+    draw(500);
+    expect(marker.position.y).toBe(100);
+    expect(marker.alpha).toBe(1);
+    draw(1000);
+    expect(mocks.render.mock.lastCall?.[0].children[4].children).toHaveLength(0);
+    arena.destroy();
+  });
+
+  it("warms both hidden and visible appearances for chance-based pickups", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    arena.prepareRoster([]);
+    const markers = mocks.render.mock.lastCall?.[0].children[1].children;
+    const sprites = markers.map(
+      (marker: {
+        children: { children: { options?: { texture?: { source?: { url?: string } } } }[] }[];
+      }) => marker.children[1].children[0].options?.texture?.source?.url,
+    );
+    expect(sprites).toContain(getModAppearance("disorientation").sprite);
+    expect(sprites).toContain(getModAppearance("disorientation", true).sprite);
+    arena.destroy();
+  });
+
   it("adds a soft shadow and subtle bob to every pickup, respecting reduced motion", async () => {
     const motionPreference = { matches: false };
     vi.stubGlobal("window", { matchMedia: () => motionPreference });
     const arena = await createArenaRenderer();
-    const pickups = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all.map((mod, index) =>
+    const pickups = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5, true).map((mod, index) =>
       Object.assign({}, mod, {
         id: `pickup-${index}`,
         position: { x: 20 + index, y: 30 },

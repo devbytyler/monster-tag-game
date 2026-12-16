@@ -1,5 +1,6 @@
 import { safeSpawn, trySafeSpawn, type Position, type SpawnObstacle } from "./arena";
 import { addCharacterMod, clearCharacterMods, isStatLocked } from "./character";
+import { chance } from "./chance";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { every, type Every } from "./every";
@@ -15,6 +16,7 @@ import {
   type ModChoice,
   type ModDefinitions,
   type Mod,
+  type PickupCollection,
 } from "./mod";
 import {
   advancePlayer,
@@ -111,26 +113,15 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   ],
   mods: [
     every(
-      ish(12),
+      ish(5),
       sample([
-        { name: "shield", health: null, time: 10, hidden: true },
-        { name: "haste", velocity: 50, time: 10, hidden: true },
-        { name: "snare", velocity: -50, time: 10, hidden: true },
-        { name: "invisibility", visible: false, time: 10, hidden: true },
-        { name: "magnetism", magnetism: 1, time: 10, hidden: true },
-        { name: "disorientation", reverseControls: true, time: 10, hidden: true },
-      ]),
-    ),
-    every(
-      ish(33),
-      sample([
-        { name: "life", health: 1, time: null },
-        { name: "all-seeing", allSeeing: true, time: 10 },
-        { name: "shield", health: null, time: 10 },
-        { name: "haste", velocity: 50, time: 10 },
-        { name: "snare", velocity: -50, time: 10 },
-        { name: "invisibility", visible: false, time: 10 },
-        { name: "magnetism", magnetism: 1, time: 10 },
+        { name: "shield", health: null, time: 10, hidden: chance(0.4) },
+        { name: "haste", velocity: 50, time: 15, hidden: chance(0.4) },
+        { name: "invisibility", visible: false, time: 15, hidden: chance(0.4) },
+        { name: "magnetism", magnetism: 1, time: 10, hidden: chance(0.4) },
+        { name: "life", health: 1, time: null, hidden: chance(0.6) },
+        { name: "snare", velocity: -999, time: 3, hidden: chance(0.6) },
+        { name: "disorientation", reverseControls: true, time: 5, hidden: chance(0.6) },
       ]),
     ),
   ],
@@ -139,6 +130,7 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
 const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 const NO_EVENTS: readonly GameEvent[] = [];
 const NO_IMPACTS: readonly EnemyImpact[] = [];
+const NO_COLLECTIONS: readonly PickupCollection[] = [];
 
 function validateEnemy({
   name = "enemy",
@@ -392,6 +384,7 @@ type AdvanceContext = {
   cursedRespawned: boolean;
   events: GameEvent[] | undefined;
   impacts: EnemyImpact[] | undefined;
+  collections: PickupCollection[] | undefined;
 };
 
 function validateElapsedTime(state: GameState, dt: number) {
@@ -586,6 +579,7 @@ function collectArenaMods(context: AdvanceContext) {
       continue;
     }
     retained ??= mods.slice(0, index);
+    (context.collections ??= []).push({ id: mod.id, name: mod.name, position: mod.position });
     const { id: _id, position: _position, hidden: _hidden, ...effect } = mod;
     if (collector) {
       const [id, player] = collector;
@@ -777,6 +771,7 @@ export function advanceGame(
   changed: boolean;
   events: readonly GameEvent[];
   impacts: readonly EnemyImpact[];
+  collections: readonly PickupCollection[];
 } {
   validateElapsedTime(state, dt);
   const context: AdvanceContext = {
@@ -799,6 +794,7 @@ export function advanceGame(
     cursedRespawned: false,
     events: undefined,
     impacts: undefined,
+    collections: undefined,
   };
   advancePlayers(context);
   processEnemyHits(context, advanceEnemyMovement(context));
@@ -831,5 +827,6 @@ export function advanceGame(
     changed: context.changed,
     events: context.events ?? NO_EVENTS,
     impacts: context.impacts ?? NO_IMPACTS,
+    collections: context.collections ?? NO_COLLECTIONS,
   };
 }

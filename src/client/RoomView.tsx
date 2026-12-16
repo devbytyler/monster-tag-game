@@ -27,12 +27,19 @@ import {
   type MatchFeedEntry,
   type RoomState,
 } from "../shared/protocol";
-import { GameCanvas, type ImpactCueBatch } from "./GameCanvas";
+import {
+  COLLECTION_CUE_MS,
+  GameCanvas,
+  type CollectionCue,
+  type ImpactCueBatch,
+} from "./GameCanvas";
 import { HealthHearts } from "./HealthHearts";
 import { CharacterPicker, PlayerPortrait } from "./PlayerCharacter";
 import { ActiveMods, updateModIndicator } from "./ActiveMods";
 import type { createArenaRenderer } from "./arenaRenderer";
 import { createSnapshotBuffer } from "./snapshotBuffer";
+import { targetAcquisitions } from "./targetCues";
+import { updateStaminaMeter } from "./staminaMeter";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 type SurvivalTime = { elapsedMs: number; receivedAt: number | null };
@@ -40,7 +47,6 @@ const roomQuery = {
   [SNAPSHOT_VERSION_PARAM]: DELTA_SNAPSHOT_VERSION,
   [MATCH_FEED_PARAM]: MATCH_FEED_VERSION,
 };
-const DEBUG_REFRESH_MS = 100;
 const IMPACT_CUE_MS = 250;
 const INVALID_ROOM_MESSAGE = "Received an invalid room message.";
 const MISSING_SNAPSHOT = "Received a room update without a matching room snapshot.";
@@ -180,11 +186,12 @@ function SurvivalClock({ elapsedMs, receivedAt }: SurvivalTime) {
   }, [elapsedMs, receivedAt]);
 
   return (
-    <p role="timer" className="text-sm text-zinc-300">
-      Time survived:{" "}
-      <span ref={timeRef} className="font-semibold tabular-nums">
-        {formatSurvivalTime(elapsedMs)}
-      </span>
+    <p
+      role="timer"
+      aria-label="Time survived"
+      className="rounded-lg border border-amber-500/25 bg-zinc-950/70 px-3 py-2 text-center font-mono text-3xl font-bold tracking-tight text-amber-300 tabular-nums"
+    >
+      <span ref={timeRef}>{formatSurvivalTime(elapsedMs)}</span>
     </p>
   );
 }
@@ -202,19 +209,18 @@ interface RoomMessageContext {
   acknowledgedStartId: MutableRefObject<number | undefined>;
   inputAllowed: MutableRefObject<boolean>;
   impactCues: MutableRefObject<ImpactCueBatch[]>;
+  collectionCues: MutableRefObject<CollectionCue[]>;
+  targetCues: MutableRefObject<Map<string, number>>;
   gameSnapshot: ReturnType<typeof createSnapshotBuffer<RoomState>>;
   staminaRef: MutableRefObject<HTMLProgressElement | null>;
   exhaustionRef: MutableRefObject<HTMLSpanElement | null>;
   modTimers: MutableRefObject<Map<string, SVGCircleElement>>;
-  detailsRef: MutableRefObject<HTMLDetailsElement | null>;
-  debugTimer: MutableRefObject<ReturnType<typeof setTimeout> | null>;
   setStatus: Dispatch<SetStateAction<ConnectionStatus>>;
   setRoomState: Dispatch<SetStateAction<RoomState | null>>;
   setRoomError: Dispatch<SetStateAction<string | null>>;
   setView: Dispatch<SetStateAction<"room" | "game">>;
   setMatchFeed: Dispatch<SetStateAction<MatchFeedEntry[]>>;
   setSurvivalTime: Dispatch<SetStateAction<SurvivalTime | null>>;
-  updateDebug: (fallback: string) => void;
 }
 
 function requestRoomResync(peer: PartySocket, message: string, context: RoomMessageContext) {
@@ -256,9 +262,18 @@ function nextRoomSnapshot(message: SnapshotMessage, base: RoomState | null): Roo
 
 function updatePlayerMeters(next: RoomState, peer: PartySocket, context: RoomMessageContext) {
   const staminaPlayer = next.players.find((player) => player.id === peer.id);
-  if (staminaPlayer && context.staminaRef.current && context.exhaustionRef.current) {
-    context.staminaRef.current.value = staminaPlayer.stamina;
-    context.exhaustionRef.current.textContent = staminaPlayer.exhaustion > 0 ? "Exhausted" : "";
+  if (staminaPlayer) {
+    if (context.staminaRef.current)
+      updateStaminaMeter(
+        context.staminaRef.current,
+        staminaPlayer.stamina,
+        staminaPlayer.exhaustion,
+      );
+    if (context.exhaustionRef.current) {
+      const status = staminaPlayer.exhaustion > 0 ? "Exhausted" : "";
+      if (context.exhaustionRef.current.textContent !== status)
+        context.exhaustionRef.current.textContent = status;
+    }
   }
   for (const mod of staminaPlayer?.mods ?? []) {
     const element = context.modTimers.current.get(mod.name);
@@ -303,9 +318,22 @@ function updateGameSnapshot(
   if (!previous?.started) {
     context.gameSnapshot.clear();
     context.impactCues.current = [];
+    context.collectionCues.current = [];
+    context.targetCues.current.clear();
     context.setMatchFeed([]);
   }
+  for (const id of targetAcquisitions(previous, next)) context.targetCues.current.set(id, now);
   context.gameSnapshot.push(next, now, next.matchElapsedMs);
+  if (next.collections) {
+    context.collectionCues.current = [
+      ...context.collectionCues.current.filter(({ expiresAt }) => expiresAt > now),
+      ...next.collections.map((collection) => ({
+        ...collection,
+        startedAt: now,
+        expiresAt: now + COLLECTION_CUE_MS,
+      })),
+    ];
+  }
   if (!next.impacts) return;
   const cues = context.impactCues.current.filter(({ expiresAt }) => expiresAt > now);
   cues.push({ impacts: next.impacts, expiresAt: now + IMPACT_CUE_MS });
@@ -325,14 +353,6 @@ function updateRoomPresentation(
   const live = next.started && next.matchElapsedMs !== undefined;
   const wasLive = previous?.started === true && previous.matchElapsedMs !== undefined;
   if (live !== wasLive) context.inputAllowed.current = live;
-  if (!next.started || !previous?.started) {
-    context.updateDebug("Waiting for room state...");
-  } else if (context.detailsRef.current?.open && context.debugTimer.current === null) {
-    context.debugTimer.current = setTimeout(() => {
-      context.debugTimer.current = null;
-      context.updateDebug("Waiting for room state...");
-    }, DEBUG_REFRESH_MS);
-  }
 }
 
 function handleSnapshotMessage(
@@ -387,45 +407,6 @@ function handleRoomSocketMessage(event: MessageEvent, context: RoomMessageContex
 type RoomPlayer = RoomState["players"][number];
 type SendRoomMessage = (message: ClientMessage) => boolean;
 
-function DebugDetails({
-  detailsRef,
-  debugRef,
-  showingGame,
-  status,
-  updateDebug,
-}: {
-  detailsRef: MutableRefObject<HTMLDetailsElement | null>;
-  debugRef: MutableRefObject<HTMLPreElement | null>;
-  showingGame: boolean;
-  status: ConnectionStatus;
-  updateDebug: (fallback: string) => void;
-}) {
-  return (
-    <details
-      ref={detailsRef}
-      onToggle={() =>
-        updateDebug(status === "disconnected" ? "Disconnected." : "Waiting for room state...")
-      }
-      className={
-        showingGame
-          ? "open:space-y-2"
-          : "space-y-2 rounded-xl border border-zinc-800 bg-zinc-950/60 p-4"
-      }
-    >
-      <summary className="cursor-pointer text-sm font-semibold text-zinc-200">
-        Room state (debug)
-      </summary>
-      <p className="text-xs text-zinc-400">Latest server broadcast of connected players.</p>
-      <pre
-        ref={debugRef}
-        className={`font-mono text-xs text-zinc-300 ${showingGame ? "max-h-[25dvh] overflow-auto" : "overflow-x-auto rounded-lg bg-zinc-900 p-3"}`}
-      >
-        Waiting for room state...
-      </pre>
-    </details>
-  );
-}
-
 function MessageBoard({
   connectionNotice,
   errorNotice,
@@ -474,6 +455,23 @@ function MessageBoard({
   );
 }
 
+function ReadyCheck() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="h-4 w-4 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="m5 12 4 4L19 6" />
+    </svg>
+  );
+}
+
 function LobbyPlayers({
   roomState,
   currentPlayer,
@@ -511,12 +509,13 @@ function LobbyPlayers({
               aria-pressed={currentPlayer.ready}
               disabled={!connected || (!renderer && !currentPlayer.ready)}
               onClick={() => sendMessage({ type: "toggle_ready" })}
-              className={`h-11 cursor-pointer rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`inline-flex h-11 min-w-20 cursor-pointer items-center justify-center gap-1 rounded-lg border px-3 font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
                 currentPlayer.ready
                   ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
                   : "border-zinc-700 text-zinc-200 hover:bg-zinc-800"
               }`}
             >
+              {currentPlayer.ready && <ReadyCheck />}
               Ready
             </button>
           </div>
@@ -528,7 +527,12 @@ function LobbyPlayers({
           <li key={player.id} className="flex items-center gap-2">
             <PlayerPortrait skin={player.skin} />
             <span className="min-w-0 flex-1 break-all">{player.name}</span>
-            <span className="shrink-0 text-xs text-zinc-400">
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 text-xs ${
+                player.ready ? "font-medium text-emerald-400" : "text-zinc-400"
+              }`}
+            >
+              {player.ready && <ReadyCheck />}
               {player.ready ? "Ready" : "Not ready"}
             </span>
           </li>
@@ -606,12 +610,6 @@ function LobbyPanel({
           </>
         ) : (
           <>
-            <div className="flex items-center justify-between text-sm">
-              <span className="text-zinc-400">Players Connected</span>
-              <span className="font-mono font-semibold text-zinc-100">
-                {roomState ? roomState.players.length : "—"}
-              </span>
-            </div>
             {roomState && (
               <LobbyPlayers
                 roomState={roomState}
@@ -674,6 +672,8 @@ function GamePanel({
   renderer,
   renderFailed,
   impactCues,
+  collectionCues,
+  targetCues,
   gameSnapshot,
   socketId,
   playingGame,
@@ -696,6 +696,8 @@ function GamePanel({
   renderer: Awaited<ReturnType<typeof createArenaRenderer>> | null;
   renderFailed: boolean;
   impactCues: MutableRefObject<ImpactCueBatch[]>;
+  collectionCues: MutableRefObject<CollectionCue[]>;
+  targetCues: MutableRefObject<Map<string, number>>;
   gameSnapshot: ReturnType<typeof createSnapshotBuffer<RoomState>>;
   socketId: string;
   playingGame: boolean;
@@ -721,6 +723,8 @@ function GamePanel({
         renderer={renderer}
         renderFailed={renderFailed}
         impactCues={impactCues}
+        collectionCues={collectionCues}
+        targetCues={targetCues}
         snapshot={gameSnapshot}
         currentPlayerId={socketId}
         enabled={playingGame}
@@ -756,28 +760,38 @@ function GamePanel({
                 )}
               </div>
               <div className="space-y-1">
-                <div className="flex justify-between">
+                <div className="flex justify-between text-xs font-semibold tracking-wide uppercase">
                   <label htmlFor="stamina">Stamina</label>
                   <span
                     ref={(element) => {
                       exhaustionRef.current = element;
                       const player = snapshot.current?.players.find((item) => item.id === socketId);
-                      if (element)
-                        element.textContent = player && player.exhaustion > 0 ? "Exhausted" : "";
+                      if (element) {
+                        const status = player && player.exhaustion > 0 ? "Exhausted" : "";
+                        if (element.textContent !== status) element.textContent = status;
+                      }
                     }}
-                    className="text-amber-400"
+                    id="stamina-exhaustion"
+                    aria-live="polite"
+                    className="text-yellow-300"
                   />
                 </div>
                 <progress
                   ref={(element) => {
                     staminaRef.current = element;
                     const player = snapshot.current?.players.find((item) => item.id === socketId);
-                    if (element) element.value = player?.stamina ?? MAX_STAMINA;
+                    if (element)
+                      updateStaminaMeter(
+                        element,
+                        player?.stamina ?? MAX_STAMINA,
+                        player?.exhaustion ?? 0,
+                      );
                   }}
                   id="stamina"
+                  aria-describedby="stamina-exhaustion"
                   max={MAX_STAMINA}
                   defaultValue={MAX_STAMINA}
-                  className="h-2 w-full accent-emerald-400"
+                  className="stamina-meter"
                 />
               </div>
             </div>
@@ -822,12 +836,11 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   );
   const [gameSnapshot] = useState(() => createSnapshotBuffer<RoomState>(smoothing));
   const impactCues = useRef<ImpactCueBatch[]>([]);
+  const collectionCues = useRef<CollectionCue[]>([]);
+  const targetCues = useRef(new Map<string, number>());
   const hasTickBaseline = useRef(false);
   const resyncRequested = useRef(false);
   const acknowledgedStartId = useRef<number | undefined>(undefined);
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  const debugRef = useRef<HTMLPreElement>(null);
-  const debugTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputAllowed = useRef(false);
   const staminaRef = useRef<HTMLProgressElement>(null);
   const exhaustionRef = useRef<HTMLSpanElement>(null);
@@ -865,25 +878,6 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     if (view === "room" && roomState && !roomState.started)
       renderer?.prepareRoster(roomState.players);
   }, [renderer, roomState, view]);
-  useEffect(
-    () => () => {
-      if (debugTimer.current !== null) clearTimeout(debugTimer.current);
-    },
-    [],
-  );
-
-  const updateDebug = (fallback: string) => {
-    if (debugTimer.current !== null) {
-      clearTimeout(debugTimer.current);
-      debugTimer.current = null;
-    }
-    if (debugRef.current && detailsRef.current?.open) {
-      debugRef.current.textContent = snapshot.current
-        ? JSON.stringify(snapshot.current, null, 2)
-        : fallback;
-    }
-  };
-
   const socket = usePartySocket({
     party: "game-room",
     room: roomCode,
@@ -902,7 +896,8 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       snapshot.current = null;
       gameSnapshot.clear();
       impactCues.current = [];
-      updateDebug("Waiting for room state...");
+      collectionCues.current = [];
+      targetCues.current.clear();
     },
     onClose() {
       setStatus("disconnected");
@@ -916,7 +911,6 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
             }
           : time,
       );
-      updateDebug("Disconnected.");
     },
     onMessage(event) {
       handleRoomSocketMessage(event, {
@@ -926,19 +920,18 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         acknowledgedStartId,
         inputAllowed,
         impactCues,
+        collectionCues,
+        targetCues,
         gameSnapshot,
         staminaRef,
         exhaustionRef,
         modTimers,
-        detailsRef,
-        debugTimer,
         setStatus,
         setRoomState,
         setRoomError,
         setView,
         setMatchFeed,
         setSurvivalTime,
-        updateDebug,
       });
     },
   });
@@ -1035,6 +1028,8 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           renderer={renderer}
           renderFailed={renderFailed}
           impactCues={impactCues}
+          collectionCues={collectionCues}
+          targetCues={targetCues}
           gameSnapshot={gameSnapshot}
           socketId={socket.id}
           playingGame={playingGame}
@@ -1080,14 +1075,6 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           setView={setView}
         />
       )}
-
-      <DebugDetails
-        detailsRef={detailsRef}
-        debugRef={debugRef}
-        showingGame={showingGame}
-        status={status}
-        updateDebug={updateDebug}
-      />
     </div>
   );
 }

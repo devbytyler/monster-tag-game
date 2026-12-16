@@ -45,7 +45,6 @@ export function CharacterPicker({
 }) {
   return (
     <fieldset disabled={disabled} className="min-w-0">
-      <legend className="mb-2 text-xs font-medium text-zinc-400">Your character</legend>
       <div className="grid grid-cols-5 gap-2">
         {PLAYER_SKINS.map((skin) => {
           const name = characterName(skin);

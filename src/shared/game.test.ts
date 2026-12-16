@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ENEMY_RADIUS } from "./enemy";
 import { addCharacterMod } from "./character";
+import { chance } from "./chance";
 import {
   advanceGame,
   createGame,
@@ -61,22 +62,24 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
-  it("spawns hidden disorientation and reverses movement after collection", () => {
-    expect(prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all).toContainEqual({
+  it("includes disorientation and reverses movement after collection", () => {
+    const definition = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all.find(
+      (mod) => mod.name === "disorientation",
+    );
+    expect(definition).toEqual({
       name: "disorientation",
       reverseControls: true,
-      time: 10,
-      hidden: true,
+      time: 5,
+      hidden: chance(0.6),
     });
+    if (!definition) throw new Error("Missing disorientation pickup.");
     const base = playersAt([
       ["one", 100, 100],
       ["two", 400, 100],
     ]);
     const pickup = {
       id: "mushroom",
-      name: "disorientation",
-      reverseControls: true as const,
-      time: 10,
+      ...definition,
       hidden: true,
       position: { x: 100, y: 100 },
     };
@@ -178,6 +181,40 @@ describe("game simulation", () => {
     expect(state.health.get("one")).toBe(2);
   });
 
+  it("reports the actual collection position of a magnetically moved pickup", () => {
+    const base = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 100],
+    ]);
+    const player = base.activePlayers.get("one")!;
+    const result = advanceGame(
+      {
+        ...base,
+        activePlayers: new Map(base.activePlayers).set(
+          "one",
+          addCharacterMod(player, { name: "magnetism", magnetism: 5, time: 10 }),
+        ),
+        arenaMods: [
+          {
+            id: "box",
+            name: "life",
+            health: 1,
+            time: null,
+            hidden: true,
+            position: { x: 150, y: 100 },
+          },
+        ],
+      },
+      new Map(),
+      1,
+      random,
+    );
+    expect(result.collections).toHaveLength(1);
+    expect(result.collections[0]).toMatchObject({ id: "box", name: "life", position: { y: 100 } });
+    expect(result.collections[0].position.x).toBeGreaterThan(100);
+    expect(result.collections[0].position.x).toBeLessThan(150);
+  });
+
   it("keeps random and fallback spawns inside the walls", () => {
     const edge = ARENA_PLAY_INSET + PLAYER_RADIUS;
     expect(trySafeSpawn(PLAYER_RADIUS, [], () => 0)).toEqual({ x: edge, y: edge });
@@ -196,19 +233,32 @@ describe("game simulation", () => {
     expect(fallback).not.toEqual({ x: edge, y: edge });
   });
 
-  it("includes the snare pickup with its existing slowing effect", () => {
+  it("applies the configured snare and restores movement when it expires", () => {
     const mods = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all;
-    expect(mods).toContainEqual(
-      expect.objectContaining({ name: "snare", velocity: -50, time: 10 }),
-    );
+    const snare = mods.find((mod) => mod.name === "snare");
+    expect(snare).toEqual({ name: "snare", velocity: -999, time: 3, hidden: chance(0.6) });
+    if (!snare) throw new Error("Missing snare pickup.");
     expect(mods.some((mod) => mod.name === "drag")).toBe(false);
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 100],
+    ]);
+    const collected = advanceGame(
+      {
+        ...initial,
+        arenaMods: [{ ...snare, id: "snare", hidden: true, position: { x: 100, y: 100 } }],
+      },
+      new Map(),
+      0,
+      random,
+    ).state;
+    const input = new Map([["one", { x: 1, y: 0 }]]);
+    const slowed = advanceGame(collected, input, 1, random).state;
+    expect(slowed.activePlayers.get("one")?.position.x).toBe(100);
+    const recovered = advanceGame(slowed, input, 2.5, random).state;
+    expect(recovered.activePlayers.get("one")?.position.x).toBeCloseTo(105);
   });
-  it("spawns and applies All-Seeing on collection", () => {
-    expect(prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all).toContainEqual({
-      name: "all-seeing",
-      allSeeing: true,
-      time: 10,
-    });
+  it("applies All-Seeing on collection", () => {
     const game = playersAt([
       ["one", 100, 100],
       ["two", 200, 100],
@@ -256,9 +306,10 @@ describe("game simulation", () => {
     };
     const collected = advanceGame(state, new Map(), 0.1, random);
     expect(collected.state.enemies[0].mods).toMatchObject([{ allSeeing: true }]);
-    expect(collected.state.enemies[0].position).toEqual(game.enemies[0].position);
+    expect(collected.state.enemies[0].position.y).toBeGreaterThan(game.enemies[0].position.y);
     const next = advanceGame(collected.state, new Map(), 0.1, random);
-    expect(next.state.enemies[0].position.x).toBeLessThan(game.enemies[0].position.x);
+    expect(next.state.enemies[0].position.x).toBeLessThan(collected.state.enemies[0].position.x);
+    expect(next.state.enemies[0].position.y).toBeLessThan(collected.state.enemies[0].position.y);
     expect(next.state.activePlayers.get(targetId)?.visible).toBe(false);
   });
   it("lets players and enemies collect invisibility, pass the curse, and take hits", () => {
@@ -475,6 +526,16 @@ describe("game simulation", () => {
         mods: [life, every(3, { name: "life", velocity: 1, time: 10 })],
       }),
     ).toThrow("Invalid mod at index 1");
+  });
+
+  it("rolls a fresh hidden chance for each scheduled spawn", () => {
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], () => 0.5, {
+      enemies: [],
+      mods: [every(3, { name: "life", health: 1, time: null, hidden: chance(0.5) })],
+    });
+    const first = advanceGame(game, new Map(), 3, () => 0).state;
+    const second = advanceGame(first, new Map(), 3, () => 0.99).state;
+    expect(second.arenaMods.map((mod) => mod.hidden)).toEqual([true, false]);
   });
 
   it("samples each ish interval when the schedule starts and after each spawn", () => {
@@ -982,6 +1043,7 @@ describe("game simulation", () => {
       name: "haste",
       velocity: 50,
       time: 10,
+      hidden: true,
     };
     const collected = advanceGame({ ...initial, arenaMods: [mod] }, new Map(), 0, random);
     expect(collected.changed).toBe(true);
@@ -990,6 +1052,9 @@ describe("game simulation", () => {
       { type: "player_cursed", id: "two" },
     ]);
     expect(collected.state.arenaMods).toEqual([]);
+    expect(collected.collections).toEqual([
+      { id: "pickup", name: "haste", position: { x: 100, y: 100 } },
+    ]);
     expect(collected.state.activePlayers.get("one")?.mods).toEqual([
       { name: "haste", velocity: 50, time: 10, duration: 10, stacks: 1 },
     ]);
@@ -1059,6 +1124,9 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "enemy", id: "enemy-1", pickup: "haste" },
     ]);
     expect(collected.state.enemies[0].position).toEqual({ x: 108, y: 100 });
+    expect(collected.collections).toEqual([
+      { id: "pickup", name: "haste", position: { x: 118, y: 100 } },
+    ]);
     expect(collected.state.enemies[0].mods).toEqual([
       { name: "haste", velocity: 50, time: 10, duration: 10, stacks: 1 },
     ]);
@@ -1067,13 +1135,14 @@ describe("game simulation", () => {
     const boosted = advanceGame(collected.state, new Map(), 1, random);
     expect(boosted.state.enemies[0].position).toEqual({ x: 166, y: 100 });
 
-    const stationary = {
+    const idle = {
       ...boosted.state,
       curse: { cursedPlayerId: null, immunity: new Map<string, number>() },
     };
-    const expired = advanceGame(stationary, new Map(), 9, random);
+    const expired = advanceGame(idle, new Map(), 9, random);
     expect(expired.state.enemies[0].mods).toEqual([]);
-    expect(expired.state.enemies[0].position).toEqual({ x: 166, y: 100 });
+    expect(expired.state.enemies[0].position).not.toEqual({ x: 166, y: 100 });
+    expect(expired.state.enemies[0].velocity).toBe(8);
     expect(expired.changed).toBe(true);
     const resumed = advanceGame(
       { ...expired.state, curse: { cursedPlayerId: "one", immunity: new Map() } },
@@ -1081,7 +1150,12 @@ describe("game simulation", () => {
       1,
       random,
     );
-    expect(resumed.state.enemies[0].position).toEqual({ x: 174, y: 100 });
+    expect(resumed.state.enemies[0].position.x).toBeGreaterThan(
+      expired.state.enemies[0].position.x,
+    );
+    expect(resumed.state.enemies[0].position.y).toBeGreaterThan(
+      expired.state.enemies[0].position.y,
+    );
   });
 
   it("gives a contested pickup to one collector, prioritizing players", () => {
@@ -1159,6 +1233,10 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "player", id: "two", pickup: "life" },
     ]);
     expect(result.impacts).toEqual([]);
+    expect(result.collections).toEqual([
+      { id: "damage", name: "damage", position },
+      { id: "life", name: "life", position },
+    ]);
     expect(result.state.activePlayers.has("one")).toBe(false);
     expect(result.state.health.get("two")).toBe(2);
     expect(result.state.curse.cursedPlayerId).toBeNull();

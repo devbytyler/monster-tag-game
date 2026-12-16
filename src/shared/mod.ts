@@ -7,6 +7,7 @@ import {
   type Position,
 } from "./arena";
 import type { CharacterStats } from "./character";
+import { rollChance, type Chance } from "./chance";
 import { every, type Every } from "./every";
 import { choiceOptions, resolveChoice, type Choice } from "./sample";
 
@@ -38,15 +39,29 @@ type ModEffect =
       time: number;
     } & Partial<Record<Exclude<ModStat, "reverseControls">, never>>);
 export type Mod = { name: string; hidden?: boolean } & ModEffect;
+export type ModDefinition = { name: string; hidden?: boolean | Chance } & ModEffect;
 export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
-export type ModChoice = Choice<Mod>;
+export type PickupCollection = Pick<ArenaMod, "id" | "name" | "position">;
+export type ModChoice = Choice<ModDefinition>;
 type ModEntry = ModChoice | Every<ModChoice>;
 export type ModDefinitions = Iterable<ModEntry | Iterable<ModEntry>>;
 
 function validHidden(hidden: unknown): boolean {
-  return hidden === undefined || typeof hidden === "boolean";
+  return (
+    hidden === undefined ||
+    typeof hidden === "boolean" ||
+    (typeof hidden === "object" &&
+      hidden !== null &&
+      "kind" in hidden &&
+      hidden.kind === "chance" &&
+      "probability" in hidden &&
+      typeof hidden.probability === "number" &&
+      Number.isFinite(hidden.probability) &&
+      hidden.probability >= 0 &&
+      hidden.probability <= 1)
+  );
 }
 
 function validAmount(stat: ModStat | undefined, amount: unknown, time: number | null): boolean {
@@ -56,7 +71,7 @@ function validAmount(stat: ModStat | undefined, amount: unknown, time: number | 
 }
 
 function validateMod(
-  mod: Mod,
+  mod: ModDefinition,
   definition: { stat: ModStat; locked: boolean } | undefined,
   index: number,
 ): { stat: ModStat; locked: boolean } {
@@ -106,7 +121,7 @@ export function modStat(mod: Mod): ModStat {
 export function prepareModDefinitions(entries: ModDefinitions): {
   immediate: ModChoice[];
   scheduled: Every<ModChoice>[];
-  all: Mod[];
+  all: ModDefinition[];
 } {
   const flattened: ModEntry[] = [];
   for (const entry of entries) {
@@ -118,7 +133,7 @@ export function prepareModDefinitions(entries: ModDefinitions): {
   }
   const immediate: ModChoice[] = [];
   const scheduled: Every<ModChoice>[] = [];
-  const all: Mod[] = [];
+  const all: ModDefinition[] = [];
   const definitions = new Map<string, { stat: ModStat; locked: boolean }>();
   flattened.forEach((entry, index) => {
     const rule =
@@ -134,6 +149,12 @@ export function prepareModDefinitions(entries: ModDefinitions): {
   return { immediate, scheduled, all };
 }
 
+function resolveMod(choice: ModChoice, random: () => number): Mod {
+  const { hidden, ...mod } = resolveChoice(choice, random);
+  if (hidden === undefined) return mod;
+  return { ...mod, hidden: typeof hidden === "object" ? rollChance(hidden, random) : hidden };
+}
+
 export function createArenaMods(
   entries: ModDefinitions,
   random: () => number,
@@ -142,7 +163,7 @@ export function createArenaMods(
   const prepared = prepareModDefinitions(entries);
   const mods = includeScheduled ? prepared.all : prepared.immediate;
   return mods.map((choice, index) => {
-    const mod = resolveChoice(choice, random);
+    const mod = resolveMod(choice, random);
     const x =
       ARENA_PLAY_INSET +
       ((ARENA_WIDTH - 2 * ARENA_PLAY_INSET) * (index + 0.25 + random() * 0.5)) / mods.length;
@@ -163,7 +184,7 @@ export function createArenaMods(
  * const pickup = spawnArenaMod(life, "mod-1", () => 0.5);
  */
 export function spawnArenaMod(choice: ModChoice, id: string, random: () => number): ArenaMod {
-  const mod = resolveChoice(choice, random);
+  const mod = resolveMod(choice, random);
   return {
     ...mod,
     id,

@@ -2,6 +2,7 @@ import { Server, type Connection, type ConnectionContext } from "partyserver";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
 import type { EnemyImpact } from "../shared/enemy";
+import type { PickupCollection } from "../shared/mod";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
 import {
   PLAYER_ACCELERATION,
@@ -129,11 +130,16 @@ export class GameRoom extends Server<Env> {
         this.matchTick % TICK_RATE === 0 &&
         [...this.game.activePlayers.values()].some((player) => player.mods.length > 0);
       const impacts = result.impacts.length > 0 ? result.impacts : undefined;
+      const collections = result.collections.length > 0 ? result.collections : undefined;
       this.inputChanged = false;
-      if (gameOutcome(this.game)) this.finishGame(undefined, impacts);
+      if (gameOutcome(this.game)) this.finishGame(undefined, impacts, collections);
       else if (changed || refreshMods) {
-        if (eliminated || pickupMoves(previousPickups, result.state.arenaMods) === null) {
-          this.broadcastRoomState(undefined, impacts);
+        if (
+          eliminated ||
+          collections ||
+          pickupMoves(previousPickups, result.state.arenaMods) === null
+        ) {
+          this.broadcastRoomState(undefined, impacts, undefined, collections);
         } else {
           this.broadcastGameTick(result.events.length > 0, impacts, refreshMods, previousPickups);
         }
@@ -143,13 +149,17 @@ export class GameRoom extends Server<Env> {
     scheduleTick();
   }
 
-  private finishGame(excludeId?: string, impacts?: readonly EnemyImpact[]) {
+  private finishGame(
+    excludeId?: string,
+    impacts?: readonly EnemyImpact[],
+    collections?: readonly PickupCollection[],
+  ) {
     if (!this.game) throw new Error("Cannot finish a game that has not started.");
     const outcome = gameOutcome(this.game);
     if (!outcome) throw new Error("Cannot finish a game that is still in progress.");
     const players = this.getPlayers(excludeId);
     const winner = players.find((player) => player.id === outcome.winnerId)?.name ?? null;
-    this.broadcastRoomState(players, impacts);
+    this.broadcastRoomState(players, impacts, undefined, collections);
     const subscribers = [...this.getConnections<PlayerState>()].filter(
       (connection) => connection.id !== excludeId && connection.state?.matchFeed,
     );
@@ -357,7 +367,12 @@ export class GameRoom extends Server<Env> {
   }
 
   private getEnemies(): RoomState["enemies"] {
-    return this.game?.enemies.map((enemy) => ({ ...enemy, mods: [...enemy.mods] })) ?? [];
+    return (
+      this.game?.enemies.map(({ idleAngle: _idleAngle, ...enemy }) => ({
+        ...enemy,
+        mods: [...enemy.mods],
+      })) ?? []
+    );
   }
 
   private getMatchElapsedMs() {
@@ -369,6 +384,7 @@ export class GameRoom extends Server<Env> {
     enemies = this.getEnemies(),
     impacts?: readonly EnemyImpact[],
     matchElapsedMs = this.getMatchElapsedMs(),
+    collections?: readonly PickupCollection[],
   ): RoomState {
     return {
       type: "room_state",
@@ -381,6 +397,7 @@ export class GameRoom extends Server<Env> {
       enemies,
       players,
       impacts,
+      collections,
     };
   }
 
@@ -388,9 +405,10 @@ export class GameRoom extends Server<Env> {
     players = this.getPlayers(),
     impacts?: readonly EnemyImpact[],
     excludeId?: string,
+    collections?: readonly PickupCollection[],
   ) {
     this.compactFrames = 0;
-    this.deltaBase = this.roomState(players, undefined, impacts);
+    this.deltaBase = this.roomState(players, undefined, impacts, undefined, collections);
     const message = JSON.stringify(this.deltaBase);
     if (excludeId) this.broadcast(message, [excludeId]);
     else this.broadcast(message);
@@ -548,7 +566,7 @@ export class GameRoom extends Server<Env> {
         return;
       case "resync": {
         const state = this.deltaBase ?? this.roomState(this.getPlayers());
-        connection.send(JSON.stringify({ ...state, impacts: undefined }));
+        connection.send(JSON.stringify({ ...state, impacts: undefined, collections: undefined }));
         return;
       }
       case "arena_ready":

@@ -13,15 +13,49 @@ export const ENEMY_RADIUS = 8;
 // Enemy frames are 24 pixels wide after scaling.
 export const ENEMY_SIDE_EDGE = ARENA_SIDE_WALL + 12;
 const ENEMY_EDGE = ARENA_PLAY_INSET + ENEMY_RADIUS;
+const IDLE_RADIUS = 12;
+const IDLE_SPEED = 15;
 
 export interface Enemy extends Character {
   id: string;
   name: string;
+  idleAngle?: number;
 }
 
 export interface EnemyImpact {
   playerPosition: Position;
   enemyPosition: Position;
+}
+
+function idleEnemy(enemy: Enemy, dt: number): Enemy {
+  let current = enemy;
+  let angle = enemy.idleAngle ?? 0;
+  let remaining = dt;
+  while (remaining > 0) {
+    const duration = current.mods.reduce((time, mod) => Math.min(time, mod.time), remaining);
+    const speed = Math.min(IDLE_SPEED, Math.max(0, current.velocity) * 0.35);
+    const nextAngle = (angle + (speed * duration) / IDLE_RADIUS) % (2 * Math.PI);
+    const position = {
+      x: Math.max(
+        ENEMY_SIDE_EDGE,
+        Math.min(
+          ARENA_WIDTH - ENEMY_SIDE_EDGE,
+          current.position.x + IDLE_RADIUS * (Math.cos(nextAngle) - Math.cos(angle)),
+        ),
+      ),
+      y: Math.max(
+        ENEMY_EDGE,
+        Math.min(
+          ARENA_HEIGHT - ENEMY_EDGE,
+          current.position.y + IDLE_RADIUS * (Math.sin(nextAngle) - Math.sin(angle)),
+        ),
+      ),
+    };
+    current = { ...advanceCharacterMotion(current, duration, 0).character, position };
+    angle = nextAngle;
+    remaining -= duration;
+  }
+  return { ...current, idleAngle: angle };
 }
 
 export function advanceEnemies(
@@ -32,39 +66,44 @@ export function advanceEnemies(
 ): { enemies: Enemy[]; hits: { id: string; enemyPosition: Position }[] } {
   const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
+    const { idleAngle: _idleAngle, ...pursuing } = enemy;
     const sightTime =
       target && !target.visible
         ? enemy.mods.reduce((time, mod) => (mod.allSeeing ? Math.max(time, mod.time) : time), 0)
-        : dt;
+        : target
+          ? dt
+          : 0;
     const canChase = target && (target.visible || sightTime > 0);
-    const targetX = canChase
-      ? Math.max(ENEMY_SIDE_EDGE, Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, target.position.x))
-      : enemy.position.x;
-    const targetY = canChase
-      ? Math.max(ENEMY_EDGE, Math.min(ARENA_HEIGHT - ENEMY_EDGE, target.position.y))
-      : enemy.position.y;
+    if (!canChase) return dt > 0 ? idleEnemy(enemy, dt) : enemy;
+    const targetX = Math.max(
+      ENEMY_SIDE_EDGE,
+      Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, target.position.x),
+    );
+    const targetY = Math.max(ENEMY_EDGE, Math.min(ARENA_HEIGHT - ENEMY_EDGE, target.position.y));
     const dx = targetX - enemy.position.x;
     const dy = targetY - enemy.position.y;
     const distance = Math.hypot(dx, dy);
     const chaseTime = Math.min(dt, sightTime);
-    const motion = advanceCharacterMotion(enemy, chaseTime, distance);
-    const character = advanceCharacterMotion(motion.character, dt - chaseTime, 0).character;
+    const motion = advanceCharacterMotion(pursuing, chaseTime, distance);
+    const character = motion.character;
     const step = motion.distance;
-    if (distance === 0) return character;
-    if (step === distance) return { ...character, position: { x: targetX, y: targetY } };
-    return {
-      ...character,
-      position: {
-        x: Math.max(
-          ENEMY_SIDE_EDGE,
-          Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, enemy.position.x + (dx / distance) * step),
-        ),
-        y: Math.max(
-          ENEMY_EDGE,
-          Math.min(ARENA_HEIGHT - ENEMY_EDGE, enemy.position.y + (dy / distance) * step),
-        ),
-      },
-    };
+    const position =
+      distance === 0
+        ? enemy.position
+        : step === distance
+          ? { x: targetX, y: targetY }
+          : {
+              x: Math.max(
+                ENEMY_SIDE_EDGE,
+                Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, enemy.position.x + (dx / distance) * step),
+              ),
+              y: Math.max(
+                ENEMY_EDGE,
+                Math.min(ARENA_HEIGHT - ENEMY_EDGE, enemy.position.y + (dy / distance) * step),
+              ),
+            };
+    const chased = { ...character, position };
+    return dt > chaseTime ? idleEnemy(chased, dt - chaseTime) : chased;
   });
   const hits = [];
   for (const player of players) {

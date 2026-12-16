@@ -21,6 +21,8 @@ import potionBaseUrl from "./assets/potion-base.webp";
 import potionTintUrl from "./assets/potion-tint.webp";
 import arenaBackgroundUrl from "./assets/catacomb-arena.webp";
 import { createVelocityTrail } from "./velocityTrail";
+import { TARGET_CUE_MS } from "./targetCues";
+import type { CollectionCue } from "./GameCanvas";
 
 const MARKER_RADIUS = 7;
 const MYSTERY_BOX_SIZE = 21;
@@ -29,10 +31,16 @@ const SHIELD_RADIUS = 13;
 const PICKUP_BOB_PERIOD_MS = 2200;
 const PICKUP_BOB_HEIGHT = 1.2;
 const PLAYER_LABEL_OFFSET = 12;
+const NAMEPLATE_STYLE = {
+  fill: 0xffffff,
+  stroke: { color: 0x09090b, width: 1 },
+  fontFamily: "sans-serif",
+  fontSize: 6,
+};
 const CURSE_PULSE_MS = 2000;
 const CURSE_THREAT_DISTANCE = 300;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber and sees a steady pulsing red arena boundary that tightens as an enemy approaches. Shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, disorientation pickups are mushrooms, and hidden pickups are mystery boxes.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber and sees a steady pulsing red arena boundary that tightens as an enemy approaches. Shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots, with exclamation marks when they acquire a target. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, disorientation pickups are mushrooms, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -114,12 +122,7 @@ function createPlayerMarker(
   const curse = createCurse(curseGlow);
   const label = new Text({
     text: player.name,
-    style: {
-      fill: 0xffffff,
-      stroke: { color: 0x09090b, width: 1 },
-      fontFamily: "sans-serif",
-      fontSize: 6,
-    },
+    style: NAMEPLATE_STYLE,
     resolution: 2,
     anchor: { x: 0.5, y: 0 },
   });
@@ -196,13 +199,30 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
   let preview = getSkin(name)?.create();
   let body: Container =
     preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc);
+  const alert = new Text({
+    text: "!!",
+    style: {
+      fill: 0xffe45c,
+      stroke: { color: 0x4a1908, width: 2 },
+      fontFamily: "sans-serif",
+      fontSize: 14,
+      fontWeight: "bold",
+    },
+    resolution: 2,
+    anchor: 0.5,
+  });
+  alert.visible = false;
   const container = new Container();
-  container.addChild(body);
+  container.addChild(body, alert);
   return Object.assign(container, {
+    alert,
     reset() {
       preview?.reset();
+      alert.visible = true;
+      alert.position.set(0, -22);
+      alert.alpha = 1;
     },
-    update(enemy: EnemyMarker, now: number) {
+    update(enemy: EnemyMarker, now: number, startedAt: number | undefined, reducedMotion: boolean) {
       if (currentName !== enemy.name) {
         currentName = enemy.name;
         container.removeChild(body);
@@ -210,14 +230,22 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
         preview = getSkin(currentName)?.create();
         body = preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc);
         container.addChild(body);
+        container.removeChild(alert);
+        container.addChild(alert);
       }
       preview?.update(enemy.position, now);
+      const progress = startedAt === undefined ? 1 : Math.max(0, (now - startedAt) / TARGET_CUE_MS);
+      alert.visible = progress < 1;
+      if (alert.visible) {
+        alert.position.set(0, -22 - (reducedMotion ? 0 : progress * 6));
+        alert.alpha = reducedMotion ? 1 : Math.min(1, (1 - progress) * 4);
+      }
     },
   });
 }
 
 function createPickupContent(
-  mod: ArenaMod,
+  mod: Pick<ArenaMod, "name">,
   hidden: boolean,
   potion: readonly [Texture, Texture] | null,
   sprites: ReadonlyMap<string, Texture | null>,
@@ -461,6 +489,18 @@ export async function createArenaRenderer() {
   const enemies = markerLayer<EnemyMarker, ReturnType<typeof createEnemyMarker>>((enemy) =>
     createEnemyMarker(enemy.name, getSkin),
   );
+  const collections = markerLayer((cue: CollectionCue) => {
+    const container = new Container();
+    const label = new Text({
+      text: cue.name,
+      style: NAMEPLATE_STYLE,
+      resolution: 2,
+      anchor: { x: 0.5, y: 0 },
+    });
+    label.position.set(0, 10);
+    container.addChild(createPickupContent(cue, false, potion, pickupSprites), label);
+    return Object.assign(container, { label });
+  });
   const impacts = new Graphics();
   const curseBoundary = new Graphics();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -469,12 +509,21 @@ export async function createArenaRenderer() {
     pickups.container,
     players.container,
     enemies.container,
+    collections.container,
     impacts,
     curseBoundary,
   );
 
-  const pickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0.5, true).map((mod) =>
-    Object.assign(mod, { id: `preview-${mod.id}` }),
+  const visiblePickupLayout = createArenaMods(
+    DEFAULT_GAME_CONFIG.mods,
+    () => 1 - Number.EPSILON,
+    true,
+  );
+  const hiddenPickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0, true).filter(
+    (mod, index) => mod.hidden !== visiblePickupLayout[index].hidden,
+  );
+  const pickupLayout = [...visiblePickupLayout, ...hiddenPickupLayout].map((mod, index) =>
+    Object.assign(mod, { id: `preview-${index}` }),
   );
   const enemyLayout = monsters.map(([name], index) => ({
     id: `enemy-${index + 1}`,
@@ -546,6 +595,8 @@ export async function createArenaRenderer() {
       cues: readonly { impacts: readonly EnemyImpact[] }[],
       allSeeing = false,
       cursedThreatDistance = Infinity,
+      targetCues?: ReadonlyMap<string, number>,
+      collectionCues: readonly CollectionCue[] = [],
     ) {
       preparedRoster = null;
       pickups.sync(arenaMods, (view, mod) => {
@@ -603,7 +654,25 @@ export async function createArenaRenderer() {
         view.preview?.update(player.position, now);
         view.updateTrail(player, now, reducedMotion.matches);
       });
-      syncCharacters(enemies, visibleEnemies, allSeeing, (view, enemy) => view.update(enemy, now));
+      syncCharacters(enemies, visibleEnemies, allSeeing, (view, enemy) =>
+        view.update(enemy, now, targetCues?.get(enemy.id), reducedMotion.matches),
+      );
+      collections.sync(
+        collectionCues.filter((cue) => now < cue.expiresAt),
+        (view, cue) => {
+          const progress = Math.max(0, (now - cue.startedAt) / (cue.expiresAt - cue.startedAt));
+          const halfWidth = view.label.width / 2;
+          view.label.position.set(
+            Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, cue.position.x)) - cue.position.x,
+            10,
+          );
+          view.position.set(
+            cue.position.x,
+            Math.max(19, cue.position.y - (reducedMotion.matches ? 0 : progress * 24)),
+          );
+          view.alpha = reducedMotion.matches ? 1 : 1 - progress;
+        },
+      );
 
       if (cues.length || impacts.visible) {
         impacts.clear();

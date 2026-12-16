@@ -8,6 +8,7 @@ import {
   isStatLocked,
 } from "./character";
 import { ENEMY_RADIUS } from "./enemy";
+import { chance, rollChance } from "./chance";
 import { advanceMagneticPickup } from "./magnetism";
 import {
   createArenaMods,
@@ -184,6 +185,26 @@ describe("mods", () => {
     expect(() => createArenaMods([{ ...mods[0], time: 0 }], () => 0.5)).toThrow(
       "Invalid mod at index 0.",
     );
+  });
+
+  it("rolls hidden chances independently for immediate and scheduled pickups", () => {
+    const definition = { name: "haste", velocity: 50, time: 10, hidden: chance(0.5) };
+    expect(createArenaMods([definition], () => 0.499)[0].hidden).toBe(true);
+    expect(createArenaMods([definition], () => 0.5)[0].hidden).toBe(false);
+    expect(spawnArenaMod(definition, "one", () => 0).hidden).toBe(true);
+    expect(spawnArenaMod(definition, "two", () => 0.99).hidden).toBe(false);
+    expect(definition.hidden).toEqual(chance(0.5));
+    const random = () => {
+      throw new Error("A guaranteed chance must not consume randomness.");
+    };
+    expect(rollChance(chance(0), random)).toBe(false);
+    expect(rollChance(chance(1), random)).toBe(true);
+    for (const probability of [-1, 1.01, NaN, Infinity]) {
+      expect(() => chance(probability)).toThrow();
+      expect(() =>
+        createArenaMods([{ ...definition, hidden: { kind: "chance", probability } }], () => 0),
+      ).toThrow("Invalid mod at index 0.");
+    }
   });
 
   it("keeps the larger pickups inside both side walls in dense configurations", () => {

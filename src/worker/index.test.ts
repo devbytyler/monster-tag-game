@@ -1366,6 +1366,36 @@ describe("worker", () => {
       room.onClose(player);
     });
 
+    it("broadcasts collection cues once without replaying them on resync", () => {
+      vi.useFakeTimers();
+      arrangeHastePickup("player");
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, { request: new Request("https://example.test/room?snapshot=3") });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
+      room.onMessage(player, JSON.stringify({ type: "move", x: 1, y: 0 }));
+      let collection;
+      for (let tick = 0; tick < 30 && !collection; tick++) {
+        vi.advanceTimersToNextTimer();
+        const message = broadcast.mock.lastCall?.[0];
+        if (typeof message !== "string") continue;
+        const parsed = ServerMessageSchema.parse(JSON.parse(message));
+        if (parsed.type === "room_state") collection = parsed.collections;
+      }
+      expect(collection).toEqual([
+        { id: "mod-1", name: "haste", position: { x: expect.any(Number), y: expect.any(Number) } },
+      ]);
+      room.onMessage(player, JSON.stringify({ type: "resync" }));
+      const resync = lastMessage(player);
+      expect(resync.type).toBe("room_state");
+      expect(resync).not.toHaveProperty("collections");
+      room.onClose(player);
+    });
+
     it("replays only the most recent match events to a late spectator", () => {
       vi.useFakeTimers();
       vi.spyOn(Math, "random").mockReturnValue(0);

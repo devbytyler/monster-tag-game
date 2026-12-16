@@ -16,7 +16,7 @@ describe("enemies", () => {
     mods: [],
   };
 
-  it("stops chasing an invisible cursed player without disabling collisions or effect timers", () => {
+  it("circles instead of chasing an invisible cursed player, then resumes pursuit", () => {
     const hiddenTarget = [{ id: "cursed", visible: false, position: { x: 200, y: 100 } }];
     const hiddenEnemy = {
       ...enemy,
@@ -25,20 +25,28 @@ describe("enemies", () => {
       ],
       visible: false,
     };
-    const stopped = advanceEnemies([hiddenEnemy], hiddenTarget, "cursed", 1);
-    expect(stopped.enemies[0]).toMatchObject({ position: enemy.position, visible: true, mods: [] });
-    expect(
-      advanceEnemies(stopped.enemies, [{ ...hiddenTarget[0], visible: true }], "cursed", 0.5)
-        .enemies[0].position.x,
-    ).toBe(150);
-    expect(
-      advanceEnemies(
-        [hiddenEnemy],
-        [{ ...hiddenTarget[0], position: enemy.position }],
-        "cursed",
-        0.1,
-      ).hits,
-    ).toEqual([{ id: "cursed", enemyPosition: enemy.position }]);
+    const idle = advanceEnemies([hiddenEnemy], hiddenTarget, "cursed", 1);
+    expect(idle.enemies[0]).toMatchObject({ visible: true, mods: [] });
+    expect(idle.enemies[0].position.x).toBeLessThan(enemy.position.x);
+    expect(idle.enemies[0].position.y).toBeGreaterThan(enemy.position.y);
+    const resumed = advanceEnemies(
+      idle.enemies,
+      [{ ...hiddenTarget[0], visible: true }],
+      "cursed",
+      0.5,
+    ).enemies[0];
+    expect(resumed.position.x).toBeGreaterThan(idle.enemies[0].position.x);
+    expect(resumed.position.y).toBeLessThan(idle.enemies[0].position.y);
+    expect(resumed.idleAngle).toBeUndefined();
+    const collision = advanceEnemies(
+      [hiddenEnemy],
+      [{ ...hiddenTarget[0], position: enemy.position }],
+      "cursed",
+      0.1,
+    );
+    expect(collision.hits).toEqual([
+      { id: "cursed", enemyPosition: collision.enemies[0].position },
+    ]);
   });
 
   it("only lets monsters with All-Seeing chase an invisible curse holder until it expires", () => {
@@ -52,15 +60,20 @@ describe("enemies", () => {
     };
     const seeing = { ...enemy, id: "seeing", mods: [eye] };
     const result = advanceEnemies([seeing, enemy], target, "cursed", 1);
-    expect(result.enemies[0].position).toEqual({ x: 150, y: 100 });
+    expect(result.enemies[0].position.x).toBeCloseTo(150 + 12 * (Math.cos(0.625) - 1));
+    expect(result.enemies[0].position.y).toBeCloseTo(100 + 12 * Math.sin(0.625));
     expect(result.enemies[0].mods).toEqual([]);
-    expect(result.enemies[1].position).toEqual(enemy.position);
-    expect(advanceEnemies(result.enemies, target, "cursed", 1).enemies[0].position.x).toBe(150);
+    expect(result.enemies[1].position).not.toEqual(enemy.position);
+    expect(advanceEnemies(result.enemies, target, "cursed", 1).enemies[0].position.x).toBeLessThan(
+      result.enemies[0].position.x,
+    );
     expect(
       advanceEnemies([seeing], [{ ...target[0], visible: true }], "cursed", 1).enemies[0].position
         .x,
     ).toBe(200);
-    expect(advanceEnemies([seeing], target, null, 1).enemies[0].position).toEqual(enemy.position);
+    expect(advanceEnemies([seeing], target, null, 1).enemies[0].position).not.toEqual(
+      enemy.position,
+    );
   });
 
   it("continues pursuit while any All-Seeing effect remains", () => {
@@ -74,7 +87,8 @@ describe("enemies", () => {
     };
     const seeing = { ...enemy, mods: [eye, { ...eye, name: "another eye", time: 0.75 }] };
     const result = advanceEnemies([seeing], target, "cursed", 1);
-    expect(result.enemies[0].position.x).toBe(175);
+    expect(result.enemies[0].position.x).toBeLessThan(175);
+    expect(result.enemies[0].position.y).toBeGreaterThan(100);
     expect(result.enemies[0].mods).toEqual([]);
   });
 
@@ -90,11 +104,41 @@ describe("enemies", () => {
     const distant = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
     const moved = advanceEnemies([seeing], distant, "cursed", 1).enemies[0];
     expect(moved.velocity).toBeCloseTo(20 * Math.sqrt(1.1));
-    expect(moved.position.x).toBeCloseTo(100 + (20 * (Math.sqrt(1.1) - 1)) / Math.log(1.1));
+    expect(moved.position.x).toBeLessThan(100 + (20 * (Math.sqrt(1.1) - 1)) / Math.log(1.1));
+    expect(moved.position.y).toBeGreaterThan(100);
     const nearby = [{ ...distant[0], position: { x: 119, y: 100 } }];
     expect(advanceEnemies([seeing], nearby, "cursed", 0.5).hits).toEqual([
       { id: "cursed", enemyPosition: expect.objectContaining({ y: 100 }) },
     ]);
+  });
+
+  it("idles deterministically within the arena without accelerating, including after a snare expires", () => {
+    const target = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const snared = {
+      ...enemy,
+      velocity: 0,
+      acceleration: 10,
+      position: { x: ENEMY_SIDE_EDGE, y: ARENA_PLAY_INSET + ENEMY_RADIUS },
+      mods: [{ name: "snare", velocity: -100, time: 0.5, duration: 0.5, stacks: 1 }],
+    };
+    const whole = advanceEnemies([snared], target, "cursed", 1).enemies[0];
+    const half = advanceEnemies([snared], target, "cursed", 0.5).enemies[0];
+    expect(half.position).toEqual(snared.position);
+    const split = advanceEnemies([half], target, "cursed", 0.5).enemies[0];
+    expect(whole.position.x).toBeCloseTo(split.position.x);
+    expect(whole.position.y).toBeCloseTo(split.position.y);
+    expect(whole.position.y).toBeGreaterThan(snared.position.y);
+    expect(whole.velocity).toBe(100);
+    for (let i = 0, current = whole; i < 1000; i++) {
+      current = advanceEnemies([current], target, "cursed", 1 / 30).enemies[0];
+      expect(current.position.x).toBeGreaterThanOrEqual(ENEMY_SIDE_EDGE);
+      expect(current.position.x).toBeLessThanOrEqual(ARENA_WIDTH - ENEMY_SIDE_EDGE);
+      expect(current.position.y).toBeGreaterThanOrEqual(ARENA_PLAY_INSET + ENEMY_RADIUS);
+      expect(current.position.y).toBeLessThanOrEqual(
+        ARENA_HEIGHT - ARENA_PLAY_INSET - ENEMY_RADIUS,
+      );
+      expect(current.velocity).toBe(100);
+    }
   });
 
   it("chases the cursed player at a fixed speed and does not overshoot", () => {
@@ -112,7 +156,9 @@ describe("enemies", () => {
       x: 200,
       y: 100,
     });
-    expect(advanceEnemies([enemy], players, null, 1).enemies[0]).toEqual(enemy);
+    expect(advanceEnemies([enemy], players, null, 1).enemies[0].position).not.toEqual(
+      enemy.position,
+    );
     expect(
       advanceEnemies([{ ...enemy, velocity: 20 }], players, "cursed", 0.5).enemies[0].position,
     ).toEqual({ x: 110, y: 100 });

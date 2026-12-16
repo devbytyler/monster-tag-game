@@ -122,6 +122,11 @@ const SnapshotImpactsSchema = z
   .min(1)
   .readonly()
   .optional();
+const SnapshotCollectionsSchema = z
+  .array(z.object({ id: arenaFields.id, name: ModNameSchema, position: arenaFields.position }))
+  .min(1)
+  .readonly()
+  .optional();
 const EnemySchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
@@ -164,6 +169,7 @@ const RoomStateSchema = z.object({
     }),
   ),
   impacts: SnapshotImpactsSchema,
+  collections: SnapshotCollectionsSchema,
 });
 const rosterIndex = z.number().int().nonnegative();
 const pickupMovesSchema = z.array(
@@ -310,6 +316,7 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
     arenaMods,
     players,
     impacts: tick.impacts,
+    collections: undefined,
   };
 }
 
@@ -490,6 +497,7 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
     enemies,
     arenaMods,
     impacts: undefined,
+    collections: undefined,
   };
 }
 

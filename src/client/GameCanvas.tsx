@@ -1,19 +1,26 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { clampPlayerPosition, advancePlayer, type MovementInput } from "../shared/player";
 import type { EnemyImpact } from "../shared/enemy";
+import type { PickupCollection } from "../shared/mod";
 import type { RoomState } from "../shared/protocol";
 import type { createArenaRenderer } from "./arenaRenderer";
 import { interpolatePosition, type createSnapshotBuffer } from "./snapshotBuffer";
+import { TARGET_CUE_MS } from "./targetCues";
 
 export interface ImpactCueBatch {
   impacts: readonly EnemyImpact[];
   expiresAt: number;
 }
 
+export type CollectionCue = PickupCollection & { startedAt: number; expiresAt: number };
+export const COLLECTION_CUE_MS = 1100;
+
 interface GameCanvasProps {
   renderer: Awaited<ReturnType<typeof createArenaRenderer>> | null;
   renderFailed: boolean;
   impactCues: RefObject<ImpactCueBatch[]>;
+  collectionCues: RefObject<CollectionCue[]>;
+  targetCues: RefObject<Map<string, number>>;
   snapshot: ReturnType<typeof createSnapshotBuffer<RoomState>>;
   currentPlayerId: string;
   enabled: boolean;
@@ -200,6 +207,8 @@ function drawFrame(
     GameCanvasProps,
     | "renderer"
     | "impactCues"
+    | "collectionCues"
+    | "targetCues"
     | "snapshot"
     | "currentPlayerId"
     | "smoothing"
@@ -214,6 +223,11 @@ function drawFrame(
   predictLocalPlayer(state, input, dt, options.smoothing);
   const cues = options.impactCues.current;
   while (cues.length > 0 && cues[0].expiresAt <= now) cues.shift();
+  const collections = options.collectionCues.current;
+  while (collections.length > 0 && now >= collections[0].expiresAt) collections.shift();
+  for (const [id, startedAt] of options.targetCues.current) {
+    if (now - startedAt >= TARGET_CUE_MS) options.targetCues.current.delete(id);
+  }
   if (!options.renderer || !current) return;
 
   const sample = options.smoothing ? options.snapshot.sample(now) : null;
@@ -243,6 +257,8 @@ function drawFrame(
     cues,
     hasAllSeeing(current.players, options.currentPlayerId),
     cursedThreatDistance,
+    options.targetCues.current,
+    collections,
   );
   if (
     !state.notified &&
@@ -261,6 +277,8 @@ export function GameCanvas({
   renderer,
   renderFailed,
   impactCues,
+  collectionCues,
+  targetCues,
   snapshot,
   currentPlayerId,
   enabled,
@@ -338,6 +356,8 @@ export function GameCanvas({
     const frameOptions = {
       renderer,
       impactCues,
+      collectionCues,
+      targetCues,
       snapshot,
       currentPlayerId,
       smoothing,
@@ -380,6 +400,8 @@ export function GameCanvas({
   }, [
     renderer,
     impactCues,
+    collectionCues,
+    targetCues,
     snapshot,
     currentPlayerId,
     enabled,

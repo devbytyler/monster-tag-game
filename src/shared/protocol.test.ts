@@ -304,6 +304,33 @@ describe("protocol schemas", () => {
     ).toBe(false);
   });
 
+  it("validates collection cues and does not replay them on later snapshots", () => {
+    const collections = [{ id: "box", name: "haste", position: { x: 40, y: 50 } }];
+    const base = ServerMessageSchema.parse({
+      type: "room_state",
+      started: true,
+      matchTick: 1,
+      matchElapsedMs: 33,
+      connections: 0,
+      players: [],
+      enemies: [],
+      arenaMods: [],
+      collections,
+    });
+    if (base.type !== "room_state") throw new Error("Missing room state");
+    expect(base.collections).toEqual(collections);
+    expect(
+      applyRoomTick(base, { type: "room_tick", players: [], enemies: [] })?.collections,
+    ).toBeUndefined();
+    expect(applyRoomDelta(base, { type: "d", n: 2, t: 66 })?.collections).toBeUndefined();
+    expect(
+      ServerMessageSchema.safeParse({
+        ...base,
+        collections: [{ ...collections[0], position: { x: -1, y: 50 } }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("sends only changed render positions and advances mod time by simulation ticks", () => {
     const player = {
       visible: true,
