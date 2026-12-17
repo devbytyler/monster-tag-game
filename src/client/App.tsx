@@ -7,6 +7,7 @@ import {
   parseRoomCodeFromPath,
 } from "../shared/roomCode";
 import { RoomView } from "./RoomView";
+import { TitleImage } from "./TitleImage";
 
 function App() {
   const [roomCode, setRoomCode] = useState<string | null>(() =>
@@ -64,11 +65,7 @@ function App() {
       ) : (
         <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/70 shadow-2xl">
           <header>
-            <img
-              src="/assets/cursed-title.png"
-              alt="Cursed! monster chase"
-              className="block aspect-[16/9] w-full object-cover"
-            />
+            <TitleImage />
             <p className="px-6 pt-4 text-center text-sm text-zinc-400">
               Real-time multiplayer tag &amp; survival
             </p>

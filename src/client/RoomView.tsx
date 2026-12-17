@@ -40,6 +40,7 @@ import type { createArenaRenderer } from "./arenaRenderer";
 import { createSnapshotBuffer } from "./snapshotBuffer";
 import { targetAcquisitions } from "./targetCues";
 import { updateStaminaMeter } from "./staminaMeter";
+import { TitleImage } from "./TitleImage";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 type SurvivalTime = { elapsedMs: number; receivedAt: number | null };
@@ -1020,7 +1021,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
 
   return (
     <div
-      className={`w-full ${showingGame ? "arena-frame" : "max-w-md space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl"}`}
+      className={`w-full ${showingGame ? "arena-frame" : "max-w-lg overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/70 shadow-2xl"}`}
       style={showingGame ? arenaSizing : undefined}
     >
       {showingGame ? (
@@ -1056,24 +1057,29 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           staminaRef={staminaRef}
         />
       ) : (
-        <LobbyPanel
-          roomCode={roomCode}
-          roomState={roomState}
-          currentPlayer={currentPlayer}
-          started={started}
-          connected={connected}
-          renderFailed={renderFailed}
-          renderer={renderer}
-          socketId={socket.id}
-          canStart={canStart}
-          copied={copied}
-          connectionNotice={connectionNotice}
-          errorNotice={errorNotice}
-          sendMessage={sendMessage}
-          copyInviteLink={() => void copyInviteLink()}
-          onLeave={onLeave}
-          setView={setView}
-        />
+        <>
+          <TitleImage />
+          <div className="space-y-6 p-8">
+            <LobbyPanel
+              roomCode={roomCode}
+              roomState={roomState}
+              currentPlayer={currentPlayer}
+              started={started}
+              connected={connected}
+              renderFailed={renderFailed}
+              renderer={renderer}
+              socketId={socket.id}
+              canStart={canStart}
+              copied={copied}
+              connectionNotice={connectionNotice}
+              errorNotice={errorNotice}
+              sendMessage={sendMessage}
+              copyInviteLink={() => void copyInviteLink()}
+              onLeave={onLeave}
+              setView={setView}
+            />
+          </div>
+        </>
       )}
     </div>
   );
