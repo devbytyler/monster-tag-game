@@ -80,6 +80,7 @@ function sameRoomSummary(
   return (
     previous !== null &&
     previous.started === next.started &&
+    previous.level === next.level &&
     (previous.matchElapsedMs === undefined) === (next.matchElapsedMs === undefined) &&
     previous.players.length === next.players.length &&
     previous.players.every((player, index) => {
@@ -302,10 +303,17 @@ function updateSurvivalTime(
   const aliveNow = isAlive(next, playerId);
   const aliveBefore = isAlive(previous, playerId);
   if (aliveNow && !aliveBefore && next.matchElapsedMs !== undefined) {
-    setSurvivalTime({ elapsedMs: next.matchElapsedMs, receivedAt: now });
+    setSurvivalTime({
+      elapsedMs: next.matchElapsedMs - (next.levelStartedAtMs ?? 0),
+      receivedAt: now,
+    });
   } else if (!aliveNow && aliveBefore) {
     const elapsedMs = next.started ? next.matchElapsedMs : previous?.matchElapsedMs;
-    if (elapsedMs !== undefined) setSurvivalTime({ elapsedMs, receivedAt: null });
+    if (elapsedMs !== undefined)
+      setSurvivalTime({
+        elapsedMs: elapsedMs - (previous?.levelStartedAtMs ?? 0),
+        receivedAt: null,
+      });
   }
 }
 
@@ -316,12 +324,12 @@ function updateGameSnapshot(
   context: RoomMessageContext,
 ) {
   if (!next.started) return;
-  if (!previous?.started) {
+  if (!previous?.started || previous.level !== next.level) {
     context.gameSnapshot.clear();
     context.impactCues.current = [];
     context.collectionCues.current = [];
     context.targetCues.current.clear();
-    context.setMatchFeed([]);
+    if (!previous?.started) context.setMatchFeed([]);
   }
   for (const id of targetAcquisitions(previous, next)) context.targetCues.current.set(id, now);
   context.gameSnapshot.push(next, now, next.matchElapsedMs);
@@ -344,9 +352,18 @@ function updateGameSnapshot(
 function updateRoomPresentation(
   next: RoomState,
   previous: RoomState | null,
+  playerId: string,
   context: RoomMessageContext,
 ) {
   if (next.started && previous && !previous.started) {
+    context.setView("game");
+  } else if (
+    previous?.started &&
+    next.started &&
+    previous.level !== next.level &&
+    !isAlive(previous, playerId) &&
+    isAlive(next, playerId)
+  ) {
     context.setView("game");
   } else if (!next.started && previous?.started && previous.matchElapsedMs === undefined) {
     context.setView("room");
@@ -381,7 +398,7 @@ function handleSnapshotMessage(
   updatePlayerMeters(next, peer, context);
   updateSurvivalTime(message, next, previous, peer.id, now, context.setSurvivalTime);
   updateGameSnapshot(next, previous, now, context);
-  updateRoomPresentation(next, previous, context);
+  updateRoomPresentation(next, previous, peer.id, context);
   if (!sameRoomSummary(previous, next, peer.id)) context.setRoomState(next);
   if (!previous) context.setStatus("connected");
 }
@@ -718,6 +735,7 @@ function GamePanel({
   exhaustionRef: MutableRefObject<HTMLSpanElement | null>;
   staminaRef: MutableRefObject<HTMLProgressElement | null>;
 }) {
+  const level = snapshot.current?.level;
   return (
     <div className="arena-layout">
       <GameCanvas
@@ -735,6 +753,7 @@ function GamePanel({
         onInputChange={sendInput}
       />
       <div className="arena-sidebar flex min-h-0 flex-col gap-4">
+        {started && level !== undefined && <p>Level {level}</p>}
         {preparing && <p role="status">Waiting for players to draw the arena...</p>}
         {survivalTime && <SurvivalClock key={survivalTime.receivedAt} {...survivalTime} />}
         {started &&

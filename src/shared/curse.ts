@@ -1,5 +1,6 @@
 import { circlesCollide, type Position } from "./arena";
 import { PLAYER_RADIUS } from "./player";
+import { DEFAULT_CHARACTER_SIZE } from "./character";
 
 export const CURSE_IMMUNITY_SECONDS = 1.5;
 
@@ -10,7 +11,7 @@ export interface CurseState {
 
 export function advanceCurse(
   state: CurseState,
-  players: readonly { id: string; position: Position }[],
+  players: readonly { id: string; position: Position; size: number }[],
   dt: number,
 ): CurseState {
   const immunity = new Map<string, number>();
@@ -23,7 +24,12 @@ export function advanceCurse(
 
   const target = players.find((player) => {
     if (player.id === cursed.id || immunity.has(player.id)) return false;
-    return circlesCollide(player.position, PLAYER_RADIUS, cursed.position, PLAYER_RADIUS);
+    return circlesCollide(
+      player.position,
+      (PLAYER_RADIUS * player.size) / DEFAULT_CHARACTER_SIZE,
+      cursed.position,
+      (PLAYER_RADIUS * cursed.size) / DEFAULT_CHARACTER_SIZE,
+    );
   });
   if (!target) return { cursedPlayerId: cursed.id, immunity };
 

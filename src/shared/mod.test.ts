@@ -8,7 +8,7 @@ import {
   isStatLocked,
 } from "./character";
 import { ENEMY_RADIUS } from "./enemy";
-import { chance, rollChance } from "./chance";
+import { chance, rollChance } from "./util";
 import { advanceMagneticPickup } from "./magnetism";
 import {
   createArenaMods,
@@ -19,13 +19,14 @@ import {
   type Mod,
 } from "./mod";
 import { PLAYER_RADIUS } from "./player";
-import { repeat } from "./repeat";
-import { every } from "./every";
-import { sample } from "./sample";
+import { repeat } from "./util/repeat";
+import { every } from "./util/every";
+import { sample } from "./util/sample";
 
 describe("mods", () => {
   it("validates and stacks temporary control reversal", () => {
     const character = {
+      size: 24,
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
@@ -45,6 +46,7 @@ describe("mods", () => {
   });
   it("stacks magnetism and restores it on expiration or clearing", () => {
     const character = {
+      size: 24,
       position: { x: 100, y: 100 },
       velocity: 10,
       acceleration: 0,
@@ -106,6 +108,7 @@ describe("mods", () => {
 
   it("stacks and expires All-Seeing without changing other character stats", () => {
     const character = {
+      size: 24,
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
@@ -130,6 +133,7 @@ describe("mods", () => {
   });
   it("stacks invisibility durations and restores visibility only when all effects end", () => {
     const character = {
+      size: 24,
       position: { x: 0, y: 0 },
       velocity: 10,
       acceleration: 0,
@@ -283,6 +287,7 @@ describe("mods", () => {
 
   it("applies and expires each stat independently without affecting missing stats", () => {
     const enemy = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 8,
@@ -306,6 +311,7 @@ describe("mods", () => {
 
   it("expires an acceleration mod partway through movement", () => {
     const player = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 10,
@@ -329,6 +335,7 @@ describe("mods", () => {
 
   it("restores neutral acceleration after stacked fractional mods expire", () => {
     const player = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 10,
@@ -345,6 +352,7 @@ describe("mods", () => {
 
   it("removes a temporary velocity boost but retains speed gained while it was active", () => {
     const enemy = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 100,
@@ -364,6 +372,7 @@ describe("mods", () => {
 
   it("merges matching numeric mods by adding their amounts and remaining durations", () => {
     const player = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 100,
@@ -402,6 +411,7 @@ describe("mods", () => {
 
   it("applies snare and haste independently even when snare exceeds velocity", () => {
     const player = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 30,
@@ -431,6 +441,7 @@ describe("mods", () => {
 
   it("stacks snare without moving backwards and restores speed after expiration", () => {
     const enemy = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 30,
@@ -454,6 +465,7 @@ describe("mods", () => {
 
   it("stacks locks by duration and applies permanent additions without recording them", () => {
     const player = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 10,
@@ -480,6 +492,7 @@ describe("mods", () => {
 
   it("locks any stat against gameplay changes and expires locks independently by name", () => {
     const character = {
+      size: 24,
       visible: true,
       position: { x: 0, y: 0 },
       velocity: 10,

@@ -1,0 +1,13 @@
+/**
+ * Due to the our excellently designed GameConfig,
+ * we can be very expresive and create all types of
+ * levels just by playing with the numbers and options.
+ *
+ * Examples:
+ * - Minions: Level begins with one large, slow enemy, but spawns many small, fast enemies over time.
+ * - Glutton: Level contains one enemy that grows larger over time.
+ */
+
+export * from "./minions";
+export * from "./speed-demon";
+export * from "./mine-field";

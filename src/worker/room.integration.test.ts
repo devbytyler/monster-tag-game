@@ -212,16 +212,25 @@ describe("room WebSocket integration", () => {
       message.entries.some((entry) => entry.type === "player_eliminated" && entry.name === name);
     const departure = await second.next(eliminated(firstName));
     expect(await late.next(eliminated(firstName))).toEqual(departure);
-    const gameOver = (winner: string | undefined) => (message: ServerMessage) =>
+    const gameOver = (message: ServerMessage) =>
       message.type === "match_feed" &&
-      message.entries.some((entry) => entry.type === "game_over" && entry.winner === winner);
-    const firstResult = gameOver(started.players.find((player) => player.id === "two")?.name);
-    const result = await second.next(firstResult);
-    expect(await late.next(firstResult)).toEqual(result);
+      message.entries.some((entry) => entry.type === "game_over" && entry.winner === null);
+    await second.next(
+      (message) =>
+        message.type === "room_state" &&
+        message.started &&
+        message.players.length === 2 &&
+        message.players.some((player) => player.id === "two" && player.isCursed),
+    );
+    second.send({ type: "leave_game" });
+    const result = await second.next(gameOver);
+    expect(await late.next(gameOver)).toEqual(result);
     if (departure.type !== "match_feed" || result.type !== "match_feed")
       throw new Error("Missing match feed");
     expect(result.entries).toHaveLength(1);
-    expect(result.entries[0].id).toBe(departure.entries[departure.entries.length - 1].id + 1);
+    expect(result.entries[0].id).toBeGreaterThan(
+      departure.entries[departure.entries.length - 1].id,
+    );
     const remaining = await second.next(
       (message) =>
         message.type === "room_state" &&
@@ -276,8 +285,8 @@ describe("room WebSocket integration", () => {
     second.send({ type: "leave_game" });
     const forfeit = await late.next(eliminated("Blake"));
     expect(await second.next(eliminated("Blake"))).toEqual(forfeit);
-    const rematchResult = gameOver(joined.players.find((player) => player.id === "late")?.name);
-    expect(await second.next(rematchResult)).toEqual(await late.next(rematchResult));
+    late.send({ type: "leave_game" });
+    expect(await second.next(gameOver)).toEqual(await late.next(gameOver));
     await late.close();
     await second.close();
     const next = connect("next");

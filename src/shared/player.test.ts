@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
 import { addCharacterMod, clearCharacterMods } from "./character";
+import { SPEED } from "./levelStats";
 import {
   PLAYER_RADIUS,
   PLAYER_SIDE_EDGE,
@@ -14,8 +15,27 @@ import {
 
 describe("player", () => {
   describe("player movement", () => {
+    it("clamps larger players to their scaled wall clearance", () => {
+      const player: Player = {
+        size: 48,
+        visible: true,
+        position: { x: 100, y: 100 },
+        velocity: 100,
+        acceleration: 0,
+        magnetism: 0,
+        mods: [],
+        respawnVersion: 0,
+        stamina: 100,
+        exhaustion: 0,
+      };
+      const moved = advancePlayer(player, { x: -1, y: -1 }, 10);
+      expect(moved.position).toEqual({ x: 26, y: 40 });
+      expect(playerMovementSpeed(moved, { x: -1, y: 0 })).toBe(0);
+    });
+
     it("reverses both axes while disoriented, including expiry during a tick and wall speed", () => {
       const player: Player = {
+        size: 24,
         visible: true,
         position: { x: 200, y: 200 },
         velocity: 20,
@@ -50,6 +70,7 @@ describe("player", () => {
     });
     it("reports the computed speed used by sprinting, stat changes, and exhaustion", () => {
       const player = {
+        size: 24,
         visible: true,
         position: { x: 100, y: 100 },
         velocity: 150,
@@ -61,6 +82,9 @@ describe("player", () => {
         exhaustion: 0,
       };
       const input = { x: 1, y: 0, sprint: true };
+      const standard = { ...player, velocity: PLAYER_SPEED, mods: [] };
+      expect(playerMovementSpeed(standard, { x: 1, y: 0 })).toBe(SPEED.normal);
+      expect(playerMovementSpeed(standard, input)).toBe(SPEED.fast);
       const sprinted = advancePlayer(player, input, 0.1);
       expect(playerMovementSpeed(player, input)).toBe(225);
       expect((sprinted.position.x - player.position.x) / 0.1).toBeCloseTo(225);
@@ -84,6 +108,7 @@ describe("player", () => {
 
     it("prevents sprinting until exhausted stamina is completely restored", () => {
       const player = {
+        size: 24,
         visible: true,
         position: { x: 100, y: 100 },
         velocity: 20,
@@ -119,6 +144,7 @@ describe("player", () => {
 
     it("gives the same result across sprint and cooldown boundaries at different timesteps", () => {
       const player = {
+        size: 24,
         visible: true,
         position: { x: 50, y: 100 },
         velocity: 20,
@@ -142,6 +168,7 @@ describe("player", () => {
 
     it("clears exhaustion at full stamina after fixed simulation ticks", () => {
       let player = {
+        size: 24,
         visible: true,
         position: { x: 100, y: 100 },
         velocity: 20,
@@ -232,6 +259,7 @@ describe("player", () => {
 
     it("compounds speed only while moving and retains it after stopping", () => {
       const player = {
+        size: 24,
         visible: true,
         position: { x: 100, y: 100 },
         velocity: 20,
@@ -257,6 +285,7 @@ describe("player", () => {
 
     it("treats acceleration as percentage growth per second", () => {
       const player = {
+        size: 24,
         visible: true,
         position: { x: 100, y: 100 },
         velocity: 50,
@@ -275,6 +304,7 @@ describe("player", () => {
 
     it("stops accelerating when blocked, including partway through a tick", () => {
       const player = {
+        size: 24,
         visible: true,
         position: { x: ARENA_WIDTH - PLAYER_SIDE_EDGE - 10, y: 100 },
         velocity: 20,

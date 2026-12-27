@@ -5,7 +5,7 @@ import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { createArenaMods, prepareModDefinitions } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS } from "../shared/playerSkins";
-import { choiceOptions } from "../shared/sample";
+import { choiceOptions } from "../shared/util/sample";
 import { createArenaRenderer } from "./arenaRenderer";
 import { enemySkins } from "./enemySkins";
 import { HealthHearts } from "./HealthHearts";
@@ -72,6 +72,14 @@ vi.mock("pixi.js", () => {
   class Container {
     children: Container[] = [];
     parent: Container | null = null;
+    scale = {
+      x: 1,
+      y: 1,
+      set(value: number) {
+        this.x = value;
+        this.y = value;
+      },
+    };
     position = {
       x: 0,
       y: 0,
@@ -179,6 +187,7 @@ describe("enemy target cues", () => {
     expect(targetAcquisitions(null, live)).toEqual([]);
     expect(targetAcquisitions({ ...live, matchElapsedMs: undefined }, live)).toEqual(["enemy"]);
     expect(targetAcquisitions(live, live)).toEqual([]);
+    expect(targetAcquisitions({ ...live, level: 1 }, { ...live, level: 2 })).toEqual(["enemy"]);
     expect(
       targetAcquisitions(live, { ...live, enemies: [enemy, { ...enemy, id: "new" }] }),
     ).toEqual(["new"]);
@@ -213,7 +222,13 @@ describe("enemy target cues", () => {
     const preference = { matches: false };
     vi.stubGlobal("window", { matchMedia: () => preference });
     const arena = await createArenaRenderer();
-    const monster = { ...enemy, name: "golem-1", visible: true, position: { x: 100, y: 100 } };
+    const monster = {
+      ...enemy,
+      size: 24,
+      name: "golem-1",
+      visible: true,
+      position: { x: 100, y: 100 },
+    };
     const cues = new Map([["enemy", 100]]);
     const draw = (time: number, monsters = [monster]) =>
       arena.draw(time, [], monsters, [], [], false, Infinity, cues);
@@ -222,6 +237,9 @@ describe("enemy target cues", () => {
     expect(marker.alert.text).toBe("!!");
     expect(marker.alert.visible).toBe(true);
     const firstY = marker.alert.position.y;
+    draw(100, [{ ...monster, size: 48 }]);
+    expect(marker.children[0].scale.x).toBe(2);
+    expect(marker.alert.position.y).toBe(firstY - 12);
     draw(550);
     expect(marker.alert.position.y).toBeLessThan(firstY);
     preference.matches = true;
@@ -256,6 +274,7 @@ describe("player trails", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     const player = {
+      size: 24,
       id: "other",
       name: "Other",
       position: { x: 50, y: 50 },
@@ -266,7 +285,13 @@ describe("player trails", () => {
       shielded: false,
       visible: false,
     };
-    const enemy = { id: "enemy", name: "golem-1", position: { x: 70, y: 70 }, visible: false };
+    const enemy = {
+      size: 24,
+      id: "enemy",
+      name: "golem-1",
+      position: { x: 70, y: 70 },
+      visible: false,
+    };
     const pickup = {
       id: "box",
       name: "life",
@@ -309,6 +334,7 @@ describe("player trails", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     const player = {
+      size: 24,
       id: "local",
       name: "Local",
       position: { x: 50, y: 50 },
@@ -319,7 +345,13 @@ describe("player trails", () => {
       shielded: false,
       visible: false,
     };
-    const enemy = { id: "enemy", name: "golem-1", position: { x: 70, y: 70 }, visible: false };
+    const enemy = {
+      size: 24,
+      id: "enemy",
+      name: "golem-1",
+      position: { x: 70, y: 70 },
+      visible: false,
+    };
     arena.draw(0, [player, { ...player, id: "other", isLocal: false }], [enemy], [], []);
     const stage = mocks.render.mock.lastCall?.[0];
     expect(stage.children[2].children).toHaveLength(1);
@@ -328,12 +360,16 @@ describe("player trails", () => {
     arena.draw(1, [{ ...player, visible: true }], [{ ...enemy, visible: true }], [], []);
     expect(stage.children[2].children[0].alpha).toBe(1);
     expect(stage.children[3].children).toHaveLength(1);
+    arena.draw(2, [{ ...player, size: 48 }], [], [], []);
+    expect(stage.children[2].children[0].character.scale.x).toBe(2);
+    expect(stage.children[2].children[0].shield.scale.x).toBe(2);
     arena.destroy();
   });
   it("colors only the local player's name green", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     const player = {
+      size: 24,
       id: "local",
       name: "Local",
       position: { x: 50, y: 50 },
@@ -354,6 +390,7 @@ describe("player trails", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     const player = {
+      size: 24,
       id: "local",
       name: "Local",
       position: { x: 50, y: 50 },
@@ -383,6 +420,7 @@ describe("player trails", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([{ id: "1", name: "Player" }]);
     const player = {
+      size: 24,
       visible: true,
       id: "1",
       name: "Player",
@@ -495,13 +533,16 @@ describe("enemy skins", () => {
     const enemy = (id: string, name: string) => ({
       id,
       name,
+      size: 24,
       visible: true,
       position: { x: 10, y: 10 },
     });
     arena.draw(0, [], [enemy("1", "golem-1"), enemy("2", "ogre"), enemy("3", "unknown")], [], []);
     const stage = mocks.render.mock.lastCall?.[0];
     const bodies = () =>
-      stage.children[3].children.map((view: { children: { skin?: string }[] }) => view.children[0]);
+      stage.children[3].children.map(
+        (view: { children: { children: { skin?: string }[] }[] }) => view.children[0].children[0],
+      );
     expect(bodies().map((body: { skin?: string }) => body.skin)).toEqual([
       "golem-1",
       "ogre",
@@ -526,6 +567,7 @@ describe("player skins", () => {
     }
     arena.prepareRoster([{ id: "one", name: "One" }]);
     const player = {
+      size: 24,
       id: "one",
       name: "One",
       skin: "valkyrie-3" as const,
@@ -568,6 +610,7 @@ describe("potion pickups", () => {
       expiresAt: 1000,
     };
     const player = {
+      size: 24,
       id: "player",
       name: "Player",
       position: { x: 120, y: 100 },

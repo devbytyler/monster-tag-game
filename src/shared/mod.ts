@@ -7,9 +7,9 @@ import {
   type Position,
 } from "./arena";
 import type { CharacterStats } from "./character";
-import { rollChance, type Chance } from "./chance";
-import { every, type Every } from "./every";
-import { choiceOptions, resolveChoice, type Choice } from "./sample";
+import { rollChance, type Chance } from "./util";
+import { every, type Every } from "./util/every";
+import { choiceOptions, resolveChoice, type Choice } from "./util/sample";
 
 export const MOD_RADIUS = 9;
 export const MOD_SIDE_EDGE = ARENA_SIDE_WALL + MOD_RADIUS;

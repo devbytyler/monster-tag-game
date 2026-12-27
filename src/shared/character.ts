@@ -1,12 +1,32 @@
-import type { Position } from "./arena";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_SIDE_WALL, type Position } from "./arena";
 import { modStat, type ActiveMod, type Mod, type NumericModStat } from "./mod";
 
 export interface CharacterStats {
+  size: number;
   velocity: number;
   acceleration: number;
   magnetism: number;
   health?: number;
   visible: boolean;
+}
+
+export const DEFAULT_CHARACTER_SIZE = 24;
+export const MAX_CHARACTER_SIZE = ARENA_HEIGHT - 2 * ARENA_PLAY_INSET;
+
+/**
+ * Scales collision and wall clearance from their default character dimensions.
+ *
+ * @example
+ * characterBounds(48, 8, 12); // { radius: 16, x: 32, y: 40 }
+ */
+export function characterBounds(size: number, defaultRadius: number, defaultHalfWidth: number) {
+  const scale = size / DEFAULT_CHARACTER_SIZE;
+  const radius = defaultRadius * scale;
+  return {
+    radius,
+    x: ARENA_SIDE_WALL + defaultHalfWidth * scale,
+    y: Math.max(ARENA_PLAY_INSET + radius, 16 + size / 2),
+  };
 }
 
 export interface Character extends CharacterStats {

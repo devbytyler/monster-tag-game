@@ -1,8 +1,15 @@
 import { z } from "zod";
-import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, type Position } from "./arena";
-import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
+import {
+  ARENA_HEIGHT,
+  ARENA_PLAY_INSET,
+  ARENA_SIDE_WALL,
+  ARENA_WIDTH,
+  TICK_SECONDS,
+  type Position,
+} from "./arena";
+import { MAX_CHARACTER_SIZE } from "./character";
 import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
-import { EXHAUSTION_SECONDS, MAX_STAMINA, PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
+import { EXHAUSTION_SECONDS, MAX_STAMINA } from "./player";
 import { PLAYER_SKINS } from "./playerSkins";
 
 const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
@@ -100,22 +107,22 @@ export const PlayerNameSchema = z
 const EnemyPositionSchema = z.object({
   x: z
     .number()
-    .min(ENEMY_SIDE_EDGE)
-    .max(ARENA_WIDTH - ENEMY_SIDE_EDGE),
+    .min(ARENA_SIDE_WALL)
+    .max(ARENA_WIDTH - ARENA_SIDE_WALL),
   y: z
     .number()
-    .min(ARENA_PLAY_INSET + ENEMY_RADIUS)
-    .max(ARENA_HEIGHT - ARENA_PLAY_INSET - ENEMY_RADIUS),
+    .min(ARENA_PLAY_INSET)
+    .max(ARENA_HEIGHT - ARENA_PLAY_INSET),
 });
 const PlayerPositionSchema = z.object({
   x: z
     .number()
-    .min(PLAYER_SIDE_EDGE)
-    .max(ARENA_WIDTH - PLAYER_SIDE_EDGE),
+    .min(ARENA_SIDE_WALL)
+    .max(ARENA_WIDTH - ARENA_SIDE_WALL),
   y: z
     .number()
-    .min(ARENA_PLAY_INSET + PLAYER_RADIUS)
-    .max(ARENA_HEIGHT - ARENA_PLAY_INSET - PLAYER_RADIUS),
+    .min(ARENA_PLAY_INSET)
+    .max(ARENA_HEIGHT - ARENA_PLAY_INSET),
 });
 const SnapshotImpactsSchema = z
   .array(z.object({ playerPosition: PlayerPositionSchema, enemyPosition: EnemyPositionSchema }))
@@ -130,6 +137,7 @@ const SnapshotCollectionsSchema = z
 const EnemySchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
+  size: z.number().finite().positive().max(MAX_CHARACTER_SIZE),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
   magnetism: z.number().finite(),
@@ -140,6 +148,7 @@ const EnemySchema = z.object({
 const PlayerTickSchema = z.object({
   id: z.string().min(1),
   isCursed: z.boolean(),
+  size: z.number().finite().positive().max(MAX_CHARACTER_SIZE),
   health: z.number().finite().nonnegative(),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
@@ -155,6 +164,8 @@ const PlayerTickSchema = z.object({
 const RoomStateSchema = z.object({
   type: z.literal("room_state"),
   started: z.boolean(),
+  level: z.number().int().positive().optional(),
+  levelStartedAtMs: z.number().int().nonnegative().optional(),
   matchElapsedMs: z.number().int().nonnegative().optional(),
   matchTick: z.number().int().nonnegative().optional(),
   arenaStartId: z.number().int().positive().optional(),
@@ -338,6 +349,7 @@ function entityMoves(
     const old = previous[index];
     if (
       entity.id !== old.id ||
+      entity.size !== old.size ||
       entity.visible !== old.visible ||
       entity.magnetism !== old.magnetism ||
       ("name" in entity && "name" in old && entity.name !== old.name) ||
@@ -375,7 +387,7 @@ function entityMoves(
 
 export function createRoomDelta(previous: RoomState, current: RoomState): RoomDelta | null {
   const { matchTick: n, matchElapsedMs: t } = current;
-  if (n === undefined || t === undefined) return null;
+  if (n === undefined || t === undefined || previous.level !== current.level) return null;
   const p = entityMoves(previous.players, current.players, true);
   // Enemy movement is never predicted on the client; only keyframes carry its stats.
   const e = entityMoves(previous.enemies, current.enemies, false);

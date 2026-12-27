@@ -100,6 +100,7 @@ function syncFrameSnapshot(
   smoothing: boolean,
 ) {
   if (current === state.lastSnapshot) return;
+  const levelChanged = state.lastSnapshot?.level !== current?.level;
   state.lastSnapshot = current;
   state.renderPlayers = preparePlayers(current, currentPlayerId);
   if (!smoothing) return;
@@ -107,7 +108,11 @@ function syncFrameSnapshot(
   const previous = state.localPlayer;
   state.localPlayer = current?.players.find((player) => player.id === currentPlayerId);
   if (state.localPlayer?.position && state.localPlayer.health > 0) {
-    if (!state.localPosition || previous?.respawnVersion !== state.localPlayer.respawnVersion) {
+    if (
+      levelChanged ||
+      !state.localPosition ||
+      previous?.respawnVersion !== state.localPlayer.respawnVersion
+    ) {
       state.localPosition = state.localPlayer.position;
     }
     state.predicted = { ...state.localPlayer, position: state.localPosition };
@@ -132,10 +137,13 @@ function predictLocalPlayer(
   state.predicted = advancePlayer({ ...state.predicted, position: state.localPosition }, input, dt);
   state.localPosition = state.predicted.position;
   const factor = 1 - Math.exp(-10 * dt);
-  state.localPosition = clampPlayerPosition({
-    x: state.localPosition.x + state.correction.x * factor,
-    y: state.localPosition.y + state.correction.y * factor,
-  });
+  state.localPosition = clampPlayerPosition(
+    {
+      x: state.localPosition.x + state.correction.x * factor,
+      y: state.localPosition.y + state.correction.y * factor,
+    },
+    state.localPlayer.size,
+  );
   state.correction = {
     x: state.correction.x * (1 - factor),
     y: state.correction.y * (1 - factor),
@@ -168,6 +176,7 @@ function buildVisiblePlayers(
             name: player.name,
             skin: player.skin,
             position,
+            size: player.size,
             velocity: player.movementSpeed,
             respawnVersion,
             isLocal,
@@ -190,6 +199,7 @@ function buildVisibleEnemies(
         return {
           id: from.id,
           name: from.name,
+          size: current.enemies.find((enemy) => enemy.id === from.id)?.size ?? from.size,
           visible: current.enemies.find((enemy) => enemy.id === from.id)?.visible ?? false,
           position: to
             ? interpolatePosition(from.position, to.position, sample.progress)

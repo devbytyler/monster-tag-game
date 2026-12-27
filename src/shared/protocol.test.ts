@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_SIDE_WALL, ARENA_WIDTH } from "./arena";
 import { ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
 import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
 import { PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
@@ -40,6 +40,7 @@ describe("protocol schemas", () => {
   it("transmits hidden disorientation pickups and active control reversal", () => {
     const effect = { name: "disorientation", reverseControls: true, time: 10 } as const;
     const player = {
+      size: 24,
       id: "one",
       name: "One",
       ready: true,
@@ -90,11 +91,13 @@ describe("protocol schemas", () => {
     };
     expect(ServerMessageSchema.safeParse(delta).success).toBe(true);
     expect(
-      ServerMessageSchema.safeParse({ ...delta, p: [[0, PLAYER_SIDE_EDGE - 0.1, 100]] }).success,
+      ServerMessageSchema.safeParse({ ...delta, p: [[0, ARENA_SIDE_WALL - 0.1, 100]] }).success,
     ).toBe(false);
     expect(
-      ServerMessageSchema.safeParse({ ...delta, e: [[0, 100, ARENA_HEIGHT - enemyEdge + 0.1]] })
-        .success,
+      ServerMessageSchema.safeParse({
+        ...delta,
+        e: [[0, 100, ARENA_HEIGHT - ARENA_PLAY_INSET + 0.1]],
+      }).success,
     ).toBe(false);
     const state = {
       type: "room_state",
@@ -195,6 +198,7 @@ describe("protocol schemas", () => {
 
   it("rebuilds complete snapshots from compact ticks only against a matching active roster", () => {
     const player = {
+      size: 24,
       visible: true,
       id: "one",
       isCursed: false,
@@ -299,7 +303,7 @@ describe("protocol schemas", () => {
     expect(
       ServerMessageSchema.safeParse({
         ...tick,
-        impacts: [{ ...impacts[0], enemyPosition: { x: ENEMY_SIDE_EDGE - 0.1, y: 51 } }],
+        impacts: [{ ...impacts[0], enemyPosition: { x: ARENA_SIDE_WALL - 0.1, y: 51 } }],
       }).success,
     ).toBe(false);
   });
@@ -333,6 +337,7 @@ describe("protocol schemas", () => {
 
   it("sends only changed render positions and advances mod time by simulation ticks", () => {
     const player = {
+      size: 24,
       visible: true,
       id: "one",
       name: "One",
@@ -351,6 +356,7 @@ describe("protocol schemas", () => {
       position: { x: 50, y: 50 },
     };
     const enemy = {
+      size: 24,
       visible: true,
       id: "monster",
       name: "golem",
@@ -378,6 +384,7 @@ describe("protocol schemas", () => {
       enemies: [{ ...enemy, velocity: 50.321, position: { x: 317, y: 197.95 } }],
     };
     const delta = createRoomDelta(before, current);
+    expect(createRoomDelta({ ...before, level: 1 }, { ...current, level: 2 })).toBeNull();
     expect(
       createRoomDelta(before, {
         ...current,
@@ -441,6 +448,22 @@ describe("protocol schemas", () => {
     expect(
       createRoomDelta(before, { ...current, enemies: [{ ...enemy, name: "ogre" }] }),
     ).toBeNull();
+    const resized = {
+      ...before,
+      players: [{ ...player, size: 36 }, before.players[1]],
+      enemies: [{ ...enemy, size: 48 }],
+    };
+    expect(ServerMessageSchema.parse(resized)).toEqual(resized);
+    expect(createRoomDelta(before, { ...current, enemies: [{ ...enemy, size: 48 }] })).toBeNull();
+    expect(
+      createRoomDelta(before, {
+        ...current,
+        players: [{ ...player, size: 36 }, current.players[1]],
+      }),
+    ).toBeNull();
+    expect(
+      ServerMessageSchema.safeParse({ ...resized, enemies: [{ ...enemy, size: 0 }] }).success,
+    ).toBe(false);
     expect(ServerMessageSchema.parse(before)).toEqual(before);
     expect(
       ServerMessageSchema.safeParse({ ...before, enemies: [{ ...enemy, name: "" }] }).success,
@@ -544,6 +567,7 @@ describe("protocol schemas", () => {
       enemies: [],
       players: [
         {
+          size: 24,
           visible: true,
           id: "one",
           name: "brave-otter",
@@ -561,6 +585,7 @@ describe("protocol schemas", () => {
           position: null,
         },
         {
+          size: 24,
           visible: true,
           id: "two",
           name: "calm-fox",
@@ -591,6 +616,7 @@ describe("protocol schemas", () => {
         ...state,
         players: [
           {
+            size: 24,
             visible: true,
             id: "one",
             name: "",
@@ -616,6 +642,7 @@ describe("protocol schemas", () => {
         started: true,
         players: [
           {
+            size: 24,
             visible: true,
             id: "one",
             name: "Alice",
@@ -639,6 +666,7 @@ describe("protocol schemas", () => {
 
   it("accepts signed finite velocity for players and enemies", () => {
     const player = {
+      size: 24,
       visible: true,
       id: "one",
       name: "Alice",
@@ -656,6 +684,7 @@ describe("protocol schemas", () => {
       position: { x: 50, y: 50 },
     };
     const enemy = {
+      size: 24,
       visible: true,
       id: "enemy",
       name: "golem",
@@ -706,6 +735,7 @@ describe("protocol schemas", () => {
 
   it("requires nonnegative finite health", () => {
     const player = {
+      size: 24,
       visible: true,
       id: "one",
       name: "Alice",
@@ -759,6 +789,7 @@ describe("protocol schemas", () => {
     const mod = { name: "haste", ...stats };
     const position = { x: 100, y: 100 };
     const enemy = {
+      size: 24,
       visible: true,
       id: "enemy",
       name: "golem",
@@ -776,6 +807,7 @@ describe("protocol schemas", () => {
       enemies: [enemy],
       players: [
         {
+          size: 24,
           visible: true,
           id: "one",
           name: "Alice",

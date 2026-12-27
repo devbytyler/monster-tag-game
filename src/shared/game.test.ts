@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ENEMY_RADIUS } from "./enemy";
 import { addCharacterMod } from "./character";
-import { chance } from "./chance";
+import { chance } from "./util";
 import {
   advanceGame,
   createGame,
@@ -13,11 +13,12 @@ import {
 } from "./game";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, trySafeSpawn } from "./arena";
 import { advancePlayer, PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
-import { ish, sampleIsh } from "./ish";
-import { every } from "./every";
+import { ish, sampleIsh } from "./util/ish";
+import { every } from "./util/every";
 import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
-import { repeat } from "./repeat";
-import { resolveSample, sample } from "./sample";
+import { repeat } from "./util/repeat";
+import { resolveSample, sample } from "./util/sample";
+import { minions, speedDemon } from "./levels";
 
 const random = () => 0;
 
@@ -33,6 +34,7 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
       positions.map(([id, x, y]) => [
         id,
         {
+          size: 24,
           visible: true,
           position: { x, y },
           velocity: 10,
@@ -47,6 +49,7 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
     ),
     enemies: [
       {
+        size: 24,
         visible: true,
         id: "enemy-1",
         name: "golem",
@@ -62,6 +65,26 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("uses the configured size and speed buckets for immediate and scheduled enemies", () => {
+    const player = [{ id: "one", health: 1, velocity: 100 }];
+    const center = () => 0.5;
+    const minionGame = createGame(player, center, minions);
+    expect(minionGame.enemies[0]).toMatchObject({ name: "skeleton-1", size: 48, velocity: 25 });
+    const spawned = advanceGame({ ...minionGame, enemies: [] }, new Map(), 3, center);
+    expect(spawned.state.enemies[0]).toMatchObject({
+      name: "skeleton-2",
+      size: 16,
+      velocity: 50,
+    });
+    expect(createGame(player, center, speedDemon).enemies[0]).toMatchObject({
+      size: 24,
+      velocity: 50,
+    });
+    const defaultGame = createGame(player, center, DEFAULT_GAME_CONFIG);
+    const defaultSpawn = advanceGame(defaultGame, new Map(), 12, center);
+    expect(defaultSpawn.state.enemies[0].velocity).toBe(75);
+  });
+
   it("includes disorientation and reverses movement after collection", () => {
     const definition = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all.find(
       (mod) => mod.name === "disorientation",
@@ -675,6 +698,7 @@ describe("game simulation", () => {
         ]),
       ),
       enemies: Array.from({ length: 32 * 20 }, (_, i) => ({
+        size: 24,
         visible: true,
         id: `block-${i}`,
         name: "golem",
@@ -851,6 +875,68 @@ describe("game simulation", () => {
         mods: [],
       }),
     ).toThrow("Invalid enemy configuration");
+  });
+
+  it("samples configured sizes for initial and scheduled enemies and uses them for safe spawns", () => {
+    const player = { id: "one", health: 1, velocity: 0, size: 36 };
+    const config = {
+      enemies: [
+        { name: "large", velocity: 0, size: ish(48, 4) },
+        every(1, { name: "small", velocity: 0, size: 12 }),
+      ],
+      mods: [],
+    };
+    const initial = createGame([player], () => 0.5, config);
+    expect(initial.activePlayers.get("one")?.size).toBe(36);
+    expect(initial.enemies[0].size).toBe(48);
+    const spawned = advanceGame(initial, new Map(), 1, () => 0.5).state;
+    expect(spawned.enemies.map((enemy) => enemy.size)).toEqual([48, 12]);
+    const large = spawned.enemies[0];
+    const small = spawned.enemies[1];
+    expect(
+      Math.hypot(large.position.x - small.position.x, large.position.y - small.position.y),
+    ).toBeGreaterThanOrEqual(16 + 4 + 30);
+    const restored = restoreGame(
+      [{ ...player, position: { x: 0, y: 0 }, isCursed: true }],
+      false,
+      () => 0.5,
+      config,
+    );
+    expect(restored.activePlayers.get("one")).toMatchObject({
+      size: 36,
+      position: { x: 21.5, y: 34 },
+    });
+    for (const size of [0, -1, Infinity, ish(1, 1), 357]) {
+      expect(() =>
+        createGame([player], random, { enemies: [{ velocity: 0, size }], mods: [] }),
+      ).toThrow("Invalid enemy configuration");
+    }
+    expect(() => createGame([{ ...player, size: 0 }], random, config)).toThrow(
+      "Invalid player size",
+    );
+  });
+
+  it("uses character size for pickup collection", () => {
+    const base = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 100],
+    ]);
+    const player = base.activePlayers.get("one");
+    if (!player) throw new Error("Missing test player");
+    const pickup = {
+      id: "haste",
+      name: "haste",
+      velocity: 50,
+      time: 10,
+      position: { x: 115, y: 100 },
+    };
+    const state = { ...base, arenaMods: [pickup] };
+    expect(advanceGame(state, new Map(), 0, random).state.arenaMods).toHaveLength(1);
+    const larger = {
+      ...state,
+      activePlayers: new Map(state.activePlayers).set("one", { ...player, size: 48 }),
+    };
+    expect(advanceGame(larger, new Map(), 0, random).state.arenaMods).toHaveLength(0);
   });
 
   it("places every character inside the arena and apart even when random candidates keep colliding", () => {
@@ -1107,6 +1193,7 @@ describe("game simulation", () => {
       ...initial,
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -1164,6 +1251,7 @@ describe("game simulation", () => {
       ...initial,
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -1174,6 +1262,7 @@ describe("game simulation", () => {
           mods: [],
         },
         {
+          size: 24,
           visible: true,
           id: "enemy-2",
           name: "golem",
@@ -1231,6 +1320,7 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "player", id: "one", pickup: "damage" },
       { type: "player_eliminated", id: "one" },
       { type: "pickup_collected", collector: "player", id: "two", pickup: "life" },
+      { type: "player_cursed", id: "two" },
     ]);
     expect(result.impacts).toEqual([]);
     expect(result.collections).toEqual([
@@ -1239,7 +1329,7 @@ describe("game simulation", () => {
     ]);
     expect(result.state.activePlayers.has("one")).toBe(false);
     expect(result.state.health.get("two")).toBe(2);
-    expect(result.state.curse.cursedPlayerId).toBeNull();
+    expect(result.state.curse.cursedPlayerId).toBe("two");
     expect(result.state.arenaMods.map((mod) => mod.id)).toEqual(["untouched"]);
     expect(initial.arenaMods).toHaveLength(3);
     expect(initial.health.get("one")).toBe(1);
@@ -1271,6 +1361,7 @@ describe("game simulation", () => {
       ),
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -1295,6 +1386,7 @@ describe("game simulation", () => {
         ...hit.state,
         enemies: [
           {
+            size: 24,
             visible: true,
             id: "enemy-1",
             name: "golem",
@@ -1394,8 +1486,11 @@ describe("game simulation", () => {
     );
     expect(hit.state.health.get("one")).toBe(0);
     expect(hit.state.activePlayers.has("one")).toBe(false);
-    expect(hit.events).toEqual([{ type: "player_eliminated", id: "one" }]);
-    expect(hit.state.curse.cursedPlayerId).toBeNull();
+    expect(hit.events).toEqual([
+      { type: "player_eliminated", id: "one" },
+      { type: "player_cursed", id: "two" },
+    ]);
+    expect(hit.state.curse.cursedPlayerId).toBe("two");
   });
 
   it("keeps mods on a blocked hit and applies pickups collected after respawning", () => {
@@ -1527,6 +1622,7 @@ describe("game simulation", () => {
       ...collected,
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy",
           name: "golem",
@@ -1594,6 +1690,7 @@ describe("game simulation", () => {
       curse: { cursedPlayerId: "one", immunity: new Map<string, number>() },
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -1606,13 +1703,16 @@ describe("game simulation", () => {
       ],
     };
     const result = advanceGame(waiting, new Map(), 10, random);
-    expect(result.events).toEqual([{ type: "player_eliminated", id: "one" }]);
+    expect(result.events).toEqual([
+      { type: "player_eliminated", id: "one" },
+      { type: "player_cursed", id: "two" },
+    ]);
     expect(result.state.health.get("one")).toBe(0);
-    expect(result.state.curse.cursedPlayerId).toBeNull();
-    expect(gameOutcome(result.state)).toEqual({ winnerId: "two" });
+    expect(result.state.curse.cursedPlayerId).toBe("two");
+    expect(gameOutcome(result.state)).toBeNull();
   });
 
-  it("eliminates and clears the curse when a negative health mod ends the match", () => {
+  it("reassigns the curse when a negative health mod eliminates its holder", () => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 400, 300],
@@ -1637,9 +1737,10 @@ describe("game simulation", () => {
     expect(result.events).toEqual([
       { type: "pickup_collected", collector: "player", id: "one", pickup: "harm" },
       { type: "player_eliminated", id: "one" },
+      { type: "player_cursed", id: "two" },
     ]);
     expect(result.state.health.get("one")).toBe(0);
-    expect(result.state.curse.cursedPlayerId).toBeNull();
+    expect(result.state.curse.cursedPlayerId).toBe("two");
   });
 
   it("expires temporary health without eliminating a player who still has health", () => {
@@ -1663,7 +1764,7 @@ describe("game simulation", () => {
     expect(gameOutcome(result.state)).toBeNull();
   });
 
-  it("moves, passes the curse, eliminates a player, and ends with a survivor", () => {
+  it("moves, passes the curse, and continues with one survivor", () => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 118, 100],
@@ -1681,6 +1782,7 @@ describe("game simulation", () => {
       ...separated,
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -1702,7 +1804,7 @@ describe("game simulation", () => {
     expect(gameOutcome(hit.state)).toBeNull();
     const forfeited = removeGamePlayer(hit.state, "one", "forfeit", random);
     expect(forfeited.health.get("one")).toBe(0);
-    expect(gameOutcome(forfeited)).toEqual({ winnerId: "three" });
+    expect(gameOutcome(forfeited)).toBeNull();
     expect(hit.state.activePlayers.has("one")).toBe(true);
   });
 
@@ -1794,7 +1896,7 @@ describe("game simulation", () => {
     ]);
   });
 
-  it("clears the curse if all other players are eliminated in the same tick", () => {
+  it("keeps the curse on a respawning player when everyone else is eliminated", () => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 101, 100],
@@ -1809,14 +1911,14 @@ describe("game simulation", () => {
       0,
       random,
     );
-    expect(result.state.curse.cursedPlayerId).toBeNull();
+    expect(result.state.curse.cursedPlayerId).toBe("one");
     expect(result.events).toEqual([
       { type: "player_respawned", id: "one" },
       { type: "player_eliminated", id: "two" },
     ]);
   });
 
-  it.each(["one", "two"])("leaves the winner uncursed when %s is eliminated", (eliminated) => {
+  it.each(["one", "two"])("keeps the survivor cursed when %s is eliminated", (eliminated) => {
     const initial = playersAt([
       ["one", 100, 100],
       ["two", 400, 300],
@@ -1833,11 +1935,9 @@ describe("game simulation", () => {
       0,
       random,
     );
-    expect(gameOutcome(result.state)).toEqual({
-      winnerId: eliminated === "one" ? "two" : "one",
-    });
-    expect(result.state.curse).toEqual({ cursedPlayerId: null, immunity: new Map() });
-    expect(result.events).toEqual([{ type: "player_eliminated", id: eliminated }]);
+    expect(gameOutcome(result.state)).toBeNull();
+    expect(result.state.curse.cursedPlayerId).toBe(eliminated === "one" ? "two" : "one");
+    expect(result.events).toContainEqual({ type: "player_eliminated", id: eliminated });
   });
 
   it("uses elimination reassignment if the respawning holder dies later in the same tick", () => {
@@ -1888,6 +1988,7 @@ describe("game simulation", () => {
       ]),
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -1938,6 +2039,7 @@ describe("game simulation", () => {
       ]),
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -1974,6 +2076,7 @@ describe("game simulation", () => {
       ]),
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -2008,6 +2111,7 @@ describe("game simulation", () => {
       ...initial,
       enemies: [
         {
+          size: 24,
           visible: true,
           id: "enemy-1",
           name: "golem",
@@ -2051,7 +2155,7 @@ describe("game simulation", () => {
   });
 
   it.each(["forfeit", "disconnect"] as const)(
-    "clears the winner's curse after a %s regardless of who leaves",
+    "keeps the remaining player cursed after a %s regardless of who leaves",
     (reason) => {
       for (const id of ["one", "two"]) {
         const initial = playersAt([
@@ -2063,8 +2167,8 @@ describe("game simulation", () => {
           curse: { ...initial.curse, immunity: new Map([["two", 1]]) },
         };
         const result = removeGamePlayer(state, id, reason, random);
-        expect(gameOutcome(result)).toEqual({ winnerId: id === "one" ? "two" : "one" });
-        expect(result.curse).toEqual({ cursedPlayerId: null, immunity: new Map() });
+        expect(gameOutcome(result)).toBeNull();
+        expect(result.curse.cursedPlayerId).toBe(id === "one" ? "two" : "one");
       }
     },
   );

@@ -1,4 +1,4 @@
-import { TICK_SECONDS } from "./arena";
+import { TICK_SECONDS } from "../arena";
 import { ish, type Ish } from "./ish";
 
 export interface Every<T> {

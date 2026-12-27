@@ -9,8 +9,9 @@ import {
 } from "pixi.js";
 import type { Texture } from "pixi.js";
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
+import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import type { EnemyImpact } from "../shared/enemy";
-import { DEFAULT_GAME_CONFIG } from "../shared/game";
+import { DEFAULT_GAME_LEVELS } from "../shared/game";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
@@ -48,6 +49,7 @@ interface PositionedMarker {
 }
 
 interface PlayerMarker extends PositionedMarker {
+  size: number;
   name: string;
   skin?: PlayerSkin;
   isLocal: boolean;
@@ -59,6 +61,7 @@ interface PlayerMarker extends PositionedMarker {
 }
 
 interface EnemyMarker extends PositionedMarker {
+  size: number;
   name: string;
   visible: boolean;
 }
@@ -132,6 +135,7 @@ function createPlayerMarker(
     body,
     shield,
     curse,
+    character,
     preview,
     label,
     setSkin(skin: PlayerSkin | undefined) {
@@ -213,7 +217,9 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
   });
   alert.visible = false;
   const container = new Container();
-  container.addChild(body, alert);
+  const figure = new Container();
+  figure.addChild(body);
+  container.addChild(figure, alert);
   return Object.assign(container, {
     alert,
     reset() {
@@ -225,19 +231,18 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
     update(enemy: EnemyMarker, now: number, startedAt: number | undefined, reducedMotion: boolean) {
       if (currentName !== enemy.name) {
         currentName = enemy.name;
-        container.removeChild(body);
+        figure.removeChild(body);
         body.destroy();
         preview = getSkin(currentName)?.create();
         body = preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc);
-        container.addChild(body);
-        container.removeChild(alert);
-        container.addChild(alert);
+        figure.addChild(body);
       }
       preview?.update(enemy.position, now);
+      figure.scale.set(enemy.size / DEFAULT_CHARACTER_SIZE);
       const progress = startedAt === undefined ? 1 : Math.max(0, (now - startedAt) / TARGET_CUE_MS);
       alert.visible = progress < 1;
       if (alert.visible) {
-        alert.position.set(0, -22 - (reducedMotion ? 0 : progress * 6));
+        alert.position.set(0, -10 - enemy.size / 2 - (reducedMotion ? 0 : progress * 6));
         alert.alpha = reducedMotion ? 1 : Math.min(1, (1 - progress) * 4);
       }
     },
@@ -514,21 +519,23 @@ export async function createArenaRenderer() {
     curseBoundary,
   );
 
-  const visiblePickupLayout = createArenaMods(
-    DEFAULT_GAME_CONFIG.mods,
-    () => 1 - Number.EPSILON,
-    true,
+  const pickupPreviews = [...new Set(DEFAULT_GAME_LEVELS.map(({ mods }) => mods))].flatMap(
+    (mods) => {
+      const visible = createArenaMods(mods, () => 1 - Number.EPSILON, true);
+      const hidden = createArenaMods(mods, () => 0, true).filter(
+        (mod, index) => mod.hidden !== visible[index].hidden,
+      );
+      return visible.concat(hidden);
+    },
   );
-  const hiddenPickupLayout = createArenaMods(DEFAULT_GAME_CONFIG.mods, () => 0, true).filter(
-    (mod, index) => mod.hidden !== visiblePickupLayout[index].hidden,
-  );
-  const pickupLayout = [...visiblePickupLayout, ...hiddenPickupLayout].map((mod, index) =>
+  const pickupLayout = pickupPreviews.map((mod, index) =>
     Object.assign(mod, { id: `preview-${index}` }),
   );
   const enemyLayout = monsters.map(([name], index) => ({
     id: `enemy-${index + 1}`,
     name,
     visible: true,
+    size: DEFAULT_CHARACTER_SIZE,
     position: { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 },
   }));
   for (const preview of [
@@ -560,11 +567,16 @@ export async function createArenaRenderer() {
         isCursed: false,
         shielded: false,
         visible: true,
+        size: DEFAULT_CHARACTER_SIZE,
         velocity: PLAYER_SPEED + 50,
         respawnVersion: 0,
       }));
       players.sync(playerLayout, (view, player) => {
         view.setSkin(player.skin);
+        const scale = player.size / DEFAULT_CHARACTER_SIZE;
+        view.character.scale.set(scale);
+        view.curse.container.scale.set(scale);
+        view.shield.scale.set(scale);
         view.label.text = player.name;
         view.label.position.set(0, PLAYER_LABEL_OFFSET);
         view.label.anchor.y = 0;
@@ -635,13 +647,17 @@ export async function createArenaRenderer() {
       }
       syncCharacters(players, visiblePlayers, allSeeing, (view, player) => {
         view.setSkin(player.skin);
+        const scale = player.size / DEFAULT_CHARACTER_SIZE;
+        view.character.scale.set(scale);
+        view.curse.container.scale.set(scale);
+        view.shield.scale.set(scale);
         view.body.tint = player.isLocal ? 0xf87171 : 0x7dd3fc;
         const { label } = view;
         if (label.text !== player.name) label.text = player.name;
         label.style.fill = player.isLocal ? 0x4ade80 : 0xffffff;
         const { x, y } = player.position;
         const halfWidth = label.width / 2;
-        const labelOffset = view.preview ? PLAYER_LABEL_OFFSET : MARKER_RADIUS + 2;
+        const labelOffset = (view.preview ? PLAYER_LABEL_OFFSET : MARKER_RADIUS + 2) * scale;
         const labelAbove = y + labelOffset + label.height > ARENA_HEIGHT;
         label.anchor.y = labelAbove ? 1 : 0;
         label.position.set(

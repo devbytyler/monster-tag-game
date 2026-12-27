@@ -32,6 +32,7 @@ export function trySafeSpawn(
   radius: number,
   occupied: readonly SpawnObstacle[],
   random: () => number,
+  bounds?: Pick<Position, "x" | "y">,
 ): Position | null {
   const isSafe = ({ x, y }: Position) =>
     occupied.every(({ position, radius: otherRadius }) => {
@@ -40,15 +41,17 @@ export function trySafeSpawn(
     });
 
   const edge = ARENA_PLAY_INSET + radius;
+  const edgeX = Math.max(edge, bounds?.x ?? 0);
+  const edgeY = Math.max(edge, bounds?.y ?? 0);
   for (let attempt = 0; attempt < SPAWN_ATTEMPTS; attempt++) {
     const position = {
-      x: edge + random() * (ARENA_WIDTH - 2 * edge),
-      y: edge + random() * (ARENA_HEIGHT - 2 * edge),
+      x: edgeX + random() * (ARENA_WIDTH - 2 * edgeX),
+      y: edgeY + random() * (ARENA_HEIGHT - 2 * edgeY),
     };
     if (isSafe(position)) return position;
   }
-  for (let y = edge; y <= ARENA_HEIGHT - edge; y += 30) {
-    for (let x = edge; x <= ARENA_WIDTH - edge; x += 30) {
+  for (let y = edgeY; y <= ARENA_HEIGHT - edgeY; y += 30) {
+    for (let x = edgeX; x <= ARENA_WIDTH - edgeX; x += 30) {
       if (isSafe({ x, y })) return { x, y };
     }
   }
@@ -59,8 +62,9 @@ export function safeSpawn(
   radius: number,
   occupied: readonly SpawnObstacle[],
   random: () => number,
+  bounds?: Pick<Position, "x" | "y">,
 ): Position {
-  const position = trySafeSpawn(radius, occupied, random);
+  const position = trySafeSpawn(radius, occupied, random, bounds);
   if (!position) throw new Error("Cannot find a safe spawn position.");
   return position;
 }

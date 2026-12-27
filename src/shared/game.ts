@@ -1,10 +1,18 @@
 import { safeSpawn, trySafeSpawn, type Position, type SpawnObstacle } from "./arena";
-import { addCharacterMod, clearCharacterMods, isStatLocked } from "./character";
-import { chance } from "./chance";
+import {
+  addCharacterMod,
+  characterBounds,
+  clearCharacterMods,
+  DEFAULT_CHARACTER_SIZE,
+  isStatLocked,
+  MAX_CHARACTER_SIZE,
+} from "./character";
+import { chance } from "./util";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
-import { every, type Every } from "./every";
-import { ish, sampleIsh, type Ish } from "./ish";
+import { every, type Every } from "./util/every";
+import { ish, sampleIsh, type Ish } from "./util/ish";
+import { SIZE } from "./levelStats";
 import { advanceMagneticPickup } from "./magnetism";
 import type { Character } from "./character";
 import {
@@ -27,7 +35,8 @@ import {
   type MovementInput,
   type Player,
 } from "./player";
-import { choiceOptions, resolveChoice, sample, type Choice } from "./sample";
+import { choiceOptions, resolveChoice, sample, type Choice } from "./util/sample";
+import { mineField, minions, speedDemon } from "./levels";
 
 export interface GameState {
   activePlayers: ReadonlyMap<string, Player>;
@@ -68,12 +77,14 @@ type GamePlayer = {
   health: number;
   velocity: number;
   acceleration?: number;
+  size?: number;
 };
 
 type EnemyDefinition = {
   name?: string;
   velocity: number | Ish;
   acceleration?: number | Ish;
+  size?: number | Ish;
 };
 type EnemyChoice = Choice<EnemyDefinition>;
 type EnemySchedule = {
@@ -92,28 +103,32 @@ export interface GameConfig {
   mods: ModDefinitions;
 }
 
+const DEFAULT_ENEMY_SPEED = 75;
+
+const defaultEnemies = sample(
+  [
+    "golem-1",
+    "golem-2",
+    "golem-3",
+    "skeleton-1",
+    "skeleton-2",
+    "skeleton-3",
+    "orc",
+    "ogre",
+    "goblin",
+  ].map((name) => ({
+    name,
+    size: ish(SIZE.large),
+    velocity: ish(DEFAULT_ENEMY_SPEED),
+    acceleration: ish(2),
+  })),
+);
+
 export const DEFAULT_GAME_CONFIG: GameConfig = {
-  enemies: [
-    every(
-      ish(8),
-      sample(
-        [
-          "golem-1",
-          "golem-2",
-          "golem-3",
-          "skeleton-1",
-          "skeleton-2",
-          "skeleton-3",
-          "orc",
-          "ogre",
-          "goblin",
-        ].map((name) => ({ name, velocity: ish(25), acceleration: ish(2) })),
-      ),
-    ),
-  ],
+  enemies: [every(ish(12), defaultEnemies)],
   mods: [
     every(
-      ish(5),
+      ish(4),
       sample([
         { name: "shield", health: null, time: 10, hidden: chance(0.4) },
         { name: "haste", velocity: 50, time: 15, hidden: chance(0.4) },
@@ -127,6 +142,17 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   ],
 };
 
+export const DEFAULT_GAME_LEVELS: readonly [GameConfig, ...GameConfig[]] = [
+  mineField,
+  speedDemon,
+  minions,
+  DEFAULT_GAME_CONFIG,
+  {
+    enemies: [every(ish(8), defaultEnemies)],
+    mods: DEFAULT_GAME_CONFIG.mods,
+  },
+];
+
 const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 const NO_EVENTS: readonly GameEvent[] = [];
 const NO_IMPACTS: readonly EnemyImpact[] = [];
@@ -136,6 +162,7 @@ function validateEnemy({
   name = "enemy",
   velocity: velocityConfig,
   acceleration: accelerationConfig = 10,
+  size: sizeConfig = DEFAULT_CHARACTER_SIZE,
 }: EnemyDefinition) {
   const minVelocity =
     typeof velocityConfig === "number"
@@ -145,12 +172,19 @@ function validateEnemy({
     typeof accelerationConfig === "number"
       ? accelerationConfig
       : ish(accelerationConfig.value, accelerationConfig.spread).value - accelerationConfig.spread;
+  const sizeRange =
+    typeof sizeConfig === "number"
+      ? { value: sizeConfig, spread: 0 }
+      : ish(sizeConfig.value, sizeConfig.spread);
   if (
     !name.trim() ||
     !Number.isFinite(minVelocity) ||
     minVelocity < 0 ||
     !Number.isFinite(minAcceleration) ||
-    minAcceleration < 0
+    minAcceleration < 0 ||
+    !Number.isFinite(sizeRange.value) ||
+    sizeRange.value - sizeRange.spread <= 0 ||
+    sizeRange.value + sizeRange.spread > MAX_CHARACTER_SIZE
   ) {
     throw new Error("Invalid enemy configuration.");
   }
@@ -161,21 +195,23 @@ function validateEnemyChoice(choice: EnemyChoice) {
 }
 
 function spawnEnemy(
-  choice: EnemyChoice,
+  definition: EnemyDefinition,
   id: string,
   position: Position,
+  size: number,
   random: () => number,
 ): Enemy {
   const {
     name = "enemy",
     velocity: velocityConfig,
     acceleration: accelerationConfig = 10,
-  } = resolveChoice(choice, random);
+  } = definition;
   const velocity = sampleIsh(velocityConfig, random);
   const acceleration = sampleIsh(accelerationConfig, random);
   return {
     id,
     name: name.trim(),
+    size,
     velocity,
     acceleration,
     magnetism: 0,
@@ -203,9 +239,12 @@ function initialEnemies(
       });
     } else {
       validateEnemyChoice(entry);
-      const position = safeSpawn(ENEMY_RADIUS, occupied, random);
-      occupied.push({ position, radius: ENEMY_RADIUS });
-      enemies.push(spawnEnemy(entry, `enemy-${enemies.length + 1}`, position, random));
+      const definition = resolveChoice(entry, random);
+      const size = sampleIsh(definition.size ?? DEFAULT_CHARACTER_SIZE, random);
+      const bounds = characterBounds(size, ENEMY_RADIUS, 12);
+      const position = safeSpawn(bounds.radius, occupied, random, bounds);
+      occupied.push({ position, radius: bounds.radius });
+      enemies.push(spawnEnemy(definition, `enemy-${enemies.length + 1}`, position, size, random));
     }
   }
   return { enemies, enemySchedules, nextEnemyId: enemies.length + 1 };
@@ -246,11 +285,16 @@ export function createGame(
     ) {
       throw new Error(`Invalid player acceleration for ${player.id}.`);
     }
+    const size = player.size ?? DEFAULT_CHARACTER_SIZE;
+    if (!Number.isFinite(size) || size <= 0 || size > MAX_CHARACTER_SIZE)
+      throw new Error(`Invalid player size for ${player.id}.`);
+    const bounds = characterBounds(size, PLAYER_RADIUS, 9);
     health.set(player.id, player.health);
-    const position = safeSpawn(PLAYER_RADIUS, occupied, random);
-    occupied.push({ position, radius: PLAYER_RADIUS });
+    const position = safeSpawn(bounds.radius, occupied, random, bounds);
+    occupied.push({ position, radius: bounds.radius });
     activePlayers.set(player.id, {
       position,
+      size,
       velocity: player.velocity,
       acceleration: player.acceleration ?? PLAYER_ACCELERATION,
       magnetism: 0,
@@ -290,10 +334,14 @@ export function restoreGame(
     ) {
       throw new Error(`Invalid player acceleration for ${player.id}.`);
     }
+    const size = player.size ?? DEFAULT_CHARACTER_SIZE;
+    if (!Number.isFinite(size) || size <= 0 || size > MAX_CHARACTER_SIZE)
+      throw new Error(`Invalid player size for ${player.id}.`);
     health.set(player.id, player.health);
     if (player.health > 0 && player.position) {
       activePlayers.set(player.id, {
-        position: clampPlayerPosition(player.position),
+        position: clampPlayerPosition(player.position, size),
+        size,
         velocity: player.velocity,
         acceleration: player.acceleration ?? PLAYER_ACCELERATION,
         magnetism: 0,
@@ -306,9 +354,9 @@ export function restoreGame(
     }
   }
   const survivors = players.filter((player) => player.health > 0);
-  const occupied = Array.from(activePlayers.values(), ({ position }) => ({
+  const occupied = Array.from(activePlayers.values(), ({ position, size }) => ({
     position,
-    radius: PLAYER_RADIUS,
+    radius: characterBounds(size, PLAYER_RADIUS, 9).radius,
   }));
   return {
     activePlayers,
@@ -331,9 +379,6 @@ export function restoreGame(
 
 export function gameOutcome(state: GameState): { winnerId: string | null } | null {
   if (state.activePlayers.size === 0) return { winnerId: null };
-  if (state.multiplayer && state.activePlayers.size === 1) {
-    return { winnerId: state.activePlayers.keys().next().value ?? null };
-  }
   return null;
 }
 
@@ -438,6 +483,7 @@ function advanceEnemyMovement(context: AdvanceContext) {
       id,
       position: player.position,
       visible: player.visible,
+      size: player.size,
     })),
     state.curse.cursedPlayerId,
     dt,
@@ -487,16 +533,21 @@ function processEnemyHits(
     } else {
       if (!cleared) throw new Error(`Missing surviving player ${id}`);
       const { health: _health, ...survivor } = cleared;
-      const occupied = context.enemies.map(({ position }) => ({
+      const occupied = context.enemies.map(({ position, size }) => ({
         position,
-        radius: ENEMY_RADIUS,
+        radius: characterBounds(size, ENEMY_RADIUS, 12).radius,
       }));
       for (const [otherId, other] of activePlayers) {
-        if (otherId !== id) occupied.push({ position: other.position, radius: PLAYER_RADIUS });
+        if (otherId !== id)
+          occupied.push({
+            position: other.position,
+            radius: characterBounds(other.size, PLAYER_RADIUS, 9).radius,
+          });
       }
+      const bounds = characterBounds(survivor.size, PLAYER_RADIUS, 9);
       activePlayers.set(id, {
         ...survivor,
-        position: safeSpawn(PLAYER_RADIUS, occupied, random),
+        position: safeSpawn(bounds.radius, occupied, random, bounds),
         respawnVersion: player.respawnVersion + 1,
       });
       if (id === state.curse.cursedPlayerId) context.cursedRespawned = true;
@@ -512,14 +563,18 @@ function findModCollector(
 ): { collector: [string, Player] | undefined; enemyIndex: number } {
   let collector: [string, Player] | undefined;
   for (const entry of context.activePlayers) {
-    if (touchesMod(entry[1].position, PLAYER_RADIUS, mod)) {
+    if (
+      touchesMod(entry[1].position, characterBounds(entry[1].size, PLAYER_RADIUS, 9).radius, mod)
+    ) {
       collector = entry;
       break;
     }
   }
   const enemyIndex = collector
     ? -1
-    : context.enemies.findIndex((enemy) => touchesMod(enemy.position, ENEMY_RADIUS, mod));
+    : context.enemies.findIndex((enemy) =>
+        touchesMod(enemy.position, characterBounds(enemy.size, ENEMY_RADIUS, 12).radius, mod),
+      );
   return { collector, enemyIndex };
 }
 
@@ -613,12 +668,12 @@ function moveArenaMods(context: AdvanceContext) {
       state.activePlayers.get(id)?.respawnVersion === player.respawnVersion
         ? state.activePlayers.get(id)
         : undefined,
-    radius: PLAYER_RADIUS,
+    radius: characterBounds(player.size, PLAYER_RADIUS, 9).radius,
   }));
   const enemies = context.enemies.map((enemy) => ({
     character: enemy,
     previous: state.enemies.find((old) => old.id === enemy.id),
-    radius: ENEMY_RADIUS,
+    radius: characterBounds(enemy.size, ENEMY_RADIUS, 12).radius,
   }));
   const characters = [...players, ...enemies];
   const sources = characters.map(({ character, previous }) => {
@@ -673,6 +728,7 @@ function updateCurse(context: AdvanceContext) {
     [...activePlayers].map(([id, player]) => ({
       id,
       position: player.position,
+      size: player.size,
     })),
     dt,
   );
@@ -695,7 +751,10 @@ function advanceEnemySchedule(
 ): EnemySchedule {
   let remaining = schedule.remaining - context.dt;
   while (remaining <= 1e-9) {
-    const position = trySafeSpawn(ENEMY_RADIUS, occupied, context.random);
+    const definition = resolveChoice(schedule.definition, context.random);
+    const size = sampleIsh(definition.size ?? DEFAULT_CHARACTER_SIZE, context.random);
+    const bounds = characterBounds(size, ENEMY_RADIUS, 12);
+    const position = trySafeSpawn(bounds.radius, occupied, context.random, bounds);
     if (!position) {
       (context.events ??= []).push({
         type: "enemy_spawn_blocked",
@@ -707,10 +766,10 @@ function advanceEnemySchedule(
     if (context.nextEnemyId >= Number.MAX_SAFE_INTEGER)
       throw new Error("Enemy spawn ID limit exceeded.");
     const id = `enemy-${context.nextEnemyId++}`;
-    occupied.push({ position, radius: ENEMY_RADIUS });
+    occupied.push({ position, radius: bounds.radius });
     context.enemies = [
       ...context.enemies,
-      spawnEnemy(schedule.definition, id, position, context.random),
+      spawnEnemy(definition, id, position, size, context.random),
     ];
     (context.events ??= []).push({ type: "enemy_spawned", id });
     remaining += sampleIsh(schedule.interval, context.random);
@@ -723,13 +782,13 @@ function advanceEnemySchedules(context: AdvanceContext) {
   const { state, activePlayers } = context;
   if (context.enemySchedules.length > 0 && !gameOutcome({ ...state, activePlayers })) {
     const occupied: SpawnObstacle[] = [
-      ...Array.from(activePlayers.values(), ({ position }) => ({
+      ...Array.from(activePlayers.values(), ({ position, size }) => ({
         position,
-        radius: PLAYER_RADIUS,
+        radius: characterBounds(size, PLAYER_RADIUS, 9).radius,
       })),
-      ...context.enemies.map(({ position }) => ({
+      ...context.enemies.map(({ position, size }) => ({
         position,
-        radius: ENEMY_RADIUS,
+        radius: characterBounds(size, ENEMY_RADIUS, 12).radius,
       })),
     ];
     context.enemySchedules = context.enemySchedules.map((schedule, index) =>

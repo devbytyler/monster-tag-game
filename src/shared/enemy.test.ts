@@ -6,6 +6,7 @@ import { ServerMessageSchema } from "./protocol";
 
 describe("enemies", () => {
   const enemy = {
+    size: 24,
     visible: true,
     id: "enemy",
     name: "golem",
@@ -16,8 +17,24 @@ describe("enemies", () => {
     mods: [],
   };
 
+  it("scales collision reach and wall clearance with size", () => {
+    const large = { ...enemy, size: 48, velocity: 0 };
+    const target = { id: "cursed", visible: true, size: 24, position: { x: 117, y: 100 } };
+    expect(advanceEnemies([enemy], [target], target.id, 0).hits).toEqual([]);
+    expect(advanceEnemies([large], [target], target.id, 0).hits).toHaveLength(1);
+    expect(
+      advanceEnemies([large], [{ ...target, position: { x: 117.51, y: 100 } }], target.id, 0).hits,
+    ).toEqual([]);
+    const atCorner = { ...large, velocity: 100, position: { x: 100, y: 100 } };
+    const cornerTarget = { ...target, position: { x: 0, y: 0 } };
+    expect(advanceEnemies([atCorner], [cornerTarget], target.id, 10).enemies[0].position).toEqual({
+      x: 32,
+      y: 40,
+    });
+  });
+
   it("circles instead of chasing an invisible cursed player, then resumes pursuit", () => {
-    const hiddenTarget = [{ id: "cursed", visible: false, position: { x: 200, y: 100 } }];
+    const hiddenTarget = [{ size: 24, id: "cursed", visible: false, position: { x: 200, y: 100 } }];
     const hiddenEnemy = {
       ...enemy,
       mods: [
@@ -50,7 +67,7 @@ describe("enemies", () => {
   });
 
   it("only lets monsters with All-Seeing chase an invisible curse holder until it expires", () => {
-    const target = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const target = [{ size: 24, id: "cursed", visible: false, position: { x: 400, y: 100 } }];
     const eye = {
       name: "all-seeing",
       allSeeing: true as const,
@@ -77,7 +94,7 @@ describe("enemies", () => {
   });
 
   it("continues pursuit while any All-Seeing effect remains", () => {
-    const target = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const target = [{ size: 24, id: "cursed", visible: false, position: { x: 400, y: 100 } }];
     const eye = {
       name: "all-seeing",
       allSeeing: true as const,
@@ -101,7 +118,7 @@ describe("enemies", () => {
       stacks: 1,
     };
     const seeing = { ...enemy, velocity: 20, acceleration: 10, mods: [eye] };
-    const distant = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const distant = [{ size: 24, id: "cursed", visible: false, position: { x: 400, y: 100 } }];
     const moved = advanceEnemies([seeing], distant, "cursed", 1).enemies[0];
     expect(moved.velocity).toBeCloseTo(20 * Math.sqrt(1.1));
     expect(moved.position.x).toBeLessThan(100 + (20 * (Math.sqrt(1.1) - 1)) / Math.log(1.1));
@@ -113,7 +130,7 @@ describe("enemies", () => {
   });
 
   it("idles deterministically within the arena without accelerating, including after a snare expires", () => {
-    const target = [{ id: "cursed", visible: false, position: { x: 400, y: 100 } }];
+    const target = [{ size: 24, id: "cursed", visible: false, position: { x: 400, y: 100 } }];
     const snared = {
       ...enemy,
       velocity: 0,
@@ -143,8 +160,8 @@ describe("enemies", () => {
 
   it("chases the cursed player at a fixed speed and does not overshoot", () => {
     const players = [
-      { visible: true, id: "other", position: { x: 100, y: 200 } },
-      { visible: true, id: "cursed", position: { x: 200, y: 100 } },
+      { size: 24, visible: true, id: "other", position: { x: 100, y: 200 } },
+      { size: 24, visible: true, id: "cursed", position: { x: 200, y: 100 } },
     ];
     expect(advanceEnemies([enemy], players, "cursed", 0.5).enemies[0].position).toEqual({
       x: 100 + enemy.velocity * 0.5,
@@ -170,10 +187,10 @@ describe("enemies", () => {
   it("requires five pixels of overlap to hit a player, regardless of curse", () => {
     const radius = PLAYER_RADIUS + ENEMY_RADIUS - 5;
     const players = [
-      { visible: true, id: "cursed", position: { x: 100 + radius, y: 100 } },
-      { visible: true, id: "other", position: { x: 100, y: 100 - radius } },
-      { visible: true, id: "safe", position: { x: 100 + radius + 0.01, y: 100 } },
-      { visible: true, id: "graze", position: { x: 111, y: 100 } },
+      { size: 24, visible: true, id: "cursed", position: { x: 100 + radius, y: 100 } },
+      { size: 24, visible: true, id: "other", position: { x: 100, y: 100 - radius } },
+      { size: 24, visible: true, id: "safe", position: { x: 100 + radius + 0.01, y: 100 } },
+      { size: 24, visible: true, id: "graze", position: { x: 111, y: 100 } },
     ];
     const hits = [
       { id: "cursed", enemyPosition: enemy.position },
@@ -192,7 +209,7 @@ describe("enemies", () => {
     };
     const result = advanceEnemies(
       [boosted],
-      [{ visible: true, id: "cursed", position: { x: 600, y: 100 } }],
+      [{ size: 24, visible: true, id: "cursed", position: { x: 600, y: 100 } }],
       "cursed",
       1,
     );
@@ -203,7 +220,7 @@ describe("enemies", () => {
 
   it("accelerates while pursuing and keeps its speed after reaching the target", () => {
     const accelerating = { ...enemy, velocity: 20, acceleration: 10 };
-    const target = [{ visible: true, id: "cursed", position: { x: 400, y: 100 } }];
+    const target = [{ size: 24, visible: true, id: "cursed", position: { x: 400, y: 100 } }];
     const moved = advanceEnemies([accelerating], target, "cursed", 1).enemies[0];
     expect(moved.velocity).toBeCloseTo(22);
     expect(moved.position.x).toBeCloseTo(100 + 2 / Math.log(1.1));
@@ -211,7 +228,7 @@ describe("enemies", () => {
     expect(stopped.velocity).toBe(moved.velocity);
     const reached = advanceEnemies(
       [accelerating],
-      [{ visible: true, id: "cursed", position: { x: 110, y: 100 } }],
+      [{ size: 24, visible: true, id: "cursed", position: { x: 110, y: 100 } }],
       "cursed",
       2,
     ).enemies[0];
@@ -233,7 +250,7 @@ describe("enemies", () => {
       { x: ARENA_WIDTH - PLAYER_SIDE_EDGE, y: ARENA_HEIGHT - playerEdge },
     ];
     for (const position of positions) {
-      const target = [{ id: "cursed", position, visible: true }];
+      const target = [{ id: "cursed", position, visible: true, size: 24 }];
       const start = { ...enemy, acceleration: 10, position: { x: 320, y: 200 } };
       const arrived = advanceEnemies([start], target, "cursed", 100);
       const bounded = {
@@ -262,7 +279,7 @@ describe("enemies", () => {
     const atWall = { ...enemy, position: { x: ENEMY_SIDE_EDGE, y: 200 } };
     const result = advanceEnemies(
       [atWall],
-      [{ visible: true, id: "cursed", position: { x: PLAYER_SIDE_EDGE, y: 100 } }],
+      [{ size: 24, visible: true, id: "cursed", position: { x: PLAYER_SIDE_EDGE, y: 100 } }],
       "cursed",
       0.1,
     );

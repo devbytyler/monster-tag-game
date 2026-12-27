@@ -1,11 +1,11 @@
+import { ARENA_HEIGHT, ARENA_SIDE_WALL, ARENA_WIDTH, type Position } from "./arena";
 import {
-  ARENA_HEIGHT,
-  ARENA_PLAY_INSET,
-  ARENA_SIDE_WALL,
-  ARENA_WIDTH,
-  type Position,
-} from "./arena";
-import { advanceCharacterMotion, type Character } from "./character";
+  advanceCharacterMotion,
+  characterBounds,
+  DEFAULT_CHARACTER_SIZE,
+  type Character,
+} from "./character";
+import { SPEED } from "./levelStats";
 
 export interface Player extends Character {
   respawnVersion: number;
@@ -16,12 +16,11 @@ export interface Player extends Character {
 export const PLAYER_RADIUS = 6.5;
 // Soldier sprites extend nine pixels horizontally from their center, including when flipped.
 export const PLAYER_SIDE_EDGE = ARENA_SIDE_WALL + 9;
-const PLAYER_EDGE = ARENA_PLAY_INSET + PLAYER_RADIUS;
-export const PLAYER_SPEED = 100;
+export const PLAYER_SPEED = SPEED.normal;
 export const PLAYER_ACCELERATION = 0;
 export const PLAYER_DEFAULT_HEALTH = 1;
 export const MAX_STAMINA = 100;
-const SPRINT_MULTIPLIER = 1.5;
+const SPRINT_MULTIPLIER = SPEED.fast / SPEED.normal;
 const EXHAUSTION_MULTIPLIER = 0.75;
 const SPRINT_DRAIN = 25;
 const STAMINA_RECOVERY = 20;
@@ -61,25 +60,27 @@ function movementInput(player: Player, input: MovementInput): MovementInput {
  */
 export function playerMovementSpeed(player: Player, input: MovementInput): number {
   input = movementInput(player, input);
+  const { x: sideEdge, y: edge } = characterBounds(player.size, PLAYER_RADIUS, 9);
   const magnitude = Math.hypot(input.x, input.y);
   if (magnitude === 0) return 0;
   const x =
-    (input.x < 0 && player.position.x <= PLAYER_SIDE_EDGE) ||
-    (input.x > 0 && player.position.x >= ARENA_WIDTH - PLAYER_SIDE_EDGE)
+    (input.x < 0 && player.position.x <= sideEdge) ||
+    (input.x > 0 && player.position.x >= ARENA_WIDTH - sideEdge)
       ? 0
       : input.x / magnitude;
   const y =
-    (input.y < 0 && player.position.y <= PLAYER_EDGE) ||
-    (input.y > 0 && player.position.y >= ARENA_HEIGHT - PLAYER_EDGE)
+    (input.y < 0 && player.position.y <= edge) ||
+    (input.y > 0 && player.position.y >= ARENA_HEIGHT - edge)
       ? 0
       : input.y / magnitude;
   return Math.hypot(x, y) * Math.max(0, player.velocity) * movementMultiplier(player, input);
 }
 
-export function clampPlayerPosition(position: Position): Position {
+export function clampPlayerPosition(position: Position, size = DEFAULT_CHARACTER_SIZE): Position {
+  const { x: sideEdge, y: edge } = characterBounds(size, PLAYER_RADIUS, 9);
   return {
-    x: Math.max(PLAYER_SIDE_EDGE, Math.min(ARENA_WIDTH - PLAYER_SIDE_EDGE, position.x)),
-    y: Math.max(PLAYER_EDGE, Math.min(ARENA_HEIGHT - PLAYER_EDGE, position.y)),
+    x: Math.max(sideEdge, Math.min(ARENA_WIDTH - sideEdge, position.x)),
+    y: Math.max(edge, Math.min(ARENA_HEIGHT - edge, position.y)),
   };
 }
 
@@ -95,11 +96,14 @@ export function movePlayer(
   return moveAlong(position, input.x / magnitude, input.y / magnitude, distance);
 }
 
-function moveAlong(position: Position, x: number, y: number, distance: number): Position {
-  return clampPlayerPosition({
-    x: position.x + x * distance,
-    y: position.y + y * distance,
-  });
+function moveAlong(
+  position: Position,
+  x: number,
+  y: number,
+  distance: number,
+  size?: number,
+): Position {
+  return clampPlayerPosition({ x: position.x + x * distance, y: position.y + y * distance }, size);
 }
 
 export function advancePlayer<T extends Player>(player: T, input: MovementInput, dt: number): T {
@@ -151,23 +155,26 @@ function advancePlayerMotion<T extends Player>(
   const magnitude = Math.hypot(input.x, input.y);
   const x = magnitude === 0 ? 0 : input.x / magnitude;
   const y = magnitude === 0 ? 0 : input.y / magnitude;
+  const { x: sideEdge, y: edge } = characterBounds(player.size, PLAYER_RADIUS, 9);
   const xDistance =
     x > 0
-      ? (ARENA_WIDTH - PLAYER_SIDE_EDGE - player.position.x) / x
+      ? (ARENA_WIDTH - sideEdge - player.position.x) / x
       : x < 0
-        ? (PLAYER_SIDE_EDGE - player.position.x) / x
+        ? (sideEdge - player.position.x) / x
         : 0;
   const yDistance =
     y > 0
-      ? (ARENA_HEIGHT - PLAYER_EDGE - player.position.y) / y
+      ? (ARENA_HEIGHT - edge - player.position.y) / y
       : y < 0
-        ? (PLAYER_EDGE - player.position.y) / y
+        ? (edge - player.position.y) / y
         : 0;
   const maxDistance = Math.max(0, xDistance, yDistance);
   const { character, distance } = advanceCharacterMotion(player, dt, maxDistance, multiplier);
   return {
     ...character,
     position:
-      magnitude === 0 ? player.position : moveAlong(player.position, x, y, Math.max(0, distance)),
+      magnitude === 0
+        ? player.position
+        : moveAlong(player.position, x, y, Math.max(0, distance), player.size),
   };
 }

@@ -4,6 +4,7 @@ export const TARGET_CUE_MS = 900;
 
 type TargetSnapshot = {
   started: boolean;
+  level?: number;
   matchElapsedMs?: number;
   players: readonly Pick<RoomState["players"][number], "id" | "isCursed" | "visible" | "health">[];
   enemies: readonly Pick<RoomState["enemies"][number], "id" | "mods">[];
@@ -22,7 +23,8 @@ export function targetAcquisitions(
   if (!previous || !next.started || next.matchElapsedMs === undefined) return [];
   const target = next.players.find((player) => player.isCursed && player.health > 0);
   if (!target) return [];
-  const previouslyLive = previous.started && previous.matchElapsedMs !== undefined;
+  const previouslyLive =
+    previous.started && previous.matchElapsedMs !== undefined && previous.level === next.level;
   const oldTarget = previouslyLive
     ? previous.players.find((player) => player.isCursed && player.health > 0)
     : undefined;

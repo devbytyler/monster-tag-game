@@ -1,18 +1,15 @@
-import {
-  ARENA_HEIGHT,
-  ARENA_PLAY_INSET,
-  ARENA_SIDE_WALL,
-  ARENA_WIDTH,
-  circlesCollide,
-  type Position,
-} from "./arena";
+import { ARENA_HEIGHT, ARENA_SIDE_WALL, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
 import { PLAYER_RADIUS } from "./player";
-import { advanceCharacterMotion, type Character } from "./character";
+import {
+  advanceCharacterMotion,
+  characterBounds,
+  DEFAULT_CHARACTER_SIZE,
+  type Character,
+} from "./character";
 
 export const ENEMY_RADIUS = 8;
 // Enemy frames are 24 pixels wide after scaling.
 export const ENEMY_SIDE_EDGE = ARENA_SIDE_WALL + 12;
-const ENEMY_EDGE = ARENA_PLAY_INSET + ENEMY_RADIUS;
 const IDLE_RADIUS = 12;
 const IDLE_SPEED = 15;
 
@@ -29,6 +26,7 @@ export interface EnemyImpact {
 
 function idleEnemy(enemy: Enemy, dt: number): Enemy {
   let current = enemy;
+  const { x: sideEdge, y: edge } = characterBounds(enemy.size, ENEMY_RADIUS, 12);
   let angle = enemy.idleAngle ?? 0;
   let remaining = dt;
   while (remaining > 0) {
@@ -37,16 +35,16 @@ function idleEnemy(enemy: Enemy, dt: number): Enemy {
     const nextAngle = (angle + (speed * duration) / IDLE_RADIUS) % (2 * Math.PI);
     const position = {
       x: Math.max(
-        ENEMY_SIDE_EDGE,
+        sideEdge,
         Math.min(
-          ARENA_WIDTH - ENEMY_SIDE_EDGE,
+          ARENA_WIDTH - sideEdge,
           current.position.x + IDLE_RADIUS * (Math.cos(nextAngle) - Math.cos(angle)),
         ),
       ),
       y: Math.max(
-        ENEMY_EDGE,
+        edge,
         Math.min(
-          ARENA_HEIGHT - ENEMY_EDGE,
+          ARENA_HEIGHT - edge,
           current.position.y + IDLE_RADIUS * (Math.sin(nextAngle) - Math.sin(angle)),
         ),
       ),
@@ -60,12 +58,13 @@ function idleEnemy(enemy: Enemy, dt: number): Enemy {
 
 export function advanceEnemies(
   enemies: readonly Enemy[],
-  players: readonly { id: string; position: Position; visible: boolean }[],
+  players: readonly { id: string; position: Position; visible: boolean; size: number }[],
   cursedPlayerId: string | null,
   dt: number,
 ): { enemies: Enemy[]; hits: { id: string; enemyPosition: Position }[] } {
   const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
+    const { x: sideEdge, y: edge } = characterBounds(enemy.size, ENEMY_RADIUS, 12);
     const { idleAngle: _idleAngle, ...pursuing } = enemy;
     const sightTime =
       target && !target.visible
@@ -75,11 +74,8 @@ export function advanceEnemies(
           : 0;
     const canChase = target && (target.visible || sightTime > 0);
     if (!canChase) return dt > 0 ? idleEnemy(enemy, dt) : enemy;
-    const targetX = Math.max(
-      ENEMY_SIDE_EDGE,
-      Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, target.position.x),
-    );
-    const targetY = Math.max(ENEMY_EDGE, Math.min(ARENA_HEIGHT - ENEMY_EDGE, target.position.y));
+    const targetX = Math.max(sideEdge, Math.min(ARENA_WIDTH - sideEdge, target.position.x));
+    const targetY = Math.max(edge, Math.min(ARENA_HEIGHT - edge, target.position.y));
     const dx = targetX - enemy.position.x;
     const dy = targetY - enemy.position.y;
     const distance = Math.hypot(dx, dy);
@@ -94,12 +90,12 @@ export function advanceEnemies(
           ? { x: targetX, y: targetY }
           : {
               x: Math.max(
-                ENEMY_SIDE_EDGE,
-                Math.min(ARENA_WIDTH - ENEMY_SIDE_EDGE, enemy.position.x + (dx / distance) * step),
+                sideEdge,
+                Math.min(ARENA_WIDTH - sideEdge, enemy.position.x + (dx / distance) * step),
               ),
               y: Math.max(
-                ENEMY_EDGE,
-                Math.min(ARENA_HEIGHT - ENEMY_EDGE, enemy.position.y + (dy / distance) * step),
+                edge,
+                Math.min(ARENA_HEIGHT - edge, enemy.position.y + (dy / distance) * step),
               ),
             };
     const chased = { ...character, position };
@@ -108,7 +104,12 @@ export function advanceEnemies(
   const hits = [];
   for (const player of players) {
     const enemy = moved.find((enemy) =>
-      circlesCollide(player.position, PLAYER_RADIUS, enemy.position, ENEMY_RADIUS),
+      circlesCollide(
+        player.position,
+        (PLAYER_RADIUS * player.size) / DEFAULT_CHARACTER_SIZE,
+        enemy.position,
+        (ENEMY_RADIUS * enemy.size) / DEFAULT_CHARACTER_SIZE,
+      ),
     );
     if (enemy) hits.push({ id: player.id, enemyPosition: enemy.position });
   }
