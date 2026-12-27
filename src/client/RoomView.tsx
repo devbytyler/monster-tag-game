@@ -680,6 +680,7 @@ function GamePanel({
   arenaStartId,
   onArenaDrawn,
   sendInput,
+  sendEscapeSnare,
   preparing,
   survivalTime,
   started,
@@ -704,6 +705,7 @@ function GamePanel({
   arenaStartId: number | undefined;
   onArenaDrawn: (startId: number) => void;
   sendInput: (input: MovementInput) => void;
+  sendEscapeSnare: (id: string) => boolean;
   preparing: boolean;
   survivalTime: SurvivalTime | null;
   started: boolean;
@@ -732,6 +734,7 @@ function GamePanel({
         arenaStartId={arenaStartId}
         onArenaDrawn={onArenaDrawn}
         onInputChange={sendInput}
+        onEscapeSnare={sendEscapeSnare}
       />
       <div className="arena-sidebar flex min-h-0 flex-col gap-4">
         {started && level !== undefined && <p>Level {level}</p>}
@@ -953,6 +956,24 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
     },
     [socket],
   );
+  const sendEscapeSnare = useCallback(
+    (id: string): boolean => {
+      const player = snapshot.current?.players.find((item) => item.id === socket.id);
+      if (
+        inputAllowed.current &&
+        socket.readyState === WebSocket.OPEN &&
+        snapshot.current?.started &&
+        player &&
+        player.health > 0 &&
+        player.ensnared === id
+      ) {
+        socket.send(JSON.stringify({ type: "escape_snare", id } satisfies ClientMessage));
+        return true;
+      }
+      return false;
+    },
+    [socket],
+  );
   const onArenaDrawn = useCallback(
     (startId: number) => {
       const state = snapshot.current;
@@ -1039,6 +1060,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           arenaStartId={roomState?.arenaStartId}
           onArenaDrawn={onArenaDrawn}
           sendInput={sendInput}
+          sendEscapeSnare={sendEscapeSnare}
           preparing={preparing}
           survivalTime={survivalTime}
           started={started}

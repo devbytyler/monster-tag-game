@@ -158,6 +158,7 @@ const PlayerTickSchema = z.object({
   respawnVersion: z.number().int().nonnegative(),
   stamina: z.number().finite().min(0).max(MAX_STAMINA),
   exhaustion: z.number().finite().min(0).max(EXHAUSTION_SECONDS),
+  ensnared: z.string().min(1).optional(),
   movementSpeed: z.number().finite().nonnegative(),
   position: PlayerPositionSchema.nullable(),
 });
@@ -213,6 +214,7 @@ const RoomDeltaSchema = z.object({
     .array(z.tuple([rosterIndex, EnemyPositionSchema.shape.x, EnemyPositionSchema.shape.y]))
     .optional(),
   m: pickupMovesSchema.optional(),
+  r: z.array(z.tuple([rosterIndex, z.string().min(1).nullable()])).optional(),
   s: z
     .array(
       z.tuple([
@@ -275,6 +277,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("leave_game"),
   }),
+  z.object({ type: z.literal("escape_snare"), id: z.string().min(1) }),
   z.object({
     type: z.literal("move"),
     x: z.number().int().min(-1).max(1),
@@ -400,9 +403,11 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
   const m = pickupMoves(previous.arenaMods, current.arenaMods);
   if (!p || !e || !m) return null;
   const s: [number, number, number, number][] = [];
+  const r: [number, string | null][] = [];
   for (const [index, player] of current.players.entries()) {
     const old = previous.players[index];
     if (player.skin !== old.skin) return null;
+    if (player.ensnared !== old.ensnared) r.push([index, player.ensnared ?? null]);
     const stamina = wireCoordinate(player.stamina);
     const exhaustion = wireExhaustion(player.exhaustion);
     const movementSpeed = player.movementSpeed;
@@ -422,6 +427,7 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
     ...(e.length && { e }),
     ...(m.length && { m }),
     ...(s.length && { s }),
+    ...(r.length && { r }),
   };
 }
 
@@ -485,6 +491,19 @@ function applyMoves<T extends MovingEntity>(entities: T[], moves: Move[] | undef
   return next;
 }
 
+function applySnares(players: RoomState["players"], updates: RoomDelta["r"]) {
+  let next = players;
+  let previousIndex = -1;
+  for (const [index, snare] of updates ?? []) {
+    const player = players[index];
+    if (!player?.position || player.health <= 0 || index <= previousIndex) return null;
+    if (next === players) next = players.slice();
+    next[index] = { ...player, ensnared: snare ?? undefined };
+    previousIndex = index;
+  }
+  return next;
+}
+
 export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomState | null {
   if (
     !base?.started ||
@@ -499,6 +518,8 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
   const enemies = applyMoves(base.enemies, delta.e, dt);
   const arenaMods = applyPickupMoves(base.arenaMods, delta.m);
   if (!players || !enemies || !arenaMods) return null;
+  players = applySnares(players, delta.r);
+  if (!players) return null;
   let previousIndex = -1;
   for (const [index, stamina, exhaustion, movementSpeed] of delta.s ?? []) {
     const player = players[index];

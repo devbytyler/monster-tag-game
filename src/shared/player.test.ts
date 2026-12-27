@@ -7,6 +7,7 @@ import {
   PLAYER_SIDE_EDGE,
   PLAYER_SPEED,
   advancePlayer,
+  advanceSnareEscape,
   clampPlayerPosition,
   movePlayer,
   playerMovementSpeed,
@@ -14,7 +15,48 @@ import {
 } from "./player";
 
 describe("player", () => {
+  it("fills escape progress on taps, drains with time and rewards faster tapping", () => {
+    expect(advanceSnareEscape(0, 0, true)).toBe(20);
+    expect(advanceSnareEscape(20, 0.5)).toBe(12.5);
+    expect(advanceSnareEscape(20, 2)).toBe(0);
+    let fast = 0;
+    let slow = 0;
+    for (let tap = 0; tap < 6; tap++) {
+      fast = advanceSnareEscape(fast, 0.1, true);
+      slow = advanceSnareEscape(slow, 2, true);
+    }
+    expect(fast).toBe(100);
+    expect(slow).toBe(20);
+    expect(advanceSnareEscape(fast, 10)).toBe(100);
+  });
+
   describe("player movement", () => {
+    it("blocks sprinting while ensnared and keeps other timers running", () => {
+      const player: Player = {
+        size: 24,
+        visible: true,
+        position: { x: 100, y: 100 },
+        velocity: 150,
+        acceleration: 0,
+        magnetism: 0,
+        mods: [{ name: "haste", velocity: 50, time: 1, duration: 1, stacks: 1 }],
+        respawnVersion: 0,
+        stamina: 50,
+        exhaustion: 0,
+        ensnared: "snare",
+      };
+      const input = { x: 1, y: 0, sprint: true };
+      const whole = advancePlayer(player, input, 1);
+      const stepped = advancePlayer(advancePlayer(player, input, 0.4), input, 0.6);
+      expect(whole).toEqual(stepped);
+      expect(whole.position).toEqual(player.position);
+      expect(whole.ensnared).toBe("snare");
+      expect(whole.stamina).toBe(70);
+      expect(whole.mods).toEqual([]);
+      expect(whole.velocity).toBe(100);
+      expect(playerMovementSpeed(whole, input)).toBe(0);
+    });
+
     it("clamps larger players to their scaled wall clearance", () => {
       const player: Player = {
         size: 48,

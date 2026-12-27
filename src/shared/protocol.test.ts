@@ -15,6 +15,86 @@ import {
 } from "./protocol";
 
 describe("protocol schemas", () => {
+  it("round-trips snare identity and escape through sparse deltas", () => {
+    const base: RoomState = {
+      type: "room_state",
+      started: true,
+      matchTick: 1,
+      matchElapsedMs: 33,
+      connections: 1,
+      enemies: [],
+      arenaMods: [],
+      players: [
+        {
+          id: "one",
+          name: "One",
+          ready: true,
+          isCursed: true,
+          size: 24,
+          health: 1,
+          velocity: 100,
+          acceleration: 0,
+          magnetism: 0,
+          visible: true,
+          mods: [],
+          respawnVersion: 0,
+          stamina: 100,
+          exhaustion: 0,
+          movementSpeed: 0,
+          position: { x: 100, y: 100 },
+        },
+      ],
+    };
+    let previous = base;
+    for (const snare of ["snare-1", "snare-2", undefined]) {
+      const next = {
+        ...previous,
+        matchTick: (previous.matchTick ?? 0) + 1,
+        matchElapsedMs: (previous.matchElapsedMs ?? 0) + 33,
+        players: [{ ...previous.players[0], ensnared: snare }],
+      };
+      expect(ServerMessageSchema.parse(next)).toEqual(next);
+      const delta = createRoomDelta(previous, next);
+      expect(delta?.r).toEqual([[0, snare ?? null]]);
+      const parsed = ServerMessageSchema.parse(delta);
+      if (parsed.type !== "d") throw new Error("Missing snare delta");
+      const applied = applyRoomDelta(previous, parsed);
+      expect(applied?.players[0].ensnared).toBe(snare);
+      expect(previous.players[0].ensnared).not.toBe(snare);
+      expect(applyRoomDelta(previous, { ...parsed, r: [[1, "snare"]] })).toBeNull();
+      expect(
+        applyRoomDelta(previous, {
+          ...parsed,
+          r: [
+            [0, "snare-1"],
+            [0, "snare-2"],
+          ],
+        }),
+      ).toBeNull();
+      previous = next;
+    }
+    for (const snare of ["", 100, Infinity, NaN]) {
+      expect(
+        ServerMessageSchema.safeParse({
+          ...base,
+          players: [{ ...base.players[0], ensnared: snare }],
+        }).success,
+      ).toBe(false);
+      expect(
+        ServerMessageSchema.safeParse({
+          type: "d",
+          n: 2,
+          t: 66,
+          r: [[0, snare]],
+        }).success,
+      ).toBe(false);
+    }
+    expect(ClientMessageSchema.parse({ type: "escape_snare", id: "snare" })).toEqual({
+      type: "escape_snare",
+      id: "snare",
+    });
+    expect(ClientMessageSchema.safeParse({ type: "escape_snare" }).success).toBe(false);
+  });
   it("accepts registered character selections and rejects invalid ones", () => {
     for (const skin of PLAYER_SKINS) {
       expect(ClientMessageSchema.parse({ type: "set_skin", skin })).toEqual({

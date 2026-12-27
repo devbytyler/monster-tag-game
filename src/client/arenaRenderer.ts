@@ -11,7 +11,8 @@ import type { Texture } from "pixi.js";
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
 import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import type { EnemyImpact } from "../shared/enemy";
-import { DEFAULT_GAME_LEVELS } from "../shared/game";
+import { DEFAULT_GAME_CONFIG } from "../shared/game";
+import { mineField, minions, speedDemon } from "../shared/levels";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
@@ -519,15 +520,15 @@ export async function createArenaRenderer() {
     curseBoundary,
   );
 
-  const pickupPreviews = [...new Set(DEFAULT_GAME_LEVELS.map(({ mods }) => mods))].flatMap(
-    (mods) => {
-      const visible = createArenaMods(mods, () => 1 - Number.EPSILON, true);
-      const hidden = createArenaMods(mods, () => 0, true).filter(
-        (mod, index) => mod.hidden !== visible[index].hidden,
-      );
-      return visible.concat(hidden);
-    },
-  );
+  const pickupPreviews = [
+    ...new Set([mineField, speedDemon, minions, DEFAULT_GAME_CONFIG].map(({ mods }) => mods)),
+  ].flatMap((mods) => {
+    const visible = createArenaMods(mods, () => 1 - Number.EPSILON, true);
+    const hidden = createArenaMods(mods, () => 0, true).filter(
+      (mod, index) => mod.hidden !== visible[index].hidden,
+    );
+    return visible.concat(hidden);
+  });
   const pickupLayout = pickupPreviews.map((mod, index) =>
     Object.assign(mod, { id: `preview-${index}` }),
   );

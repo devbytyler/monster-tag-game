@@ -36,7 +36,7 @@ import {
   type Player,
 } from "./player";
 import { choiceOptions, resolveChoice, sample, type Choice } from "./util/sample";
-import { mineField, minions, speedDemon } from "./levels";
+import { zombies } from "./games";
 
 export interface GameState {
   duration?: number;
@@ -144,16 +144,8 @@ export const DEFAULT_GAME_CONFIG: GameConfig = {
   ],
 };
 
-export const DEFAULT_GAME_LEVELS: readonly [GameConfig, ...GameConfig[]] = [
-  mineField,
-  speedDemon,
-  minions,
-  DEFAULT_GAME_CONFIG,
-  {
-    enemies: [every(ish(8), defaultEnemies)],
-    mods: DEFAULT_GAME_CONFIG.mods,
-  },
-];
+// Temporary default until the lobby supports selecting a level set.
+export const DEFAULT_GAME_LEVELS = zombies();
 
 const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 const NO_EVENTS: readonly GameEvent[] = [];
@@ -472,7 +464,7 @@ function advancePlayers(context: AdvanceContext) {
     }
     let character = advancePlayer({ ...player, health: remaining }, input ?? NO_MOVEMENT, dt);
     if (character.health > 0 && character.health < remaining) {
-      character = clearCharacterMods(character);
+      character = clearCharacterMods({ ...character, ensnared: undefined });
     }
     const { health: updatedHealth, ...updatedPlayer } = character;
     if (updatedHealth <= 0) {
@@ -492,6 +484,7 @@ function advancePlayers(context: AdvanceContext) {
       context.changed = true;
     if (character.stamina !== player.stamina || character.exhaustion !== player.exhaustion)
       context.changed = true;
+    if (character.ensnared !== player.ensnared) context.changed = true;
     activePlayers.set(id, updatedPlayer);
   }
 }
@@ -544,7 +537,10 @@ function processEnemyHits(
       enemyPosition,
     });
     const afterHit = remaining - 1;
-    const cleared = afterHit > 0 ? clearCharacterMods({ ...player, health: afterHit }) : null;
+    const cleared =
+      afterHit > 0
+        ? clearCharacterMods({ ...player, health: afterHit, ensnared: undefined })
+        : null;
     const remainingHealth = cleared?.health ?? afterHit;
     health.set(id, Math.max(0, remainingHealth));
     if (remainingHealth <= 0) {
@@ -616,9 +612,12 @@ function collectPlayerMod(
   if (remaining === undefined || remaining <= 0) {
     throw new Error(`Missing active health for ${id}`);
   }
-  let character = addCharacterMod({ ...player, health: remaining }, effect);
+  let character =
+    mod.name === "snare"
+      ? { ...player, health: remaining, ensnared: mod.id }
+      : addCharacterMod({ ...player, health: remaining }, effect);
   if (character.health > 0 && character.health < remaining) {
-    character = clearCharacterMods(character);
+    character = clearCharacterMods({ ...character, ensnared: undefined });
   }
   const { health: updatedHealth, ...updatedPlayer } = character;
   if (updatedHealth <= 0) {

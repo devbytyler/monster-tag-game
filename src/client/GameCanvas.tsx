@@ -1,5 +1,10 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { clampPlayerPosition, advancePlayer, type MovementInput } from "../shared/player";
+import {
+  clampPlayerPosition,
+  advancePlayer,
+  advanceSnareEscape,
+  type MovementInput,
+} from "../shared/player";
 import type { EnemyImpact } from "../shared/enemy";
 import type { PickupCollection } from "../shared/mod";
 import type { RoomState } from "../shared/protocol";
@@ -28,6 +33,7 @@ interface GameCanvasProps {
   arenaStartId: number | undefined;
   onArenaDrawn: (startId: number) => void;
   onInputChange: (input: MovementInput) => void;
+  onEscapeSnare: (id: string) => boolean;
 }
 
 const movementKeys = new Set([
@@ -296,8 +302,17 @@ export function GameCanvas({
   arenaStartId,
   onArenaDrawn,
   onInputChange,
+  onEscapeSnare,
 }: GameCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const snareRef = useRef<HTMLDivElement>(null);
+  const escapeProgressRef = useRef<HTMLProgressElement>(null);
+  const escapeRef = useRef<{
+    snare?: string;
+    progress: number;
+    updatedAt: number;
+    notified: boolean;
+  }>({ progress: 0, updatedAt: 0, notified: false });
 
   useEffect(() => {
     const host = hostRef.current;
@@ -310,6 +325,31 @@ export function GameCanvas({
   useEffect(() => {
     const keys = new Set<string>();
     let input: MovementInput = { x: 0, y: 0, sprint: false };
+    const updateEscape = (now: number, tapped = false) => {
+      const current = snapshot.latest;
+      const player = current?.players.find((item) => item.id === currentPlayerId);
+      const snareId = enabled && player && player.health > 0 ? player.ensnared : undefined;
+      const snare =
+        snareId === undefined
+          ? undefined
+          : `${current?.arenaStartId}:${current?.level}:${player?.respawnVersion}:${snareId}`;
+      const escape = escapeRef.current;
+      if (snare !== escape.snare) {
+        Object.assign(escape, { snare, progress: 0, updatedAt: now, notified: false });
+      }
+      escape.progress = advanceSnareEscape(
+        escape.progress,
+        Math.max(0, now - escape.updatedAt) / 1000,
+        snareId !== undefined && tapped,
+      );
+      escape.updatedAt = now;
+      if (snareRef.current)
+        snareRef.current.hidden = snareId === undefined || escape.progress >= 100;
+      if (escapeProgressRef.current) escapeProgressRef.current.value = escape.progress;
+      if (snareId !== undefined && escape.progress >= 100 && !escape.notified) {
+        escape.notified = onEscapeSnare(snareId);
+      }
+    };
     const updateInput = () => {
       const next = {
         x:
@@ -326,7 +366,7 @@ export function GameCanvas({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!enabled || !movementKeys.has(event.code)) return;
+      if (!enabled || (!movementKeys.has(event.code) && event.code !== "Space")) return;
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -335,6 +375,14 @@ export function GameCanvas({
           target instanceof HTMLTextAreaElement)
       )
         return;
+      if (event.code === "Space") {
+        const player = snapshot.latest?.players.find((item) => item.id === currentPlayerId);
+        if (!player || player.health <= 0 || player.ensnared === undefined) return;
+        event.preventDefault();
+        if (!event.repeat && !keys.has("Space")) updateEscape(performance.now(), true);
+        keys.add("Space");
+        return;
+      }
       event.preventDefault();
       keys.add(event.code);
       updateInput();
@@ -376,6 +424,7 @@ export function GameCanvas({
     };
     const draw = (now: number) => {
       drawFrame(state, now, input, frameOptions);
+      updateEscape(now);
     };
     const onVisibilityChange = () => {
       if (!document.hidden) return;
@@ -419,11 +468,29 @@ export function GameCanvas({
     arenaStartId,
     onArenaDrawn,
     onInputChange,
+    onEscapeSnare,
   ]);
 
   return (
     <div className="relative w-full overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950">
       <div ref={hostRef} className="aspect-(--arena-ratio)" />
+      <div
+        ref={snareRef}
+        hidden
+        className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-64 rounded-lg border border-lime-400 bg-zinc-950/90 p-3 text-center text-sm text-lime-300"
+      >
+        <p id="snare-instructions" role="status">
+          Ensnared! Tap Space to escape
+        </p>
+        <progress
+          ref={escapeProgressRef}
+          aria-label="Snare escape progress"
+          aria-describedby="snare-instructions"
+          max={100}
+          defaultValue={0}
+          className="mt-2 block h-3 w-full accent-lime-400"
+        />
+      </div>
       {renderFailed ? (
         <p role="alert" className="absolute inset-0 grid place-items-center p-4 text-zinc-200">
           The game canvas could not load.

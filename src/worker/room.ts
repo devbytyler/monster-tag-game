@@ -20,6 +20,7 @@ import {
   gameOutcome,
   removeGamePlayer,
   restoreGame,
+  type GameConfig,
   type GameEvent,
   type GameState,
 } from "../shared/game";
@@ -68,6 +69,7 @@ export class GameRoom extends Server<Env> {
   private matchStartedAt: number | null = null;
   private matchTick = 0;
   private levelIndex = 0;
+  private levels = DEFAULT_GAME_LEVELS[Symbol.iterator]();
   private levelStartedAt: number | null = null;
   private deltaBase: RoomState | null = null;
   private arenaStartId = 0;
@@ -98,8 +100,7 @@ export class GameRoom extends Server<Env> {
           connection.setState({ ...connection.state, matchParticipant: true });
       }
       this.levelIndex = participants[0].state?.levelIndex ?? 0;
-      const config = DEFAULT_GAME_LEVELS[this.levelIndex];
-      if (!config) throw new Error(`Invalid level index: ${this.levelIndex}`);
+      const config = this.restoreLevel(this.levelIndex);
       this.game = restoreGame(players, participants.length > 1, Math.random, config);
       this.matchStartedAt =
         participants.find((connection) => connection.state?.matchStartedAt !== undefined)?.state
@@ -180,18 +181,59 @@ export class GameRoom extends Server<Env> {
     return gameOutcome(this.game, elapsed / 1000);
   }
 
+  private nextLevel(): GameConfig | undefined {
+    const next = this.levels.next();
+    return next.done ? undefined : next.value;
+  }
+
+  private restoreLevel(index: number): GameConfig {
+    if (!Number.isSafeInteger(index) || index < 0) throw new Error(`Invalid level index: ${index}`);
+    this.levels = DEFAULT_GAME_LEVELS[Symbol.iterator]();
+    let config: GameConfig | undefined;
+    for (let level = 0; level <= index; level++) {
+      config = this.nextLevel();
+      if (!config) throw new Error(`Invalid level index: ${index}`);
+    }
+    if (!config) throw new Error(`Invalid level index: ${index}`);
+    return config;
+  }
+
+  private updateRoundPlayers(participants: Connection<PlayerState>[]) {
+    if (!this.game || this.levelStartedAt === null)
+      throw new Error("Cannot update players before a round starts.");
+    for (const connection of participants) {
+      const state = connection.state;
+      const player = this.game.activePlayers.get(connection.id);
+      if (!state) throw new Error(`Missing round player ${connection.id}`);
+      connection.setState({
+        ...state,
+        health: player ? PLAYER_DEFAULT_HEALTH : 0,
+        position: player?.position ?? null,
+        isCursed: connection.id === this.game.curse.cursedPlayerId,
+        levelIndex: this.levelIndex,
+        levelStartedAt: this.levelStartedAt,
+      });
+    }
+  }
+
   private finishRound(
     excludeId?: string,
     impacts?: readonly EnemyImpact[],
     collections?: readonly PickupCollection[],
   ) {
-    if (!this.game || !this.roundOutcome())
-      throw new Error("Cannot finish a round that is still in progress.");
+    const outcome = this.roundOutcome();
+    if (!this.game || !outcome) throw new Error("Cannot finish a round that is still in progress.");
+    if (this.game.activePlayers.size === 0) {
+      this.finishGame(excludeId, impacts, collections);
+      return;
+    }
     const participants = [...this.getConnections<PlayerState>()].filter(
       (connection) => connection.id !== excludeId && connection.state?.matchParticipant,
     );
-    const nextConfig = DEFAULT_GAME_LEVELS[this.levelIndex + 1];
-    if (!nextConfig || participants.length === 0) {
+    const activePlayers = this.game.activePlayers;
+    const continuing = participants.filter((connection) => activePlayers.has(connection.id));
+    const nextConfig = this.nextLevel();
+    if (!nextConfig || continuing.length === 0) {
       this.finishGame(excludeId, impacts, collections);
       return;
     }
@@ -200,7 +242,7 @@ export class GameRoom extends Server<Env> {
     this.levelIndex++;
     this.levelStartedAt = Date.now();
     this.game = createGame(
-      participants.map((connection) => ({
+      continuing.map((connection) => ({
         id: connection.id,
         health: PLAYER_DEFAULT_HEALTH,
         velocity: connection.state?.velocity ?? PLAYER_SPEED,
@@ -209,19 +251,7 @@ export class GameRoom extends Server<Env> {
       nextConfig,
     );
     this.inputs.clear();
-    for (const connection of participants) {
-      const state = connection.state;
-      const player = this.game.activePlayers.get(connection.id);
-      if (!state || !player) throw new Error(`Missing round player ${connection.id}`);
-      connection.setState({
-        ...state,
-        health: PLAYER_DEFAULT_HEALTH,
-        position: player.position,
-        isCursed: connection.id === this.game.curse.cursedPlayerId,
-        levelIndex: this.levelIndex,
-        levelStartedAt: this.levelStartedAt,
-      });
-    }
+    this.updateRoundPlayers(participants);
     this.broadcastRoomState(this.getPlayers(excludeId), undefined, excludeId);
     const cursedId = this.game.curse.cursedPlayerId;
     if (cursedId) this.publishEvents([{ type: "player_cursed", id: cursedId }]);
@@ -275,6 +305,7 @@ export class GameRoom extends Server<Env> {
     this.matchStartedAt = null;
     this.matchTick = 0;
     this.levelIndex = 0;
+    this.levels = DEFAULT_GAME_LEVELS[Symbol.iterator]();
     this.levelStartedAt = null;
     this.deltaBase = null;
     this.inputs.clear();
@@ -428,6 +459,7 @@ export class GameRoom extends Server<Env> {
           respawnVersion: active.respawnVersion,
           stamina: active.stamina,
           exhaustion: active.exhaustion,
+          ensnared: active.ensnared,
           movementSpeed: playerMovementSpeed(active, this.inputs.get(id) ?? { x: 0, y: 0 }),
           position: active.position,
         }
@@ -677,6 +709,9 @@ export class GameRoom extends Server<Env> {
       case "move":
         this.handleMove(connection, message);
         return;
+      case "escape_snare":
+        this.handleEscapeSnare(connection, message);
+        return;
       case "leave_game":
         this.handleLeaveGame(connection);
         return;
@@ -719,6 +754,27 @@ export class GameRoom extends Server<Env> {
     }
   }
 
+  private handleEscapeSnare(
+    connection: Connection<PlayerState>,
+    message: Extract<ClientMessage, { type: "escape_snare" }>,
+  ) {
+    if (!this.game || this.matchStartedAt === null) return;
+    const player = this.game.activePlayers.get(connection.id);
+    if (!player) {
+      connection.send(JSON.stringify({ type: "error", message: "Spectators cannot escape." }));
+      return;
+    }
+    if (player.ensnared !== message.id) return;
+    this.game = {
+      ...this.game,
+      activePlayers: new Map(this.game.activePlayers).set(connection.id, {
+        ...player,
+        ensnared: undefined,
+      }),
+    };
+    this.inputChanged = true;
+  }
+
   private handleLeaveGame(connection: Connection<PlayerState>) {
     const player = connection.state;
     if (!this.game || !this.game.activePlayers.has(connection.id) || !player) {
@@ -755,6 +811,7 @@ export class GameRoom extends Server<Env> {
     const players = [...this.getConnections<PlayerState>()].filter(
       (player) => player.state !== null,
     );
+    const config = this.restoreLevel(0);
     this.game = createGame(
       players.map((player) => {
         if (!player.state) throw new Error(`Missing player state for ${player.id}`);
@@ -765,7 +822,7 @@ export class GameRoom extends Server<Env> {
         };
       }),
       Math.random,
-      DEFAULT_GAME_LEVELS[0],
+      config,
     );
     for (const player of players) {
       if (!player.state) throw new Error(`Missing player state for ${player.id}`);

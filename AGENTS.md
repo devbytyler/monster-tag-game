@@ -15,7 +15,7 @@ Architecture decisions, gameplay specs, performance patterns, and Cloudflare cos
   - One random player starts **Cursed** (faster movement speed + visual indicator/aura).
   - The active monster(s) hunts whoever is currently **Cursed**.
   - Tagging another player transfers the curse and grants the previous holder a brief immunity cooldown so players don't instantly re-tag.
-  - Contact with the monster eliminates the player, resets positions/round state, and continues until **1 survivor wins**.
+  - Contact with the monster eliminates the player. Surviving players advance through levels; the final survivor keeps playing until eliminated.
 - **Original 8 Monster Archetypes (baseline to port & expand):**
   1. **Basic:** Standard acceleration and lunge.
   2. **Jumper:** Longer lunge/jump distance, lower base acceleration.
@@ -102,7 +102,7 @@ Fast, layered testing designed to verify gameplay mechanics in milliseconds with
 1. **Layer 1 — Headless Deterministic Simulation Tests (`src/shared/`, Vitest, runs on pre-commit):**
    - Keep all physics, collision detection, curse transfer/immunity, monster AI (all archetypes), powerups, and round/match transitions in `src/shared/` as pure TypeScript functions taking explicit `dt` and an injected seeded `rng` (never call `Math.random()` or `Date.now()` directly inside simulation code).
    - **Mechanic unit tests:** tag transfer + immunity cooldown, arena bounds clamping, AABB/circle collisions, powerup durations, and per-monster mechanics (lunge, growth, blink, possession, hooks).
-   - **Multi-tick scenario tests:** step the simulation N ticks (`advanceTicks(state, inputs, ticks)`) to test end-to-end round sequences (tag → monster retargets → elimination → round reset → survivor win).
+   - **Multi-tick scenario tests:** step the simulation N ticks (`advanceTicks(state, inputs, ticks)`) to test end-to-end round sequences (tag → monster retargets → elimination → round reset → final survivor continues → elimination ends match).
    - **Prediction parity:** assert client-side prediction matches authoritative server simulation for identical input streams.
    - **Fuzz / soak tests:** simulate randomized multi-player matches across every monster archetype to catch NaNs, stuck rounds, or out-of-bounds crashes.
 

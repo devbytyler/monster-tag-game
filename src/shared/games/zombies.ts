@@ -1,0 +1,31 @@
+import { DEFAULT_GAME_CONFIG, type GameConfig } from "../game";
+import { SIZE, SPEED } from "../levelStats";
+import { repeat } from "../util/repeat";
+
+/**
+ * Generates unlimited timed survival rounds with round-squared zombie counts.
+ * Each iterator starts a new match and retains no previous rounds or enemy definitions.
+ *
+ * @example
+ * const rounds = zombies()[Symbol.iterator]();
+ * const firstRound = rounds.next().value;
+ * const state = createGame(players, random, firstRound);
+ */
+export function zombies(): Iterable<GameConfig> {
+  return {
+    *[Symbol.iterator]() {
+      for (let round = 1; ; round++) {
+        yield {
+          duration: 20,
+          enemies: repeat(round ** 2, (index) => ({
+            name: `zombie-${(index % 3) + 1}`,
+            size: SIZE.normal,
+            velocity: SPEED.slow,
+            acceleration: 0,
+          })),
+          mods: DEFAULT_GAME_CONFIG.mods,
+        };
+      }
+    },
+  };
+}

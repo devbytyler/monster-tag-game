@@ -13,6 +13,7 @@ import { ActiveMods } from "./ActiveMods";
 import { getModAppearance } from "./modAppearance";
 import { hasAllSeeing } from "./GameCanvas";
 import { targetAcquisitions } from "./targetCues";
+import { zombies } from "../shared/games";
 
 const mocks = vi.hoisted(() => ({
   render: vi.fn(),
@@ -512,14 +513,23 @@ describe("arena background", () => {
 });
 
 describe("enemy skins", () => {
-  it("registers a distinct skin for every default enemy choice", () => {
+  it("registers distinct skins for default enemies and all zombie variants", () => {
     const names = Array.from(DEFAULT_GAME_CONFIG.enemies).flatMap((entry) => {
       const choice = "kind" in entry && entry.kind === "every" ? entry.value : entry;
       return choiceOptions(choice).map((enemy) => enemy.name);
     });
     expect(names).toHaveLength(9);
+    const rounds = zombies()[Symbol.iterator]();
+    rounds.next();
+    const second = rounds.next();
+    if (second.done) throw new Error("Missing zombie round");
+    const zombieNames = Array.from(second.value.enemies).flatMap((choice) => {
+      const definition = "kind" in choice && choice.kind === "every" ? choice.value : choice;
+      return choiceOptions(definition).map((enemy) => enemy.name);
+    });
+    names.push(...zombieNames);
     expect(new Set(names)).toEqual(new Set(Object.keys(enemySkins)));
-    expect(new Set(Object.values(enemySkins)).size).toBe(9);
+    expect(new Set(Object.values(enemySkins)).size).toBe(12);
   });
 
   it("warms every skin and selects or replaces it by enemy name", async () => {
@@ -527,8 +537,8 @@ describe("enemy skins", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.load).toHaveBeenCalledTimes(20);
-    expect(mocks.initSource).toHaveBeenCalledTimes(32);
+    expect(mocks.load).toHaveBeenCalledTimes(23);
+    expect(mocks.initSource).toHaveBeenCalledTimes(35);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -550,7 +560,21 @@ describe("enemy skins", () => {
     ]);
     expect(warn).toHaveBeenCalledOnce();
 
-    arena.draw(1, [], [enemy("1", "goblin"), enemy("3", "unknown")], [], []);
+    arena.draw(
+      1,
+      [],
+      [enemy("1", "zombie-1"), enemy("2", "zombie-2"), enemy("3", "zombie-3")],
+      [],
+      [],
+    );
+    expect(bodies().map((body: { skin?: string }) => body.skin)).toEqual([
+      "zombie-1",
+      "zombie-2",
+      "zombie-3",
+    ]);
+    expect(warn).toHaveBeenCalledOnce();
+
+    arena.draw(2, [], [enemy("1", "goblin"), enemy("3", "unknown")], [], []);
     expect(bodies().map((body: { skin?: string }) => body.skin)).toEqual(["goblin", undefined]);
     expect(warn).toHaveBeenCalledOnce();
     arena.destroy();

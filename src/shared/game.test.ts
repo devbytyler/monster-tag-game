@@ -281,7 +281,7 @@ describe("game simulation", () => {
     expect(fallback).not.toEqual({ x: edge, y: edge });
   });
 
-  it("applies the configured snare and restores movement when it expires", () => {
+  it("immobilizes players until a snare is escaped instead of expiring on the server", () => {
     const mods = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all;
     const snare = mods.find((mod) => mod.name === "snare");
     expect(snare).toEqual({ name: "snare", velocity: -999, time: 3, hidden: chance(0.6) });
@@ -303,8 +303,20 @@ describe("game simulation", () => {
     const input = new Map([["one", { x: 1, y: 0 }]]);
     const slowed = advanceGame(collected, input, 1, random).state;
     expect(slowed.activePlayers.get("one")?.position.x).toBe(100);
-    const recovered = advanceGame(slowed, input, 2.5, random).state;
-    expect(recovered.activePlayers.get("one")?.position.x).toBeCloseTo(105);
+    expect(slowed.activePlayers.get("one")?.ensnared).toBe("snare");
+    const waiting = advanceGame(slowed, input, 30, random).state;
+    expect(waiting.activePlayers.get("one")?.position.x).toBe(100);
+    expect(waiting.activePlayers.get("one")?.ensnared).toBe("snare");
+    const retrapped = advanceGame(
+      {
+        ...collected,
+        arenaMods: [{ ...snare, id: "another", hidden: false, position: { x: 100, y: 100 } }],
+      },
+      new Map(),
+      0,
+      random,
+    ).state;
+    expect(retrapped.activePlayers.get("one")?.ensnared).toBe("another");
   });
   it("applies All-Seeing on collection", () => {
     const game = playersAt([
@@ -1036,7 +1048,7 @@ describe("game simulation", () => {
     },
   );
 
-  it("collects snare and haste as independent mods and restores velocity as each expires", () => {
+  it("keeps haste timers independent of ensnarement", () => {
     const initial = playersAt([["one", 100, 100]]);
     const pickup = (id: string, name: string, amount: number, time: number) => ({
       id,
@@ -1054,11 +1066,12 @@ describe("game simulation", () => {
       0,
       random,
     ).state;
-    expect(collected.activePlayers.get("one")?.velocity).toBe(10);
-    expect(collected.activePlayers.get("one")?.mods).toHaveLength(2);
-    const slower = advanceGame(collected, new Map(), 5, random).state;
-    expect(slower.activePlayers.get("one")?.velocity).toBe(-40);
-    const restored = advanceGame(slower, new Map(), 5, random).state;
+    expect(collected.activePlayers.get("one")?.velocity).toBe(60);
+    expect(collected.activePlayers.get("one")?.mods).toHaveLength(1);
+    expect(collected.activePlayers.get("one")?.ensnared).toBe("snare");
+    const restored = advanceGame(collected, new Map([["one", { x: 1, y: 0 }]]), 5, random).state;
+    expect(restored.activePlayers.get("one")?.position.x).toBe(100);
+    expect(restored.activePlayers.get("one")?.ensnared).toBe("snare");
     expect(restored.activePlayers.get("one")?.velocity).toBe(10);
     expect(restored.activePlayers.get("one")?.mods).toEqual([]);
   });
@@ -1460,7 +1473,7 @@ describe("game simulation", () => {
     const state = {
       ...initial,
       activePlayers: new Map([
-        ["one", active],
+        ["one", { ...active, ensnared: "snare" }],
         ["two", bystander],
       ]),
       health: new Map([
@@ -1476,6 +1489,7 @@ describe("game simulation", () => {
       { type: "player_cursed", id: "two" },
     ]);
     expect(hit.state.health.get("one")).toBe(3);
+    expect(hit.state.activePlayers.get("one")?.ensnared).toBeUndefined();
     expect(hit.state.activePlayers.get("one")).toMatchObject({
       visible: true,
       velocity: 175,
@@ -1563,8 +1577,9 @@ describe("game simulation", () => {
       { type: "pickup_collected", collector: "player", id: "one", pickup: "snare" },
     ]);
     expect(hit.state.activePlayers.get("one")).toMatchObject({
-      velocity: 5,
-      mods: [{ name: "snare", velocity: -5, time: 10 }],
+      velocity: 10,
+      mods: [],
+      ensnared: "snare",
     });
   });
 

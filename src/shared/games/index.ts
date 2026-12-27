@@ -1,0 +1,1 @@
+export { zombies } from "./zombies";

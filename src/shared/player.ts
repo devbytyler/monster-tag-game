@@ -11,6 +11,7 @@ export interface Player extends Character {
   respawnVersion: number;
   stamina: number;
   exhaustion: number;
+  ensnared?: string;
 }
 
 export const PLAYER_RADIUS = 6.5;
@@ -20,6 +21,8 @@ export const PLAYER_SPEED = SPEED.normal;
 export const PLAYER_ACCELERATION = 0;
 export const PLAYER_DEFAULT_HEALTH = 1;
 export const MAX_STAMINA = 100;
+const SNARE_ESCAPE_PER_TAP = 20;
+const SNARE_ESCAPE_DRAIN = 15;
 const SPRINT_MULTIPLIER = SPEED.fast / SPEED.normal;
 const EXHAUSTION_MULTIPLIER = 0.75;
 const SPRINT_DRAIN = 25;
@@ -32,9 +35,24 @@ export interface MovementInput {
   sprint?: boolean;
 }
 
+/**
+ * Advances the local escape meter; a completed escape stays full until the server releases it.
+ *
+ * @example
+ * advanceSnareEscape(20, 0.1, true); // 38.5
+ */
+export function advanceSnareEscape(progress: number, dt: number, tapped = false): number {
+  if (progress >= 100) return 100;
+  return Math.min(
+    100,
+    Math.max(0, progress - SNARE_ESCAPE_DRAIN * dt) + (tapped ? SNARE_ESCAPE_PER_TAP : 0),
+  );
+}
+
 function isSprinting(player: Player, input: MovementInput): boolean {
   return (
     !!input.sprint &&
+    player.ensnared === undefined &&
     (input.x !== 0 || input.y !== 0) &&
     player.stamina > 0 &&
     player.exhaustion <= 0
@@ -59,6 +77,7 @@ function movementInput(player: Player, input: MovementInput): MovementInput {
  * const speed = playerMovementSpeed(player, { x: 1, y: 0, sprint: true });
  */
 export function playerMovementSpeed(player: Player, input: MovementInput): number {
+  if (player.ensnared !== undefined) return 0;
   input = movementInput(player, input);
   const { x: sideEdge, y: edge } = characterBounds(player.size, PLAYER_RADIUS, 9);
   const magnitude = Math.hypot(input.x, input.y);
@@ -126,7 +145,7 @@ export function advancePlayer<T extends Player>(player: T, input: MovementInput,
     );
     updated = advancePlayerMotion(
       updated,
-      movementInput(updated, input),
+      updated.ensnared === undefined ? movementInput(updated, input) : { x: 0, y: 0 },
       duration,
       movementMultiplier(updated, input),
     );
