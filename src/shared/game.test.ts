@@ -65,6 +65,31 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("ends timed levels at their deadline or when everyone is out", () => {
+    const players = [{ id: "one", health: 1, velocity: 0 }];
+    const config = { enemies: [], mods: [], duration: 10 };
+    const game = createGame(players, random, config);
+    expect(gameOutcome(game, 9.999)).toBeNull();
+    expect(gameOutcome(game, 10)).toEqual({ winnerId: null });
+    expect(gameOutcome(removeGamePlayer(game, "one", "forfeit", random), 1)).toEqual({
+      winnerId: null,
+    });
+    expect(gameOutcome(createGame(players, random, { enemies: [], mods: [] }), 100)).toBeNull();
+    for (const duration of [0, -1, NaN, Infinity, Number.MAX_VALUE]) {
+      expect(() => createGame(players, random, { ...config, duration })).toThrow(
+        "Invalid level duration",
+      );
+      expect(() =>
+        restoreGame(
+          [{ ...players[0], position: { x: 100, y: 100 }, isCursed: true }],
+          false,
+          random,
+          { ...config, duration },
+        ),
+      ).toThrow("Invalid level duration");
+    }
+  });
+
   it("uses the configured size and speed buckets for immediate and scheduled enemies", () => {
     const player = [{ id: "one", health: 1, velocity: 100 }];
     const center = () => 0.5;

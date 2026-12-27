@@ -165,6 +165,12 @@ const RoomStateSchema = z.object({
   type: z.literal("room_state"),
   started: z.boolean(),
   level: z.number().int().positive().optional(),
+  levelDuration: z
+    .number()
+    .finite()
+    .positive()
+    .max(Number.MAX_SAFE_INTEGER / 1000)
+    .optional(),
   levelStartedAtMs: z.number().int().nonnegative().optional(),
   matchElapsedMs: z.number().int().nonnegative().optional(),
   matchTick: z.number().int().nonnegative().optional(),

@@ -39,6 +39,7 @@ import { choiceOptions, resolveChoice, sample, type Choice } from "./util/sample
 import { mineField, minions, speedDemon } from "./levels";
 
 export interface GameState {
+  duration?: number;
   activePlayers: ReadonlyMap<string, Player>;
   health: ReadonlyMap<string, number>;
   enemies: readonly Enemy[];
@@ -99,6 +100,7 @@ type ModSchedule = {
 };
 
 export interface GameConfig {
+  duration?: number;
   enemies: Iterable<EnemyChoice | Every<EnemyChoice>>;
   mods: ModDefinitions;
 }
@@ -271,6 +273,7 @@ export function createGame(
   config: GameConfig = DEFAULT_GAME_CONFIG,
 ): GameState {
   if (players.length === 0) throw new Error("Cannot start a game without players.");
+  validateDuration(config.duration);
   const cursedPlayerId = randomPlayerId(
     players.map((player) => player.id),
     random,
@@ -306,6 +309,7 @@ export function createGame(
     });
   }
   return {
+    duration: config.duration,
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
@@ -325,6 +329,7 @@ export function restoreGame(
   random: () => number,
   config: GameConfig = DEFAULT_GAME_CONFIG,
 ): GameState {
+  validateDuration(config.duration);
   const activePlayers = new Map<string, Player>();
   const health = new Map<string, number>();
   for (const player of players) {
@@ -359,6 +364,7 @@ export function restoreGame(
     radius: characterBounds(size, PLAYER_RADIUS, 9).radius,
   }));
   return {
+    duration: config.duration,
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
@@ -377,8 +383,23 @@ export function restoreGame(
   };
 }
 
-export function gameOutcome(state: GameState): { winnerId: string | null } | null {
-  if (state.activePlayers.size === 0) return { winnerId: null };
+function validateDuration(duration: number | undefined) {
+  if (
+    duration !== undefined &&
+    (!Number.isFinite(duration) || duration <= 0 || duration > Number.MAX_SAFE_INTEGER / 1000)
+  )
+    throw new Error("Invalid level duration.");
+}
+
+export function gameOutcome(
+  state: GameState,
+  elapsedSeconds = 0,
+): { winnerId: string | null } | null {
+  if (
+    state.activePlayers.size === 0 ||
+    (state.duration !== undefined && elapsedSeconds >= state.duration)
+  )
+    return { winnerId: null };
   return null;
 }
 

@@ -41,9 +41,9 @@ import { createSnapshotBuffer } from "./snapshotBuffer";
 import { targetAcquisitions } from "./targetCues";
 import { updateStaminaMeter } from "./staminaMeter";
 import { TitleImage } from "./TitleImage";
+import { clockValue, isAlive, updateLevelClock, type SurvivalTime } from "./levelClock";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
-type SurvivalTime = { elapsedMs: number; receivedAt: number | null };
 const roomQuery = {
   [SNAPSHOT_VERSION_PARAM]: DELTA_SNAPSHOT_VERSION,
   [MATCH_FEED_PARAM]: MATCH_FEED_VERSION,
@@ -81,6 +81,7 @@ function sameRoomSummary(
     previous !== null &&
     previous.started === next.started &&
     previous.level === next.level &&
+    previous.levelDuration === next.levelDuration &&
     (previous.matchElapsedMs === undefined) === (next.matchElapsedMs === undefined) &&
     previous.players.length === next.players.length &&
     previous.players.every((player, index) => {
@@ -173,27 +174,29 @@ function formatSurvivalTime(elapsedMs: number): string {
   return `${minutes}:${seconds}.${milliseconds}`;
 }
 
-function SurvivalClock({ elapsedMs, receivedAt }: SurvivalTime) {
+function SurvivalClock({ elapsedMs, receivedAt, duration }: SurvivalTime) {
   const timeRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const time = timeRef.current;
     if (!time || receivedAt === null) return;
     const update = (now: number) => {
-      time.textContent = formatSurvivalTime(elapsedMs + Math.max(0, now - receivedAt));
+      time.textContent = formatSurvivalTime(clockValue({ elapsedMs, receivedAt, duration }, now));
       frame = requestAnimationFrame(update);
     };
     let frame = requestAnimationFrame(update);
     return () => cancelAnimationFrame(frame);
-  }, [elapsedMs, receivedAt]);
+  }, [elapsedMs, receivedAt, duration]);
 
   return (
     <p
       role="timer"
-      aria-label="Time survived"
+      aria-label={duration === undefined ? "Time survived" : "Time remaining"}
       className="rounded-lg border border-amber-500/25 bg-zinc-950/70 px-3 py-2 text-center font-mono text-3xl font-bold tracking-tight text-amber-300 tabular-nums"
     >
-      <span ref={timeRef}>{formatSurvivalTime(elapsedMs)}</span>
+      <span ref={timeRef}>
+        {formatSurvivalTime(clockValue({ elapsedMs, receivedAt, duration }))}
+      </span>
     </p>
   );
 }
@@ -283,14 +286,6 @@ function updatePlayerMeters(next: RoomState, peer: PartySocket, context: RoomMes
   }
 }
 
-function isAlive(state: RoomState | null, playerId: string): boolean {
-  return (
-    state?.started === true &&
-    state.matchElapsedMs !== undefined &&
-    state.players.some((player) => player.id === playerId && player.health > 0)
-  );
-}
-
 function updateSurvivalTime(
   message: SnapshotMessage,
   next: RoomState,
@@ -300,21 +295,7 @@ function updateSurvivalTime(
   setSurvivalTime: Dispatch<SetStateAction<SurvivalTime | null>>,
 ) {
   if (message.type !== "room_state" && message.type !== "match_live") return;
-  const aliveNow = isAlive(next, playerId);
-  const aliveBefore = isAlive(previous, playerId);
-  if (aliveNow && !aliveBefore && next.matchElapsedMs !== undefined) {
-    setSurvivalTime({
-      elapsedMs: next.matchElapsedMs - (next.levelStartedAtMs ?? 0),
-      receivedAt: now,
-    });
-  } else if (!aliveNow && aliveBefore) {
-    const elapsedMs = next.started ? next.matchElapsedMs : previous?.matchElapsedMs;
-    if (elapsedMs !== undefined)
-      setSurvivalTime({
-        elapsedMs: elapsedMs - (previous?.levelStartedAtMs ?? 0),
-        receivedAt: null,
-      });
-  }
+  setSurvivalTime((time) => updateLevelClock(time, next, previous, playerId, now));
 }
 
 function updateGameSnapshot(
@@ -926,6 +907,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       setSurvivalTime((time) =>
         time && time.receivedAt !== null
           ? {
+              ...time,
               elapsedMs: time.elapsedMs + now - time.receivedAt,
               receivedAt: null,
             }

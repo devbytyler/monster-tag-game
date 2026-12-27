@@ -105,10 +105,12 @@ export class GameRoom extends Server<Env> {
         participants.find((connection) => connection.state?.matchStartedAt !== undefined)?.state
           ?.matchStartedAt ?? Date.now();
       this.levelStartedAt = participants[0].state?.levelStartedAt ?? this.matchStartedAt;
-      if (this.game.activePlayers.size > 0) {
+      if (this.game.activePlayers.size === 0) this.finishGame();
+      else if (this.roundOutcome()) this.finishRound();
+      else {
         this.publishEvents(this.game.enemies.map(({ id }) => ({ type: "enemy_spawned", id })));
-        this.startLoop();
-      } else this.finishGame();
+      }
+      if (this.game) this.startLoop();
     }
   }
 
@@ -123,6 +125,12 @@ export class GameRoom extends Server<Env> {
       if (!this.game) throw new Error("Game loop running without a game.");
       if (Date.now() - loopStartedAt < ((this.matchTick + 1) * 1000) / TICK_RATE) {
         scheduleTick();
+        return;
+      }
+      if (this.roundOutcome()) {
+        this.matchTick++;
+        this.finishRound();
+        if (this.tickTimer !== null) scheduleTick();
         return;
       }
       // Discard long stalls rather than running an unbounded catch-up burst.
@@ -148,7 +156,7 @@ export class GameRoom extends Server<Env> {
       const impacts = result.impacts.length > 0 ? result.impacts : undefined;
       const collections = result.collections.length > 0 ? result.collections : undefined;
       this.inputChanged = false;
-      if (gameOutcome(this.game)) this.finishRound(undefined, impacts, collections);
+      if (this.roundOutcome()) this.finishRound(undefined, impacts, collections);
       else if (changed || refreshMods) {
         if (
           eliminated ||
@@ -165,12 +173,19 @@ export class GameRoom extends Server<Env> {
     scheduleTick();
   }
 
+  private roundOutcome() {
+    if (!this.game) return null;
+    const elapsed =
+      this.levelStartedAt === null ? 0 : Math.max(0, Date.now() - this.levelStartedAt);
+    return gameOutcome(this.game, elapsed / 1000);
+  }
+
   private finishRound(
     excludeId?: string,
     impacts?: readonly EnemyImpact[],
     collections?: readonly PickupCollection[],
   ) {
-    if (!this.game || !gameOutcome(this.game))
+    if (!this.game || !this.roundOutcome())
       throw new Error("Cannot finish a round that is still in progress.");
     const participants = [...this.getConnections<PlayerState>()].filter(
       (connection) => connection.id !== excludeId && connection.state?.matchParticipant,
@@ -219,7 +234,7 @@ export class GameRoom extends Server<Env> {
     collections?: readonly PickupCollection[],
   ) {
     if (!this.game) throw new Error("Cannot finish a game that has not started.");
-    const outcome = gameOutcome(this.game);
+    const outcome = this.roundOutcome();
     if (!outcome) throw new Error("Cannot finish a game that is still in progress.");
     const players = this.getPlayers(excludeId);
     const winner = players.find((player) => player.id === outcome.winnerId)?.name ?? null;
@@ -465,6 +480,7 @@ export class GameRoom extends Server<Env> {
       type: "room_state",
       started: this.game !== null,
       level: this.game ? this.levelIndex + 1 : undefined,
+      levelDuration: this.game?.duration,
       levelStartedAtMs:
         this.levelStartedAt !== null && this.matchStartedAt !== null
           ? Math.max(0, this.levelStartedAt - this.matchStartedAt)
@@ -608,7 +624,7 @@ export class GameRoom extends Server<Env> {
     const players = this.getPlayers(connection.id);
     if (players.length === 0) {
       this.stopLoop();
-    } else if (this.game && gameOutcome(this.game)) {
+    } else if (this.roundOutcome()) {
       this.finishRound(connection.id);
       return;
     }
@@ -723,7 +739,7 @@ export class GameRoom extends Server<Env> {
       position: null,
       matchParticipant: false,
     });
-    if (this.game && gameOutcome(this.game)) this.finishRound();
+    if (this.roundOutcome()) this.finishRound();
     else this.broadcastRoomState();
   }
 

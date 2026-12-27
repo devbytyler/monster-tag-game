@@ -1835,6 +1835,74 @@ describe("worker", () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("advances timed levels with survivors and ends the match at the final deadline", () => {
+      vi.useFakeTimers();
+      const create = gameSimulation.createGame;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        create(players, rng, { enemies: [], mods: [], duration: 1 }),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, FEED_CONTEXT);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      expect(
+        ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0]))),
+      ).toMatchObject({
+        level: 1,
+        levelDuration: 1,
+      });
+      vi.advanceTimersByTime(999);
+      room.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({ started: true, level: 1, levelDuration: 1 });
+      vi.advanceTimersByTime(1);
+      room.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({
+        started: true,
+        level: 2,
+        levelDuration: 1,
+        players: [{ health: 1 }],
+      });
+      vi.advanceTimersByTime((DEFAULT_GAME_LEVELS.length - 1) * 1000);
+      expectGameOverFeed(player, null);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(
+        ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0]))),
+      ).toMatchObject({
+        started: false,
+      });
+    });
+
+    it("honors the original level deadline after a room restart", () => {
+      vi.useFakeTimers();
+      const { createGame, restoreGame } = gameSimulation;
+      const config = { enemies: [], mods: [], duration: 1 };
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, config),
+      );
+      vi.spyOn(gameSimulation, "restoreGame").mockImplementation((players, multiplayer, rng) =>
+        restoreGame(players, multiplayer, rng, config),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      vi.clearAllTimers();
+      vi.setSystemTime(Date.now() + 1500);
+      const restored = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restored, "getConnections").mockReturnValue([player]);
+      restored.onStart();
+      restored.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({ started: true, level: 2, levelDuration: 1 });
+      expect(vi.getTimerCount()).toBe(1);
+      restored.onMessage(player, JSON.stringify({ type: "leave_game" }));
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
     it("revives eliminated participants, but not forfeits or late spectators, in the next level", () => {
       vi.useFakeTimers();
       const room = new GameRoom({} as DurableObjectState, {} as Env);
