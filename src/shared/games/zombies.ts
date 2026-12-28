@@ -1,6 +1,6 @@
 import { DEFAULT_GAME_CONFIG, type GameConfig } from "../game";
 import { SIZE, SPEED } from "../levelStats";
-import { repeat } from "../util/repeat";
+import { ish, repeat } from "../util";
 
 /**
  * Generates unlimited timed survival rounds with round-squared zombie counts.
@@ -20,7 +20,7 @@ export function zombies(): Iterable<GameConfig> {
           enemies: repeat(round ** 2, (index) => ({
             name: `zombie-${(index % 3) + 1}`,
             size: SIZE.normal,
-            velocity: SPEED.slow,
+            velocity: ish(SPEED.slow),
             acceleration: 0,
           })),
           mods: DEFAULT_GAME_CONFIG.mods,
