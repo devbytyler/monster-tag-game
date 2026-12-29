@@ -16,6 +16,7 @@ const ModNameSchema = z.string().refine((value) => value.trim().length > 0);
 const NumericModSchema = z.strictObject({
   name: ModNameSchema,
   hidden: z.boolean().optional(),
+  blockedByShield: z.boolean().optional(),
   velocity: z.never().optional(),
   acceleration: z.never().optional(),
   health: z.never().optional(),
@@ -23,6 +24,7 @@ const NumericModSchema = z.strictObject({
   visible: z.never().optional(),
   allSeeing: z.never().optional(),
   reverseControls: z.never().optional(),
+  shielded: z.never().optional(),
   time: z.number().finite().positive().nullable(),
 });
 const LockModSchema = NumericModSchema.extend({
@@ -52,6 +54,10 @@ const reverseControlsMod = NumericModSchema.extend({
   reverseControls: z.literal(true),
   time: z.number().finite().positive(),
 });
+const shieldMod = NumericModSchema.extend({
+  shielded: z.literal(true),
+  time: z.number().finite().positive(),
+});
 const activeFields = {
   time: z.number().finite().positive(),
   duration: z.number().finite().positive(),
@@ -69,6 +75,7 @@ const ActiveModSchema = z.union([
   visibilityMod.extend(activeFields),
   allSeeingMod.extend(activeFields),
   reverseControlsMod.extend(activeFields),
+  shieldMod.extend(activeFields),
 ]);
 const arenaFields = {
   id: z.string().min(1),
@@ -95,6 +102,7 @@ const ArenaModSchema = z.union([
   visibilityMod.extend(arenaFields),
   allSeeingMod.extend(arenaFields),
   reverseControlsMod.extend(arenaFields),
+  shieldMod.extend(arenaFields),
 ]);
 
 export const PlayerNameSchema = z
@@ -103,6 +111,8 @@ export const PlayerNameSchema = z
   .min(1)
   .max(32)
   .regex(/^[^\p{C}]+$/u);
+
+const GameModeSchema = z.enum(["party", "zombies", "tutorial"]);
 
 const EnemyPositionSchema = z.object({
   x: z
@@ -142,6 +152,7 @@ const EnemySchema = z.object({
   acceleration: z.number().finite().min(0),
   magnetism: z.number().finite(),
   visible: z.boolean(),
+  shielded: z.boolean().optional(),
   mods: z.array(ActiveModSchema),
   position: EnemyPositionSchema,
 });
@@ -165,6 +176,7 @@ const PlayerTickSchema = z.object({
 const RoomStateSchema = z.object({
   type: z.literal("room_state"),
   started: z.boolean(),
+  gameMode: GameModeSchema,
   level: z.number().int().positive().optional(),
   levelDuration: z
     .number()
@@ -267,6 +279,10 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     skin: z.enum(PLAYER_SKINS),
   }),
   z.object({
+    type: z.literal("set_game_mode"),
+    gameMode: GameModeSchema,
+  }),
+  z.object({
     type: z.literal("toggle_ready"),
   }),
   z.object({
@@ -308,6 +324,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 export type RoomState = z.infer<typeof RoomStateSchema>;
+export type GameMode = z.infer<typeof GameModeSchema>;
 export type MatchFeedEntry = z.infer<typeof MatchFeedEntrySchema>;
 type RoomTick = z.infer<typeof RoomTickSchema>;
 type RoomDelta = z.infer<typeof RoomDeltaSchema>;
@@ -347,6 +364,37 @@ const wireExhaustion = (value: number) => Math.ceil(value * 10) / 10;
 type MovingEntity = RoomState["enemies"][number] | RoomState["players"][number];
 type Move = [index: number, x: number, y: number];
 
+function modsChanged(previous: MovingEntity["mods"], current: MovingEntity["mods"]): boolean {
+  return (
+    current.length !== previous.length ||
+    current.some((mod, index) => {
+      const old = previous[index];
+      return (
+        mod.name !== old.name ||
+        mod.stacks !== old.stacks ||
+        mod.duration !== old.duration ||
+        mod.velocity !== old.velocity ||
+        mod.acceleration !== old.acceleration ||
+        mod.health !== old.health ||
+        mod.magnetism !== old.magnetism ||
+        mod.visible !== old.visible ||
+        mod.allSeeing !== old.allSeeing ||
+        mod.reverseControls !== old.reverseControls ||
+        mod.shielded !== old.shielded ||
+        mod.blockedByShield !== old.blockedByShield ||
+        mod.hidden !== old.hidden
+      );
+    })
+  );
+}
+
+function innateShieldChanged(previous: MovingEntity, current: MovingEntity): boolean {
+  return (
+    ("shielded" in previous ? previous.shielded : undefined) !==
+    ("shielded" in current ? current.shielded : undefined)
+  );
+}
+
 function entityMoves(
   previous: MovingEntity[],
   current: MovingEntity[],
@@ -360,27 +408,12 @@ function entityMoves(
       entity.id !== old.id ||
       entity.size !== old.size ||
       entity.visible !== old.visible ||
+      innateShieldChanged(old, entity) ||
       entity.magnetism !== old.magnetism ||
       ("name" in entity && "name" in old && entity.name !== old.name) ||
       (trackStats &&
         (entity.velocity !== old.velocity || entity.acceleration !== old.acceleration)) ||
-      entity.mods.length !== old.mods.length ||
-      entity.mods.some((mod, modIndex) => {
-        const previous = old.mods[modIndex];
-        return (
-          mod.name !== previous.name ||
-          mod.stacks !== previous.stacks ||
-          mod.duration !== previous.duration ||
-          mod.velocity !== previous.velocity ||
-          mod.acceleration !== previous.acceleration ||
-          mod.health !== previous.health ||
-          mod.magnetism !== previous.magnetism ||
-          mod.visible !== previous.visible ||
-          mod.allSeeing !== previous.allSeeing ||
-          mod.reverseControls !== previous.reverseControls ||
-          mod.hidden !== previous.hidden
-        );
-      }) ||
+      modsChanged(old.mods, entity.mods) ||
       !!entity.position !== !!old.position
     )
       return null;

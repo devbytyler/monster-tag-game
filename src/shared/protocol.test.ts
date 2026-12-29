@@ -15,9 +15,23 @@ import {
 } from "./protocol";
 
 describe("protocol schemas", () => {
+  it("accepts only supported game mode selections", () => {
+    for (const gameMode of ["party", "zombies", "tutorial"]) {
+      expect(ClientMessageSchema.parse({ type: "set_game_mode", gameMode })).toEqual({
+        type: "set_game_mode",
+        gameMode,
+      });
+    }
+    for (const gameMode of ["other", "", null, undefined]) {
+      expect(ClientMessageSchema.safeParse({ type: "set_game_mode", gameMode }).success).toBe(
+        false,
+      );
+    }
+  });
   it("round-trips snare identity and escape through sparse deltas", () => {
     const base: RoomState = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       matchTick: 1,
       matchElapsedMs: 33,
@@ -118,7 +132,12 @@ describe("protocol schemas", () => {
     }
   });
   it("transmits hidden disorientation pickups and active control reversal", () => {
-    const effect = { name: "disorientation", reverseControls: true, time: 10 } as const;
+    const effect = {
+      name: "disorientation",
+      reverseControls: true,
+      time: 10,
+      blockedByShield: true,
+    } as const;
     const player = {
       size: 24,
       id: "one",
@@ -139,6 +158,7 @@ describe("protocol schemas", () => {
     };
     const state = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 1,
       players: [player],
@@ -146,6 +166,12 @@ describe("protocol schemas", () => {
       arenaMods: [{ ...effect, id: "box", hidden: true, position: { x: 200, y: 100 } }],
     } as const;
     expect(ServerMessageSchema.parse(state)).toEqual(state);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ ...state.arenaMods[0], blockedByShield: "yes" }],
+      }).success,
+    ).toBe(false);
     expect(
       ServerMessageSchema.safeParse({
         ...state,
@@ -181,6 +207,7 @@ describe("protocol schemas", () => {
     ).toBe(false);
     const state = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 0,
       players: [],
@@ -207,6 +234,7 @@ describe("protocol schemas", () => {
   it("sends and applies sparse pickup movement for compact and delta snapshots", () => {
     const base: RoomState = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 0,
       matchTick: 1,
@@ -295,6 +323,7 @@ describe("protocol schemas", () => {
     };
     const base: RoomState = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 2,
       arenaMods: [
@@ -367,6 +396,7 @@ describe("protocol schemas", () => {
     ];
     const base: RoomState = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 0,
       players: [],
@@ -392,6 +422,7 @@ describe("protocol schemas", () => {
     const collections = [{ id: "box", name: "haste", position: { x: 40, y: 50 } }];
     const base = ServerMessageSchema.parse({
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       matchTick: 1,
       matchElapsedMs: 33,
@@ -428,7 +459,7 @@ describe("protocol schemas", () => {
       velocity: 150,
       acceleration: 0,
       magnetism: 0,
-      mods: [{ name: "shield", health: null, time: 5, duration: 5, stacks: 1 }],
+      mods: [{ name: "shield", shielded: true as const, time: 5, duration: 5, stacks: 1 }],
       respawnVersion: 0,
       stamina: 100,
       exhaustion: 0,
@@ -448,6 +479,7 @@ describe("protocol schemas", () => {
     };
     const before: RoomState = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       matchElapsedMs: 100,
       matchTick: 3,
@@ -641,6 +673,7 @@ describe("protocol schemas", () => {
   it("parses named players in room state and rejects invalid players", () => {
     const state = {
       type: "room_state",
+      gameMode: "zombies",
       started: false,
       connections: 2,
       arenaMods: [],
@@ -776,6 +809,7 @@ describe("protocol schemas", () => {
     };
     const state = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 1,
       arenaMods: [],
@@ -834,6 +868,7 @@ describe("protocol schemas", () => {
     };
     const state = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 1,
       arenaMods: [],
@@ -881,6 +916,7 @@ describe("protocol schemas", () => {
     };
     const state = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       connections: 1,
       arenaMods: [{ id: "mod-1", position, ...mod }],
@@ -940,7 +976,39 @@ describe("protocol schemas", () => {
         players: [{ ...state.players[0], mods: [{ ...acceleration, duration: 10, stacks: 1 }] }],
       }).success,
     ).toBe(true);
-    const shield = { name: "shield", health: null, time: 10 };
+    const shield = { name: "shield", shielded: true, time: 10 } as const;
+    const shieldedState = {
+      ...state,
+      matchTick: 1,
+      matchElapsedMs: 100,
+      enemies: [{ ...enemy, shielded: true }],
+      arenaMods: [{ id: "shield", position, ...shield }],
+      players: [{ ...state.players[0], mods: [{ ...shield, duration: 10, stacks: 1 }] }],
+    };
+    const parsedShielded = ServerMessageSchema.parse(shieldedState);
+    expect(parsedShielded).toEqual(shieldedState);
+    if (parsedShielded.type !== "room_state") throw new Error("Missing room state");
+    expect(
+      createRoomDelta(parsedShielded, {
+        ...parsedShielded,
+        matchTick: 2,
+        matchElapsedMs: 200,
+        enemies: [{ ...parsedShielded.enemies[0], shielded: false }],
+      }),
+    ).toBeNull();
+    expect(
+      createRoomDelta(parsedShielded, {
+        ...parsedShielded,
+        matchTick: 2,
+        matchElapsedMs: 200,
+        players: [
+          {
+            ...parsedShielded.players[0],
+            mods: [{ ...parsedShielded.players[0].mods[0], blockedByShield: true }],
+          },
+        ],
+      }),
+    ).toBeNull();
     expect(
       ServerMessageSchema.safeParse({
         ...state,
@@ -948,6 +1016,12 @@ describe("protocol schemas", () => {
         players: [{ ...state.players[0], mods: [{ ...shield, duration: 10, stacks: 1 }] }],
       }).success,
     ).toBe(true);
+    expect(
+      ServerMessageSchema.safeParse({
+        ...state,
+        arenaMods: [{ id: "shield", position, ...shield, shielded: false }],
+      }).success,
+    ).toBe(false);
     const eye = { name: "all-seeing", allSeeing: true, time: 10 };
     const eyeState = {
       ...state,

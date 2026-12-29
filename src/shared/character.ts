@@ -32,6 +32,7 @@ export function characterBounds(size: number, defaultRadius: number, defaultHalf
 export interface Character extends CharacterStats {
   position: Position;
   mods: readonly ActiveMod[];
+  shielded?: boolean;
 }
 
 function addToStat<T extends Character>(character: T, stat: NumericModStat, amount: number): T {
@@ -63,7 +64,13 @@ export function clearCharacterMods<T extends Character>(character: T): T {
   };
   for (const mod of character.mods) {
     const stat = modStat(mod);
-    if (stat === "visible" || stat === "allSeeing" || stat === "reverseControls") continue;
+    if (
+      stat === "visible" ||
+      stat === "allSeeing" ||
+      stat === "reverseControls" ||
+      stat === "shielded"
+    )
+      continue;
     const amount = mod[stat];
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
     if (amount !== null) amounts[stat] += amount;
@@ -95,7 +102,7 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
       visibilityExpired = true;
       continue;
     }
-    if (stat === "allSeeing" || stat === "reverseControls") continue;
+    if (stat === "allSeeing" || stat === "reverseControls" || stat === "shielded") continue;
     const amount = mod[stat];
     if (amount === null) continue;
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
@@ -110,7 +117,10 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
 
 function addBooleanMod<T extends Character>(character: T, mod: Mod): T {
   if (
-    (mod.visible !== false && mod.allSeeing !== true && mod.reverseControls !== true) ||
+    (mod.visible !== false &&
+      mod.allSeeing !== true &&
+      mod.reverseControls !== true &&
+      mod.shielded !== true) ||
     mod.time === null
   )
     throw new Error(`Invalid mod ${mod.name}.`);
@@ -133,7 +143,12 @@ function addBooleanMod<T extends Character>(character: T, mod: Mod): T {
 
 export function addCharacterMod<T extends Character>(character: T, mod: Mod): T {
   const stat = modStat(mod);
-  if (stat === "visible" || stat === "allSeeing" || stat === "reverseControls")
+  if (
+    stat === "visible" ||
+    stat === "allSeeing" ||
+    stat === "reverseControls" ||
+    stat === "shielded"
+  )
     return addBooleanMod(character, mod);
   const amount = mod[stat];
   if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
@@ -169,6 +184,16 @@ export function addCharacterMod<T extends Character>(character: T, mod: Mod): T 
 
 export function isStatLocked(character: Character, stat: NumericModStat): boolean {
   return character.mods.some((mod) => mod[stat] === null);
+}
+
+/**
+ * Checks innate and temporary shield protection.
+ *
+ * @example
+ * isShielded(character); // true while a shield mod is active
+ */
+export function isShielded(character: Pick<Character, "mods" | "shielded">): boolean {
+  return character.shielded === true || character.mods.some((mod) => mod.shielded === true);
 }
 
 export function advanceCharacterMotion<T extends Character>(

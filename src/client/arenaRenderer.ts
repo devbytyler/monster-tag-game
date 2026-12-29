@@ -12,7 +12,7 @@ import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
 import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import type { EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
-import { mineField, minions, speedDemon } from "../shared/levels";
+import { mineField, minions, speedDemon, tutorialLevels } from "../shared/levels";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
@@ -30,8 +30,6 @@ const MARKER_RADIUS = 7;
 const MYSTERY_BOX_SIZE = 21;
 const IMPACT_RADIUS = 5;
 const SHIELD_RADIUS = 13;
-const PICKUP_BOB_PERIOD_MS = 2200;
-const PICKUP_BOB_HEIGHT = 1.2;
 const PLAYER_LABEL_OFFSET = 12;
 const NAMEPLATE_STYLE = {
   fill: 0xffffff,
@@ -42,7 +40,7 @@ const NAMEPLATE_STYLE = {
 const CURSE_PULSE_MS = 2000;
 const CURSE_THREAT_DISTANCE = 300;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber and sees a steady pulsing red arena boundary that tightens as an enemy approaches. Shielded players are surrounded by a blue bubble. Enemies appear as monsters or purple dots, with exclamation marks when they acquire a target. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, disorientation pickups are mushrooms, and hidden pickups are mystery boxes.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber and sees a steady pulsing red arena boundary that tightens as an enemy approaches. Shielded characters are surrounded by a blue bubble. Enemies appear as monsters or purple dots, with exclamation marks when they acquire a target. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, disorientation pickups are mushrooms, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -65,6 +63,7 @@ interface EnemyMarker extends PositionedMarker {
   size: number;
   name: string;
   visible: boolean;
+  shielded?: boolean;
 }
 
 type CharacterPreview = Awaited<ReturnType<typeof loadCharacterPreview>>;
@@ -103,6 +102,13 @@ function createCurse(gradient: FillGradient) {
   };
 }
 
+function createShield() {
+  return new Graphics()
+    .circle(0, 0, SHIELD_RADIUS)
+    .fill({ color: 0x60a5fa, alpha: 0.09 })
+    .stroke({ color: 0x60a5fa, width: 1, alpha: 0.64 });
+}
+
 function createPlayerMarker(
   player: Pick<PlayerMarker, "name" | "skin">,
   getSkin: (skin: PlayerSkin | undefined) => CharacterPreview,
@@ -119,10 +125,7 @@ function createPlayerMarker(
   const character = new Container();
   character.addChild(body);
   if (preview) character.addChild(preview.sprite);
-  const shield = new Graphics()
-    .circle(0, 0, SHIELD_RADIUS)
-    .fill({ color: 0x60a5fa, alpha: 0.09 })
-    .stroke({ color: 0x60a5fa, width: 1, alpha: 0.64 });
+  const shield = createShield();
   const curse = createCurse(curseGlow);
   const label = new Text({
     text: player.name,
@@ -219,10 +222,12 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
   alert.visible = false;
   const container = new Container();
   const figure = new Container();
+  const shield = createShield();
   figure.addChild(body);
-  container.addChild(figure, alert);
+  container.addChild(figure, shield, alert);
   return Object.assign(container, {
     alert,
+    shield,
     reset() {
       preview?.reset();
       alert.visible = true;
@@ -240,6 +245,8 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
       }
       preview?.update(enemy.position, now);
       figure.scale.set(enemy.size / DEFAULT_CHARACTER_SIZE);
+      shield.scale.set(enemy.size / DEFAULT_CHARACTER_SIZE);
+      shield.visible = enemy.shielded === true;
       const progress = startedAt === undefined ? 1 : Math.max(0, (now - startedAt) / TARGET_CUE_MS);
       alert.visible = progress < 1;
       if (alert.visible) {
@@ -300,7 +307,6 @@ function createPickupMarker(
   const container = new Container();
   const shadow = new Graphics().ellipse(0, 0, 6, 1.8).fill({ color: 0x000000, alpha: 0.24 });
   const content = createPickupContent(mod, hidden, potion, sprites);
-  const phase = [...mod.id].reduce((value, character) => value + character.charCodeAt(0), 0);
   container.addChild(shadow, content);
   return Object.assign(container, {
     update(next: ArenaMod, allSeeing: boolean) {
@@ -345,13 +351,9 @@ function createPickupMarker(
         );
       }
     },
-    animate(now: number, reducedMotion: boolean) {
-      const bob = reducedMotion
-        ? 0
-        : ((1 - Math.cos(((now + phase * 23) / PICKUP_BOB_PERIOD_MS) * 2 * Math.PI)) / 2) *
-          PICKUP_BOB_HEIGHT;
-      content.position.y = -bob;
-      shadow.alpha = 0.24 - bob * 0.06;
+    animate(_now: number, _reducedMotion: boolean) {
+      content.position.y = 0;
+      shadow.alpha = 0.24;
     },
   });
 }
@@ -521,7 +523,11 @@ export async function createArenaRenderer() {
   );
 
   const pickupPreviews = [
-    ...new Set([mineField, speedDemon, minions, DEFAULT_GAME_CONFIG].map(({ mods }) => mods)),
+    ...new Set(
+      [mineField, speedDemon, minions, DEFAULT_GAME_CONFIG, ...tutorialLevels].map(
+        ({ mods }) => mods,
+      ),
+    ),
   ].flatMap((mods) => {
     const visible = createArenaMods(mods, () => 1 - Number.EPSILON, true);
     const hidden = createArenaMods(mods, () => 0, true).filter(
@@ -683,10 +689,7 @@ export async function createArenaRenderer() {
             Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, cue.position.x)) - cue.position.x,
             10,
           );
-          view.position.set(
-            cue.position.x,
-            Math.max(19, cue.position.y - (reducedMotion.matches ? 0 : progress * 24)),
-          );
+          view.position.set(cue.position.x, cue.position.y);
           view.alpha = reducedMotion.matches ? 1 : 1 - progress;
         },
       );

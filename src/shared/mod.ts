@@ -21,8 +21,14 @@ const NUMERIC_MOD_STATS = [
   "health",
   "magnetism",
 ] as const satisfies readonly (keyof CharacterStats)[];
-const MOD_STATS = [...NUMERIC_MOD_STATS, "visible", "allSeeing", "reverseControls"] as const;
-const MOD_PROPERTIES = new Set<string>(["name", "time", "hidden", ...MOD_STATS]);
+const MOD_STATS = [
+  ...NUMERIC_MOD_STATS,
+  "visible",
+  "allSeeing",
+  "reverseControls",
+  "shielded",
+] as const;
+const MOD_PROPERTIES = new Set<string>(["name", "time", "hidden", "blockedByShield", ...MOD_STATS]);
 export type ModStat = (typeof MOD_STATS)[number];
 export type NumericModStat = (typeof NUMERIC_MOD_STATS)[number];
 type ModEffect =
@@ -34,12 +40,17 @@ type ModEffect =
     }[NumericModStat]
   | ({ visible: false; time: number } & Partial<Record<Exclude<ModStat, "visible">, never>>)
   | ({ allSeeing: true; time: number } & Partial<Record<Exclude<ModStat, "allSeeing">, never>>)
+  | ({ shielded: true; time: number } & Partial<Record<Exclude<ModStat, "shielded">, never>>)
   | ({
       reverseControls: true;
       time: number;
     } & Partial<Record<Exclude<ModStat, "reverseControls">, never>>);
-export type Mod = { name: string; hidden?: boolean } & ModEffect;
-export type ModDefinition = { name: string; hidden?: boolean | Chance } & ModEffect;
+export type Mod = { name: string; hidden?: boolean; blockedByShield?: boolean } & ModEffect;
+export type ModDefinition = {
+  name: string;
+  hidden?: boolean | Chance;
+  blockedByShield?: boolean;
+} & ModEffect;
 export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
@@ -65,7 +76,12 @@ function validHidden(hidden: unknown): boolean {
 }
 
 function validAmount(stat: ModStat | undefined, amount: unknown, time: number | null): boolean {
-  if (stat === "visible" || stat === "allSeeing" || stat === "reverseControls")
+  if (
+    stat === "visible" ||
+    stat === "allSeeing" ||
+    stat === "reverseControls" ||
+    stat === "shielded"
+  )
     return amount === (stat !== "visible") && time !== null;
   return amount === null || (typeof amount === "number" && Number.isFinite(amount));
 }
@@ -85,7 +101,8 @@ function validateMod(
     !validAmount(stat, amount, mod.time) ||
     (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) ||
     (amount === null && mod.time === null) ||
-    !validHidden(mod.hidden);
+    !validHidden(mod.hidden) ||
+    (mod.blockedByShield !== undefined && typeof mod.blockedByShield !== "boolean");
   const hasUnknownProperty = Object.keys(mod).some((key) => !MOD_PROPERTIES.has(key));
   if (
     !mod.name.trim() ||
@@ -162,7 +179,7 @@ export function createArenaMods(
 ): ArenaMod[] {
   const prepared = prepareModDefinitions(entries);
   const mods = includeScheduled ? prepared.all : prepared.immediate;
-  return mods.map((choice, index) => {
+  const arenaMods = mods.map((choice, index) => {
     const mod = resolveMod(choice, random);
     const x =
       ARENA_PLAY_INSET +
@@ -175,6 +192,15 @@ export function createArenaMods(
       },
     });
   });
+  // Shuffle positions rather than definitions so grouped types do not occupy grouped columns.
+  for (let index = arenaMods.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * (index + 1));
+    [arenaMods[index].position, arenaMods[other].position] = [
+      arenaMods[other].position,
+      arenaMods[index].position,
+    ];
+  }
+  return arenaMods;
 }
 
 /**

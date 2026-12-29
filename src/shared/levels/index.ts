@@ -11,3 +11,4 @@
 export * from "./minions";
 export * from "./speed-demon";
 export * from "./mine-field";
+export * from "./tutorial";

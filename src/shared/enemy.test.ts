@@ -265,6 +265,7 @@ describe("enemies", () => {
       expect(
         ServerMessageSchema.safeParse({
           type: "room_state",
+          gameMode: "zombies",
           started: true,
           connections: 0,
           arenaMods: [],

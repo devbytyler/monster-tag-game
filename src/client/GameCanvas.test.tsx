@@ -51,6 +51,7 @@ it("fills immediately on distinct taps, drains locally and sends only a complete
   const snapshot = createSnapshotBuffer<RoomState>(false);
   const room: RoomState = {
     type: "room_state",
+    gameMode: "zombies",
     started: true,
     connections: 1,
     enemies: [],

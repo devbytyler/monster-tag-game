@@ -11,7 +11,7 @@ export interface CurseState {
 
 export function advanceCurse(
   state: CurseState,
-  players: readonly { id: string; position: Position; size: number }[],
+  players: readonly { id: string; position: Position; size: number; shielded?: boolean }[],
   dt: number,
 ): CurseState {
   const immunity = new Map<string, number>();
@@ -23,7 +23,7 @@ export function advanceCurse(
   if (!cursed) return { cursedPlayerId: state.cursedPlayerId, immunity };
 
   const target = players.find((player) => {
-    if (player.id === cursed.id || immunity.has(player.id)) return false;
+    if (player.id === cursed.id || player.shielded || immunity.has(player.id)) return false;
     return circlesCollide(
       player.position,
       (PLAYER_RADIUS * player.size) / DEFAULT_CHARACTER_SIZE,

@@ -18,7 +18,9 @@ import { every } from "./util/every";
 import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
 import { repeat } from "./util/repeat";
 import { resolveSample, sample } from "./util/sample";
-import { minions, speedDemon } from "./levels";
+import { mineField, minions, speedDemon } from "./levels";
+import { disorientation, haste, life, shield, snare } from "./mods";
+import { party, tutorial } from "./games";
 
 const random = () => 0;
 
@@ -65,6 +67,242 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it.each([undefined, "existing"])(
+    "blocks classified pickups with existing snare %s",
+    (existingSnare) => {
+      const initial = playersAt([["one", 100, 100]]);
+      const player = initial.activePlayers.get("one");
+      if (!player) throw new Error("Missing player");
+      const disoriented = addCharacterMod(
+        { ...player, ensnared: existingSnare },
+        { ...disorientation, hidden: false },
+      );
+      const protectedPlayer = addCharacterMod(disoriented, { ...shield, hidden: false });
+      const position = player.position;
+      const arenaMods = [
+        { ...snare, hidden: false, id: "snare", position },
+        { ...disorientation, hidden: false, id: "confusion", position },
+        {
+          name: "harm",
+          health: -1 as const,
+          time: null,
+          blockedByShield: true,
+          id: "harm",
+          position,
+        },
+        { ...haste, hidden: false, id: "haste", position },
+        { ...life, hidden: false, id: "life", position },
+      ];
+      const result = advanceGame(
+        { ...initial, enemies: [], activePlayers: new Map([["one", protectedPlayer]]), arenaMods },
+        new Map(),
+        0,
+        random,
+      );
+      const next = result.state.activePlayers.get("one");
+      expect(result.state.arenaMods).toEqual([]);
+      expect(result.collections).toHaveLength(5);
+      expect(result.state.health.get("one")).toBe(2);
+      expect(next?.ensnared).toBe(existingSnare);
+      expect(next?.mods.find((mod) => mod.reverseControls)).toMatchObject({ stacks: 1 });
+      expect(next?.mods.find((mod) => mod.velocity === 50)).toBeDefined();
+      expect(next?.mods.find((mod) => mod.shielded)).toBeDefined();
+
+      const expired = advanceGame(
+        {
+          ...result.state,
+          arenaMods: [{ ...snare, hidden: false, id: "later", position }],
+        },
+        new Map(),
+        10,
+        random,
+      ).state;
+      expect(expired.activePlayers.get("one")?.ensnared).toBe("later");
+    },
+  );
+
+  it("uses pickup order when a shield and snare are collected together", () => {
+    const initial = playersAt([["one", 100, 100]]);
+    const position = { x: 100, y: 100 };
+    const protection = { ...shield, hidden: false, id: "shield", position };
+    const trap = { ...snare, hidden: false, id: "snare", position };
+    const collect = (arenaMods: typeof initial.arenaMods) =>
+      advanceGame(
+        { ...initial, enemies: [], arenaMods },
+        new Map(),
+        0,
+        random,
+      ).state.activePlayers.get("one");
+    expect(collect([protection, trap])?.ensnared).toBeUndefined();
+    expect(collect([trap, protection])?.ensnared).toBe("snare");
+  });
+
+  it("blocks incoming curse tags but permits outgoing tags and forced reassignment", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 100, 100],
+      ["three", 100, 100],
+    ]);
+    const second = initial.activePlayers.get("two");
+    const first = initial.activePlayers.get("one");
+    if (!first || !second) throw new Error("Missing players");
+    const protectedSecond = addCharacterMod(second, { ...shield, hidden: false });
+    const protectedPlayers = new Map(initial.activePlayers).set("two", protectedSecond);
+    const state = { ...initial, enemies: [], activePlayers: protectedPlayers };
+    const tagged = advanceGame(state, new Map(), 0, random).state;
+    expect(tagged.curse.cursedPlayerId).toBe("three");
+    const onlyProtectedTarget = {
+      ...state,
+      activePlayers: new Map([
+        ["one", first],
+        ["two", protectedSecond],
+      ]),
+    };
+    expect(advanceGame(onlyProtectedTarget, new Map(), 0, random).state.curse.cursedPlayerId).toBe(
+      "one",
+    );
+    expect(advanceGame(onlyProtectedTarget, new Map(), 10, random).state.curse.cursedPlayerId).toBe(
+      "two",
+    );
+    const forced = removeGamePlayer(state, "one", "disconnect", random);
+    expect(forced.curse.cursedPlayerId).toBe("two");
+    const outgoing = advanceGame(
+      { ...state, curse: { cursedPlayerId: "two", immunity: new Map() } },
+      new Map(),
+      0,
+      random,
+    ).state;
+    expect(outgoing.curse.cursedPlayerId).toBe("one");
+    const alone = advanceGame(
+      {
+        ...state,
+        activePlayers: new Map([["two", addCharacterMod(second, { ...shield, hidden: false })]]),
+        curse: { cursedPlayerId: "two", immunity: new Map() },
+      },
+      new Map(),
+      0,
+      random,
+    ).state;
+    expect(alone.curse.cursedPlayerId).toBe("two");
+  });
+
+  it("protects the Mine Field enemy permanently and allows temporary enemy shields", () => {
+    const initial = createGame([{ id: "one", health: 1, velocity: 10 }], random, mineField);
+    const enemy = initial.enemies[0];
+    expect(enemy.shielded).toBe(true);
+    const mine = { ...initial.arenaMods[0], position: enemy.position };
+    const player = initial.activePlayers.get("one");
+    if (!player) throw new Error("Missing player");
+    const state = {
+      ...initial,
+      activePlayers: new Map([["one", { ...player, position: { x: 700, y: 300 } }]]),
+      arenaMods: [mine],
+    };
+    const permanent = advanceGame(state, new Map(), 0, random).state;
+    expect(permanent.arenaMods).toEqual([]);
+    expect(permanent.enemies[0].velocity).toBe(enemy.velocity);
+    expect(permanent.enemies[0].mods).toEqual([]);
+    const temporary = advanceGame(
+      {
+        ...state,
+        enemies: [{ ...enemy, shielded: false }],
+        arenaMods: [{ ...shield, hidden: false, id: "shield", position: enemy.position }, mine],
+      },
+      new Map(),
+      0,
+      random,
+    ).state;
+    expect(temporary.enemies[0].mods).toMatchObject([{ shielded: true }]);
+    expect(temporary.enemies[0].velocity).toBe(enemy.velocity);
+    expect(temporary.arenaMods).toEqual([]);
+  });
+
+  it("provides a finite, restartable tutorial with playable ten-second pickup levels", () => {
+    const levels = Array.from(tutorial());
+    const names = [
+      "haste",
+      "shield",
+      "life",
+      "invisibility",
+      "all-seeing",
+      "magnetism",
+      "snare",
+      "disorientation",
+    ];
+    expect(levels).toHaveLength(names.length);
+    for (const [index, level] of levels.entries()) {
+      const state = createGame([{ id: "one", health: 1, velocity: 100 }], () => 0.5, level);
+      expect(state.duration).toBe(10);
+      expect(
+        state.arenaMods.filter((mod) => mod.name === names[index] && !mod.hidden).length,
+      ).toBeGreaterThan(0);
+      expect(state.modSchedules).toHaveLength(0);
+      expect(gameOutcome(state, 9.999)).toBeNull();
+      expect(gameOutcome(state, 10)).toEqual({ winnerId: null });
+    }
+    expect(
+      createGame([{ id: "one", health: 1, velocity: 100 }], () => 0.5, levels[4]).arenaMods,
+    ).toContainEqual(expect.objectContaining({ name: "life", hidden: true }));
+    expect(Array.from(tutorial())).toEqual(levels);
+  });
+
+  it("lets different players collect All-Seeing and invisibility in the same tutorial level", () => {
+    const level = Array.from(tutorial())[4];
+    const game = createGame(
+      [
+        { id: "viewer", health: 1, velocity: 100 },
+        { id: "hidden", health: 1, velocity: 100 },
+      ],
+      () => 0.5,
+      level,
+    );
+    const eye = game.arenaMods.find((mod) => mod.name === "all-seeing");
+    const cloak = game.arenaMods.find((mod) => mod.name === "invisibility");
+    const viewer = game.activePlayers.get("viewer");
+    const hidden = game.activePlayers.get("hidden");
+    if (!eye || !cloak || !viewer || !hidden) throw new Error("Missing tutorial pickup or player");
+    expect(eye.hidden).toBe(false);
+    expect(cloak.hidden).toBe(false);
+    const collected = advanceGame(
+      {
+        ...game,
+        activePlayers: new Map([
+          ["viewer", { ...viewer, position: eye.position }],
+          ["hidden", { ...hidden, position: cloak.position }],
+        ]),
+      },
+      new Map(),
+      0,
+      () => 0.5,
+    ).state;
+    expect(collected.activePlayers.get("viewer")?.mods).toContainEqual(
+      expect.objectContaining({ name: "all-seeing", allSeeing: true }),
+    );
+    expect(collected.activePlayers.get("hidden")?.visible).toBe(false);
+  });
+
+  it("cycles independently through party levels with their configured durations", () => {
+    const first = party()[Symbol.iterator]();
+    const second = party()[Symbol.iterator]();
+    const rounds = Array.from({ length: 5 }, () => first.next().value);
+    expect(rounds.map((level) => level?.duration)).toEqual([
+      undefined,
+      30,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(rounds.map((level) => level?.mods)).toEqual([
+      expect.anything(),
+      speedDemon.mods,
+      minions.mods,
+      DEFAULT_GAME_CONFIG.mods,
+      rounds[0]?.mods,
+    ]);
+    expect(rounds[0]?.enemies).toBe(rounds[4]?.enemies);
+    expect(second.next().value?.enemies).toBe(rounds[0]?.enemies);
+  });
+
   it("ends timed levels at their deadline or when everyone is out", () => {
     const players = [{ id: "one", health: 1, velocity: 0 }];
     const config = { enemies: [], mods: [], duration: 10 };
@@ -94,16 +332,16 @@ describe("game simulation", () => {
     const player = [{ id: "one", health: 1, velocity: 100 }];
     const center = () => 0.5;
     const minionGame = createGame(player, center, minions);
-    expect(minionGame.enemies[0]).toMatchObject({ name: "skeleton-1", size: 48, velocity: 25 });
+    expect(minionGame.enemies[0]).toMatchObject({ name: "skeleton-1", size: 48, velocity: 10 });
     const spawned = advanceGame({ ...minionGame, enemies: [] }, new Map(), 3, center);
     expect(spawned.state.enemies[0]).toMatchObject({
       name: "skeleton-2",
       size: 16,
-      velocity: 50,
+      velocity: 30,
     });
     expect(createGame(player, center, speedDemon).enemies[0]).toMatchObject({
       size: 24,
-      velocity: 50,
+      velocity: 30,
     });
     const defaultGame = createGame(player, center, DEFAULT_GAME_CONFIG);
     const defaultSpawn = advanceGame(defaultGame, new Map(), 12, center);
@@ -117,8 +355,8 @@ describe("game simulation", () => {
     expect(definition).toEqual({
       name: "disorientation",
       reverseControls: true,
+      blockedByShield: true,
       time: 5,
-      hidden: chance(0.6),
     });
     if (!definition) throw new Error("Missing disorientation pickup.");
     const base = playersAt([
@@ -134,7 +372,7 @@ describe("game simulation", () => {
     const collected = advanceGame({ ...base, arenaMods: [pickup] }, new Map(), 0.1, random).state;
     expect(collected.arenaMods).toEqual([]);
     expect(collected.activePlayers.get("one")?.mods).toMatchObject([
-      { name: "disorientation", reverseControls: true },
+      { name: "disorientation", reverseControls: true, blockedByShield: true },
     ]);
     const moved = advanceGame(collected, new Map([["one", { x: 1, y: 0 }]]), 1, random).state;
     expect(moved.activePlayers.get("one")?.position.x).toBeCloseTo(90);
@@ -284,7 +522,12 @@ describe("game simulation", () => {
   it("immobilizes players until a snare is escaped instead of expiring on the server", () => {
     const mods = prepareModDefinitions(DEFAULT_GAME_CONFIG.mods).all;
     const snare = mods.find((mod) => mod.name === "snare");
-    expect(snare).toEqual({ name: "snare", velocity: -999, time: 3, hidden: chance(0.6) });
+    expect(snare).toEqual({
+      name: "snare",
+      velocity: -999,
+      time: 3,
+      blockedByShield: true,
+    });
     if (!snare) throw new Error("Missing snare pickup.");
     expect(mods.some((mod) => mod.name === "drag")).toBe(false);
     const initial = playersAt([
@@ -1540,7 +1783,7 @@ describe("game simulation", () => {
     const boosted = addCharacterMod(player, haste);
     const shielded = addCharacterMod(
       { ...boosted, health: 2 },
-      { name: "shield", health: null, time: 10 },
+      { name: "shield", shielded: true, time: 10 },
     );
     const { health, ...active } = shielded;
     const state = {
@@ -1591,7 +1834,7 @@ describe("game simulation", () => {
       { ...player, health: 2 },
       { name: "haste", velocity: 50, time: 20 },
     );
-    boosted = addCharacterMod(boosted, { name: "shield", health: null, time: 20 });
+    boosted = addCharacterMod(boosted, { name: "shield", shielded: true, time: 20 });
     boosted = addCharacterMod(boosted, { name: "life", health: 1, time: 10 });
     const { health, ...active } = boosted;
     const state = {
@@ -1618,7 +1861,7 @@ describe("game simulation", () => {
     expect(damaged.activePlayers.get("one")).toMatchObject({ velocity: 10, mods: [] });
   });
 
-  it("wastes health pickups collected by monsters", () => {
+  it("applies shields to monsters while health pickups have no effect", () => {
     const initial = playersAt([["one", 100, 100]]);
     const state = {
       ...initial,
@@ -1634,7 +1877,7 @@ describe("game simulation", () => {
           id: "shield",
           position: { x: 300, y: 300 },
           name: "shield",
-          health: null,
+          shielded: true as const,
           time: 10,
         },
       ],
@@ -1642,13 +1885,13 @@ describe("game simulation", () => {
     const result = advanceGame(state, new Map(), 0, random);
     expect(result.changed).toBe(true);
     expect(result.state.arenaMods).toEqual([]);
-    expect(result.state.enemies[0].mods).toEqual([]);
+    expect(result.state.enemies[0].mods).toMatchObject([{ shielded: true }]);
     expect(result.state.health.get("one")).toBe(1);
   });
 
   it("stacks shields, ignores hits, and keeps collected lives after protection expires", () => {
     const initial = playersAt([["one", 100, 100]]);
-    const shield = { name: "shield", health: null, time: 10 };
+    const shield = { name: "shield", shielded: true, time: 10 } as const;
     const life = { name: "life", health: 1, time: null };
     const pickups = [
       { ...shield, id: "shield-1", position: { x: 100, y: 100 } },
@@ -1721,7 +1964,7 @@ describe("game simulation", () => {
                 ...player,
                 mods: [
                   ...player.mods,
-                  { name: "shield", health: null, time: 20, duration: 20, stacks: 1 },
+                  { name: "shield", shielded: true as const, time: 20, duration: 20, stacks: 1 },
                 ],
               }
             : player,

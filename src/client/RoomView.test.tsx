@@ -51,6 +51,7 @@ describe("title image", () => {
     };
     const state: RoomState = {
       type: "room_state",
+      gameMode: "zombies",
       started: true,
       level: 1,
       levelStartedAtMs: 0,

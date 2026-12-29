@@ -80,6 +80,7 @@ function sameRoomSummary(
   return (
     previous !== null &&
     previous.started === next.started &&
+    previous.gameMode === next.gameMode &&
     previous.level === next.level &&
     previous.levelDuration === next.levelDuration &&
     (previous.matchElapsedMs === undefined) === (next.matchElapsedMs === undefined) &&
@@ -101,7 +102,8 @@ function sameRoomSummary(
                 mod.stacks === nextMod.stacks &&
                 mod.velocity === nextMod.velocity &&
                 mod.acceleration === nextMod.acceleration &&
-                mod.health === nextMod.health
+                mod.health === nextMod.health &&
+                mod.shielded === nextMod.shielded
               );
             })))
       );
@@ -610,14 +612,38 @@ function LobbyPanel({
         ) : (
           <>
             {roomState && (
-              <LobbyPlayers
-                roomState={roomState}
-                currentPlayer={currentPlayer}
-                connected={connected}
-                renderer={renderer}
-                socketId={socketId}
-                sendMessage={sendMessage}
-              />
+              <>
+                <label className="block space-y-1 text-sm text-zinc-300">
+                  <span>Game mode</span>
+                  <select
+                    className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2 text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    value={roomState.gameMode}
+                    disabled={!connected}
+                    onChange={(event) => {
+                      const gameMode = event.target.value;
+                      if (
+                        gameMode === "party" ||
+                        gameMode === "zombies" ||
+                        gameMode === "tutorial"
+                      ) {
+                        sendMessage({ type: "set_game_mode", gameMode });
+                      }
+                    }}
+                  >
+                    <option value="party">Party</option>
+                    <option value="zombies">Zombies</option>
+                    <option value="tutorial">Tutorial</option>
+                  </select>
+                </label>
+                <LobbyPlayers
+                  roomState={roomState}
+                  currentPlayer={currentPlayer}
+                  connected={connected}
+                  renderer={renderer}
+                  socketId={socketId}
+                  sendMessage={sendMessage}
+                />
+              </>
             )}
           </>
         )}

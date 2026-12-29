@@ -1,8 +1,8 @@
 import { DEFAULT_CHARACTER_SIZE } from "./character";
 
 export const SPEED = {
-  verySlow: 25,
-  slow: 50,
+  verySlow: 10,
+  slow: 30,
   normal: 100,
   fast: 150,
   veryFast: 200,

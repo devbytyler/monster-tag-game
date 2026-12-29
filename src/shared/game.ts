@@ -4,10 +4,10 @@ import {
   characterBounds,
   clearCharacterMods,
   DEFAULT_CHARACTER_SIZE,
+  isShielded,
   isStatLocked,
   MAX_CHARACTER_SIZE,
 } from "./character";
-import { chance } from "./util";
 import { advanceCurse, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { every, type Every } from "./util/every";
@@ -36,7 +36,7 @@ import {
   type Player,
 } from "./player";
 import { choiceOptions, resolveChoice, sample, type Choice } from "./util/sample";
-import { zombies } from "./games";
+import { shield, haste, invisibility, magnetism, life, snare, disorientation } from "./mods";
 
 export interface GameState {
   duration?: number;
@@ -86,6 +86,7 @@ type EnemyDefinition = {
   velocity: number | Ish;
   acceleration?: number | Ish;
   size?: number | Ish;
+  shielded?: boolean;
 };
 type EnemyChoice = Choice<EnemyDefinition>;
 type EnemySchedule = {
@@ -129,23 +130,9 @@ const defaultEnemies = sample(
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [every(ish(12), defaultEnemies)],
   mods: [
-    every(
-      ish(4),
-      sample([
-        { name: "shield", health: null, time: 10, hidden: chance(0.4) },
-        { name: "haste", velocity: 50, time: 15, hidden: chance(0.4) },
-        { name: "invisibility", visible: false, time: 15, hidden: chance(0.4) },
-        { name: "magnetism", magnetism: 1, time: 10, hidden: chance(0.4) },
-        { name: "life", health: 1, time: null, hidden: chance(0.6) },
-        { name: "snare", velocity: -999, time: 3, hidden: chance(0.6) },
-        { name: "disorientation", reverseControls: true, time: 5, hidden: chance(0.6) },
-      ]),
-    ),
+    every(ish(4), sample([shield, haste, invisibility, magnetism, life, snare, disorientation])),
   ],
 };
-
-// Temporary default until the lobby supports selecting a level set.
-export const DEFAULT_GAME_LEVELS = zombies();
 
 const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };
 const NO_EVENTS: readonly GameEvent[] = [];
@@ -157,6 +144,7 @@ function validateEnemy({
   velocity: velocityConfig,
   acceleration: accelerationConfig = 10,
   size: sizeConfig = DEFAULT_CHARACTER_SIZE,
+  shielded,
 }: EnemyDefinition) {
   const minVelocity =
     typeof velocityConfig === "number"
@@ -178,7 +166,8 @@ function validateEnemy({
     minAcceleration < 0 ||
     !Number.isFinite(sizeRange.value) ||
     sizeRange.value - sizeRange.spread <= 0 ||
-    sizeRange.value + sizeRange.spread > MAX_CHARACTER_SIZE
+    sizeRange.value + sizeRange.spread > MAX_CHARACTER_SIZE ||
+    (shielded !== undefined && typeof shielded !== "boolean")
   ) {
     throw new Error("Invalid enemy configuration.");
   }
@@ -199,6 +188,7 @@ function spawnEnemy(
     name = "enemy",
     velocity: velocityConfig,
     acceleration: accelerationConfig = 10,
+    shielded,
   } = definition;
   const velocity = sampleIsh(velocityConfig, random);
   const acceleration = sampleIsh(accelerationConfig, random);
@@ -212,6 +202,7 @@ function spawnEnemy(
     visible: true,
     position,
     mods: [],
+    ...(shielded === undefined ? {} : { shielded }),
   };
 }
 
@@ -531,7 +522,7 @@ function processEnemyHits(
     }
     const player = activePlayers.get(id);
     if (!player) throw new Error(`Missing active player ${id}`);
-    if (isStatLocked(player, "health")) continue;
+    if (isShielded(player) || isStatLocked(player, "health")) continue;
     (context.impacts ??= []).push({
       playerPosition: player.position,
       enemyPosition,
@@ -612,6 +603,7 @@ function collectPlayerMod(
   if (remaining === undefined || remaining <= 0) {
     throw new Error(`Missing active health for ${id}`);
   }
+  if (effect.blockedByShield && isShielded(player)) return;
   let character =
     mod.name === "snare"
       ? { ...player, health: remaining, ensnared: mod.id }
@@ -639,7 +631,9 @@ function collectEnemyMod(context: AdvanceContext, enemyIndex: number, mod: Arena
     pickup: mod.name,
   });
   context.enemies = context.enemies.map((enemy, index) =>
-    index === enemyIndex ? addCharacterMod(enemy, effect) : enemy,
+    index === enemyIndex && !(effect.blockedByShield && isShielded(enemy))
+      ? addCharacterMod(enemy, effect)
+      : enemy,
   );
 }
 
@@ -749,6 +743,7 @@ function updateCurse(context: AdvanceContext) {
       id,
       position: player.position,
       size: player.size,
+      shielded: isShielded(player),
     })),
     dt,
   );

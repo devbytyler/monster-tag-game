@@ -7,6 +7,7 @@ import {
 } from "../shared/player";
 import type { EnemyImpact } from "../shared/enemy";
 import type { PickupCollection } from "../shared/mod";
+import { isShielded } from "../shared/character";
 import type { RoomState } from "../shared/protocol";
 import type { createArenaRenderer } from "./arenaRenderer";
 import { interpolatePosition, type createSnapshotBuffer } from "./snapshotBuffer";
@@ -94,7 +95,7 @@ function preparePlayers(value: RoomState | null, currentPlayerId: string): Rende
     value?.players.map((player) => ({
       player,
       isLocal: player.id === currentPlayerId,
-      shielded: player.mods.some((mod) => mod.health === null),
+      shielded: isShielded(player),
     })) ?? []
   );
 }
@@ -202,17 +203,19 @@ function buildVisibleEnemies(
   return sample
     ? sample.from.enemies.map((from, index) => {
         const to = findEntity(sample.to.enemies, index, from.id);
+        const enemy = current.enemies.find((item) => item.id === from.id);
         return {
           id: from.id,
           name: from.name,
-          size: current.enemies.find((enemy) => enemy.id === from.id)?.size ?? from.size,
-          visible: current.enemies.find((enemy) => enemy.id === from.id)?.visible ?? false,
+          size: enemy?.size ?? from.size,
+          visible: enemy?.visible ?? false,
+          shielded: enemy ? isShielded(enemy) : false,
           position: to
             ? interpolatePosition(from.position, to.position, sample.progress)
             : from.position,
         };
       })
-    : current.enemies;
+    : current.enemies.map((enemy) => ({ ...enemy, shielded: isShielded(enemy) }));
 }
 
 function drawFrame(

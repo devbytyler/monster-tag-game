@@ -29,7 +29,7 @@ describe("active mod display", () => {
         mods: [
           { name: "haste", velocity: 75, time: 16.1, duration: 20, stacks: 2 },
           { name: "snare", velocity: -50, time: 2, duration: 4, stacks: 1 },
-          { name: "shield", health: null, time: 5, duration: 10, stacks: 2 },
+          { name: "shield", shielded: true, time: 5, duration: 10, stacks: 2 },
           { name: "focus", acceleration: 0.5, time: 1, duration: 10, stacks: 1 },
           { name: "invisibility", visible: false, time: 5, duration: 10, stacks: 1 },
           { name: "all-seeing", allSeeing: true, time: 5, duration: 10, stacks: 1 },
@@ -42,7 +42,7 @@ describe("active mod display", () => {
     expect(markup).toContain("2×");
     expect(markup).toContain("Speed +75");
     expect(markup).toContain("Speed -50");
-    expect(markup).toContain("Health protected");
+    expect(markup).toContain("Shielded");
     expect(markup).toContain("Acceleration +0.5%");
     expect(markup).toContain("Invisible");
     expect(markup).toContain("Reveals hidden pickups and invisible characters");
@@ -560,6 +560,12 @@ describe("enemy skins", () => {
     ]);
     expect(warn).toHaveBeenCalledOnce();
 
+    arena.draw(0, [], [{ ...enemy("1", "golem-1"), shielded: true }], [], []);
+    const shieldedMarker = stage.children[3].children[0];
+    expect(shieldedMarker.shield.visible).toBe(true);
+    arena.draw(0, [], [enemy("1", "golem-1")], [], []);
+    expect(shieldedMarker.shield.visible).toBe(false);
+
     arena.draw(
       1,
       [],
@@ -622,7 +628,7 @@ describe("player skins", () => {
 });
 
 describe("potion pickups", () => {
-  it("reveals collected mystery pickups and floats and fades the icon and name", async () => {
+  it("reveals collected mystery pickups and fades the icon and name", async () => {
     const preference = { matches: false };
     vi.stubGlobal("window", { matchMedia: () => preference });
     const arena = await createArenaRenderer();
@@ -658,7 +664,7 @@ describe("potion pickups", () => {
     );
     expect(marker.position.y).toBe(100);
     draw(500);
-    expect(marker.position.y).toBe(88);
+    expect(marker.position.y).toBe(100);
     expect(marker.alpha).toBe(0.5);
     preference.matches = true;
     draw(500);
@@ -681,10 +687,11 @@ describe("potion pickups", () => {
     );
     expect(sprites).toContain(getModAppearance("disorientation").sprite);
     expect(sprites).toContain(getModAppearance("disorientation", true).sprite);
+    expect(sprites).toContain(getModAppearance("all-seeing").sprite);
     arena.destroy();
   });
 
-  it("adds a soft shadow and subtle bob to every pickup, respecting reduced motion", async () => {
+  it("adds a soft shadow without bobbing every pickup", async () => {
     const motionPreference = { matches: false };
     vi.stubGlobal("window", { matchMedia: () => motionPreference });
     const arena = await createArenaRenderer();
@@ -699,10 +706,8 @@ describe("potion pickups", () => {
     let markers = mocks.render.mock.lastCall?.[0].children[1].children;
     expect(markers).toHaveLength(pickups.length);
     for (const marker of markers) {
-      expect(marker.children[0].alpha).toBeGreaterThanOrEqual(0.168);
-      expect(marker.children[0].alpha).toBeLessThanOrEqual(0.24);
-      expect(marker.children[1].position.y).toBeGreaterThanOrEqual(-1.2);
-      expect(marker.children[1].position.y).toBeLessThanOrEqual(0);
+      expect(marker.children[0].alpha).toBe(0.24);
+      expect(marker.children[1].position.y).toBe(0);
     }
 
     motionPreference.matches = true;

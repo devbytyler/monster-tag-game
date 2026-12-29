@@ -7,6 +7,7 @@ function effectLabel(mod: ActiveMod): string {
   if (stat === "visible") return "Invisible";
   if (stat === "allSeeing") return "Reveals hidden pickups and invisible characters";
   if (stat === "reverseControls") return "Movement controls reversed";
+  if (stat === "shielded") return "Shielded";
   const amount = mod[stat];
   const label =
     stat === "velocity"

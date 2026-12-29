@@ -119,6 +119,71 @@ describe("room WebSocket integration", () => {
     await server?.close();
   });
 
+  it("shares lobby mode changes and starts the chosen game", async () => {
+    const first = new TestClient(`${url}?_pk=mode-one`);
+    const second = new TestClient(`${url}?_pk=mode-two`);
+    clients.push(first, second);
+    const lobby = (message: ServerMessage) =>
+      message.type === "room_state" && !message.started && message.players.length === 2;
+    await Promise.all([first.next(lobby), second.next(lobby)]);
+    first.send({ type: "set_game_mode", gameMode: "party" });
+    const partyLobby = (message: ServerMessage) =>
+      message.type === "room_state" && lobby(message) && message.gameMode === "party";
+    await Promise.all([first.next(partyLobby), second.next(partyLobby)]);
+    first.send({ type: "toggle_ready" });
+    second.send({ type: "toggle_ready" });
+    await first.next(
+      (message) =>
+        message.type === "room_state" &&
+        lobby(message) &&
+        message.players.every((player) => player.ready),
+    );
+    second.send({ type: "start" });
+    const started = requireRoomState(
+      await first.next((message) => message.type === "room_state" && message.started),
+      "Missing party start",
+    );
+    expect(started).toMatchObject({
+      gameMode: "party",
+      level: 1,
+      enemies: [{ name: "ogre" }],
+    });
+    expect(started.levelDuration).toBeUndefined();
+  });
+
+  it("shares the Tutorial selection and starts its first level", async () => {
+    const first = new TestClient(`${url}?_pk=tutorial-one`);
+    const second = new TestClient(`${url}?_pk=tutorial-two`);
+    clients.push(first, second);
+    const lobby = (message: ServerMessage) =>
+      message.type === "room_state" && !message.started && message.players.length === 2;
+    await Promise.all([first.next(lobby), second.next(lobby)]);
+    first.send({ type: "set_game_mode", gameMode: "tutorial" });
+    const selected = (message: ServerMessage) =>
+      message.type === "room_state" && lobby(message) && message.gameMode === "tutorial";
+    await Promise.all([first.next(selected), second.next(selected)]);
+    first.send({ type: "toggle_ready" });
+    second.send({ type: "toggle_ready" });
+    await first.next(
+      (message) =>
+        message.type === "room_state" &&
+        selected(message) &&
+        message.players.every((player) => player.ready),
+    );
+    second.send({ type: "start" });
+    const started = requireRoomState(
+      await first.next((message) => message.type === "room_state" && message.started),
+      "Missing tutorial start",
+    );
+    expect(started).toMatchObject({
+      gameMode: "tutorial",
+      level: 1,
+      levelDuration: 10,
+      enemies: [],
+      arenaMods: expect.arrayContaining([expect.objectContaining({ name: "haste" })]),
+    });
+  });
+
   it("accepts late spectators and includes them in the next match", async () => {
     const connect = (id: string, feed = false) => {
       const client = new TestClient(`${url}?_pk=${id}${feed ? "&feed=1" : ""}`);

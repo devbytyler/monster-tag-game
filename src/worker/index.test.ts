@@ -28,6 +28,7 @@ import { zombies } from "../shared/games";
 import { createArenaMods, MOD_RADIUS } from "../shared/mod";
 import { advancePlayer, PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
+import type { GameMode } from "../shared/protocol";
 import {
   applyRoomDelta,
   applyRoomTick,
@@ -62,6 +63,7 @@ type State = {
   name: string;
   skin?: PlayerSkin;
   ready: boolean;
+  gameMode?: GameMode;
   isCursed: boolean;
   position: Position | null;
   velocity?: number;
@@ -169,6 +171,219 @@ describe("worker", () => {
   });
 
   describe("room players", () => {
+    it("starts, restores, and completes the selected tutorial", () => {
+      vi.useFakeTimers();
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
+        enemies: [...enemies],
+        hits: [],
+      }));
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "set_game_mode", gameMode: "tutorial" }));
+      const restoredLobby = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restoredLobby, "getConnections").mockReturnValue([player]);
+      restoredLobby.onStart();
+      restoredLobby.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      restoredLobby.onMessage(player, JSON.stringify({ type: "start" }));
+      restoredLobby.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({
+        started: true,
+        gameMode: "tutorial",
+        level: 1,
+        levelDuration: 10,
+        enemies: [],
+        arenaMods: expect.arrayContaining([expect.objectContaining({ name: "haste" })]),
+      });
+      vi.advanceTimersByTime(20_035);
+      restoredLobby.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({
+        started: true,
+        gameMode: "tutorial",
+        level: 3,
+        arenaMods: expect.arrayContaining([expect.objectContaining({ name: "life" })]),
+      });
+      const restoredAt = Date.now();
+      vi.clearAllTimers();
+      vi.setSystemTime(restoredAt);
+
+      const restoredMatch = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restoredMatch, "getConnections").mockReturnValue([player]);
+      restoredMatch.onStart();
+      restoredMatch.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({
+        started: true,
+        gameMode: "tutorial",
+        level: 3,
+        arenaMods: expect.arrayContaining([expect.objectContaining({ name: "life" })]),
+      });
+      for (let level = 4; level <= 8; level++) {
+        vi.advanceTimersByTime(10_050);
+        restoredMatch.onMessage(player, JSON.stringify({ type: "resync" }));
+        expect(lastMessage(player)).toMatchObject({ started: true, gameMode: "tutorial", level });
+      }
+      restoredMatch.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({
+        started: true,
+        gameMode: "tutorial",
+        level: 8,
+        arenaMods: expect.arrayContaining([expect.objectContaining({ name: "disorientation" })]),
+      });
+      vi.advanceTimersByTime(10_035);
+      restoredMatch.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({ started: false, gameMode: "tutorial" });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("advances party rounds after all players die and keeps forfeits and spectators out", () => {
+      vi.useFakeTimers();
+      const advance = vi
+        .spyOn(enemySimulation, "advanceEnemies")
+        .mockImplementation((enemies) => ({ enemies: [...enemies], hits: [] }));
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const [first, forfeited, last, spectator] = ["one", "two", "three", "spectator"].map(
+        makeConnection,
+      );
+      const connections = vi
+        .spyOn(room, "getConnections")
+        .mockReturnValue([first, forfeited, last]);
+      for (const player of [first, forfeited, last]) room.onConnect(player);
+      room.onMessage(first, JSON.stringify({ type: "set_game_mode", gameMode: "party" }));
+      for (const player of [first, forfeited, last]) {
+        room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      }
+      room.onMessage(first, JSON.stringify({ type: "start" }));
+      connections.mockReturnValue([first, forfeited, last, spectator]);
+      room.onConnect(spectator);
+      const eliminate = (id: string) => {
+        advance.mockImplementationOnce((enemies, players) => ({
+          enemies: [...enemies],
+          hits: players
+            .filter((player) => player.id === id)
+            .map((player) => ({ id, enemyPosition: player.position })),
+        }));
+        vi.advanceTimersToNextTimer();
+      };
+      eliminate("one");
+      room.onMessage(forfeited, JSON.stringify({ type: "leave_game" }));
+      room.onMessage(last, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(last)).toMatchObject({
+        level: 1,
+        players: [{ health: 0 }, { health: 0 }, { health: 1 }, { health: 0 }],
+      });
+      eliminate("three");
+      room.onMessage(first, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(first)).toMatchObject({
+        started: true,
+        level: 2,
+        levelDuration: 30,
+        players: [{ health: 1 }, { health: 0 }, { health: 1 }, { health: 0 }],
+      });
+      eliminate("one");
+      vi.advanceTimersByTime(30_035);
+      room.onMessage(first, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(first)).toMatchObject({
+        started: true,
+        level: 3,
+        players: [{ health: 1 }, { health: 0 }, { health: 1 }, { health: 0 }],
+      });
+      room.onMessage(first, JSON.stringify({ type: "leave_game" }));
+      room.onMessage(last, JSON.stringify({ type: "leave_game" }));
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("shares the selected mode and restores party progression after a room restart", () => {
+      vi.useFakeTimers();
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
+        enemies: [...enemies],
+        hits: [],
+      }));
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const players = [makeConnection("one"), makeConnection("two")];
+      vi.spyOn(room, "getConnections").mockReturnValue(players);
+      const broadcast = vi.spyOn(room, "broadcast");
+      for (const player of players) room.onConnect(player);
+      room.onMessage(players[1], JSON.stringify({ type: "set_game_mode", gameMode: "party" }));
+      expect(players.map((player) => player.state?.gameMode)).toEqual(["party", "party"]);
+      expect(JSON.parse(String(broadcast.mock.lastCall?.[0]))).toMatchObject({
+        started: false,
+        gameMode: "party",
+      });
+
+      const restoredLobby = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restoredLobby, "getConnections").mockReturnValue(players);
+      restoredLobby.onStart();
+      for (const player of players) {
+        restoredLobby.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      }
+      restoredLobby.onMessage(players[0], JSON.stringify({ type: "start" }));
+      restoredLobby.onMessage(players[0], JSON.stringify({ type: "resync" }));
+      expect(lastMessage(players[0])).toMatchObject({
+        gameMode: "party",
+        level: 1,
+        enemies: [{ name: "ogre" }],
+      });
+      expect(lastMessage(players[0])).not.toHaveProperty("levelDuration");
+      restoredLobby.onMessage(
+        players[1],
+        JSON.stringify({ type: "set_game_mode", gameMode: "zombies" }),
+      );
+      expect(lastMessage(players[1])).toEqual({
+        type: "error",
+        message: "Game mode cannot be changed after the room starts.",
+      });
+      vi.advanceTimersByTime(30_035);
+      restoredLobby.onMessage(players[0], JSON.stringify({ type: "resync" }));
+      expect(lastMessage(players[0])).toMatchObject({ gameMode: "party", level: 1 });
+      vi.mocked(enemySimulation.advanceEnemies).mockImplementationOnce((enemies, active) => ({
+        enemies: [...enemies],
+        hits: active.map(({ id, position }) => ({ id, enemyPosition: position })),
+      }));
+      vi.advanceTimersToNextTimer();
+      restoredLobby.onMessage(players[0], JSON.stringify({ type: "resync" }));
+      expect(lastMessage(players[0])).toMatchObject({
+        gameMode: "party",
+        level: 2,
+        enemies: [{ name: "golem-2" }],
+        players: [{ health: 1 }, { health: 1 }],
+      });
+      vi.clearAllTimers();
+
+      const restoredMatch = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restoredMatch, "getConnections").mockReturnValue(players);
+      restoredMatch.onStart();
+      restoredMatch.onMessage(players[0], JSON.stringify({ type: "resync" }));
+      expect(lastMessage(players[0])).toMatchObject({
+        gameMode: "party",
+        level: 2,
+        enemies: [{ name: "golem-2" }],
+      });
+      for (const player of players) {
+        restoredMatch.onMessage(player, JSON.stringify({ type: "leave_game" }));
+      }
+      expect(vi.getTimerCount()).toBe(0);
+      restoredMatch.onMessage(
+        players[0],
+        JSON.stringify({ type: "set_game_mode", gameMode: "zombies" }),
+      );
+      for (const player of players) {
+        restoredMatch.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      }
+      restoredMatch.onMessage(players[0], JSON.stringify({ type: "start" }));
+      restoredMatch.onMessage(players[0], JSON.stringify({ type: "resync" }));
+      expect(lastMessage(players[0])).toMatchObject({
+        gameMode: "zombies",
+        level: 1,
+        levelDuration: 20,
+        enemies: [{ name: "zombie-1" }],
+      });
+      for (const player of players) {
+        restoredMatch.onMessage(player, JSON.stringify({ type: "leave_game" }));
+      }
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
     it("starts Zombies by default and gives each room an independent lazy round sequence", () => {
       vi.useFakeTimers();
       vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
@@ -406,6 +621,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          gameMode: "zombies",
           started: false,
           connections: 1,
           arenaMods: [],
@@ -442,6 +658,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          gameMode: "zombies",
           started: false,
           connections: 2,
           arenaMods: [],
@@ -511,6 +728,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          gameMode: "zombies",
           started: false,
           connections: 2,
           arenaMods: [],
@@ -570,6 +788,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          gameMode: "zombies",
           started: false,
           connections: 2,
           arenaMods: [],
@@ -663,6 +882,7 @@ describe("worker", () => {
       }
       expect(ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])))).toEqual({
         type: "room_state",
+        gameMode: "zombies",
         started: true,
         level: 1,
         levelStartedAtMs: 0,
@@ -774,6 +994,7 @@ describe("worker", () => {
         ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0]))),
       ).toMatchObject({
         type: "room_state",
+        gameMode: "zombies",
         started: true,
         level: 1,
         connections: 1,
@@ -785,6 +1006,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          gameMode: "zombies",
           started: false,
           connections: 0,
           arenaMods: [],
@@ -797,6 +1019,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
+          gameMode: "zombies",
           started: false,
           connections: 1,
           arenaMods: [],
@@ -1190,6 +1413,7 @@ describe("worker", () => {
       restored.onMessage(player, JSON.stringify({ type: "resync" }));
       expect(lastMessage(player)).toMatchObject({
         type: "room_state",
+        gameMode: "zombies",
         players: [{ id: "one", skin: PLAYER_SKINS[0] }],
       });
     });
@@ -2127,6 +2351,7 @@ describe("worker", () => {
       restored.onMessage(player, JSON.stringify({ type: "resync" }));
       expect(lastMessage(player)).toMatchObject({
         type: "room_state",
+        gameMode: "zombies",
         started: true,
         level: 2,
         levelStartedAtMs: state.levelStartedAtMs,
@@ -2134,7 +2359,12 @@ describe("worker", () => {
       expect(vi.getTimerCount()).toBe(1);
       vi.advanceTimersByTime(20_000 + Math.ceil(TICK_SECONDS * 1000));
       restored.onMessage(player, JSON.stringify({ type: "resync" }));
-      expect(lastMessage(player)).toMatchObject({ type: "room_state", started: true, level: 3 });
+      expect(lastMessage(player)).toMatchObject({
+        type: "room_state",
+        gameMode: "zombies",
+        started: true,
+        level: 3,
+      });
       restored.onMessage(player, JSON.stringify({ type: "leave_game" }));
       expect(player.state?.ready).toBe(false);
       expect(vi.getTimerCount()).toBe(0);

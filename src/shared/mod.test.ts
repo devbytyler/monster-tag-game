@@ -5,9 +5,11 @@ import {
   advanceCharacterMods,
   advanceCharacterMotion,
   clearCharacterMods,
+  isShielded,
   isStatLocked,
 } from "./character";
 import { ENEMY_RADIUS } from "./enemy";
+import { mineField } from "./levels/mine-field";
 import { chance, rollChance } from "./util";
 import { advanceMagneticPickup } from "./magnetism";
 import {
@@ -24,6 +26,30 @@ import { every } from "./util/every";
 import { sample } from "./util/sample";
 
 describe("mods", () => {
+  it("supports shield mods on characters without health and expires stacked protection", () => {
+    const enemy = {
+      size: 24,
+      position: { x: 0, y: 0 },
+      velocity: 10,
+      acceleration: 0,
+      magnetism: 0,
+      visible: true,
+      mods: [],
+    };
+    const shield: Mod = { name: "shield", shielded: true, time: 3 };
+    const protectedEnemy = addCharacterMod(addCharacterMod(enemy, shield), shield);
+    expect(isShielded(protectedEnemy)).toBe(true);
+    expect(protectedEnemy.mods).toEqual([{ ...shield, time: 6, duration: 6, stacks: 2 }]);
+    expect(isShielded(advanceCharacterMods(protectedEnemy, 6))).toBe(false);
+    expect(isShielded(clearCharacterMods(protectedEnemy))).toBe(false);
+    expect(isShielded({ ...enemy, shielded: true })).toBe(true);
+    // @ts-expect-error Shield mods must be enabled.
+    expect(() => createArenaMods([{ ...shield, shielded: false }], () => 0)).toThrow();
+    // @ts-expect-error Shield mods must have a finite duration.
+    expect(() => createArenaMods([{ ...shield, time: null }], () => 0)).toThrow();
+    // @ts-expect-error Shield classification must be a boolean.
+    expect(() => createArenaMods([{ ...shield, blockedByShield: "yes" }], () => 0)).toThrow();
+  });
   it("validates and stacks temporary control reversal", () => {
     const character = {
       size: 24,
@@ -211,11 +237,40 @@ describe("mods", () => {
     }
   });
 
+  it("scatters grouped mine field pickups across the arena regardless of definition order", () => {
+    const seeded = () => {
+      let state = 42;
+      return () => {
+        state = (state * 16807) % 2147483647;
+        return (state - 1) / 2147483646;
+      };
+    };
+    const pickups = createArenaMods(mineField.mods, seeded());
+    expect(pickups).toEqual(createArenaMods(mineField.mods, seeded()));
+    expect(pickups).toHaveLength(100);
+    for (const [name, count] of [
+      ["snare", 75],
+      ["disorientation", 25],
+    ] as const) {
+      const positions = pickups.filter((pickup) => pickup.name === name).map((mod) => mod.position);
+      expect(positions).toHaveLength(count);
+      for (let quarter = 0; quarter < 4; quarter++) {
+        expect(
+          positions.filter(
+            ({ x }) => x >= (ARENA_WIDTH * quarter) / 4 && x < (ARENA_WIDTH * (quarter + 1)) / 4,
+          ).length,
+        ).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("keeps the larger pickups inside both side walls in dense configurations", () => {
     const life: Mod = { name: "life", health: 1, time: null };
     const mods = Array.from({ length: 20 }, () => life);
     const edge = ARENA_PLAY_INSET + MOD_RADIUS;
-    expect(createArenaMods(mods, () => 0)[0].position).toEqual({ x: edge, y: edge });
+    const left = createArenaMods(mods, () => 0);
+    expect(Math.min(...left.map(({ position }) => position.x))).toBe(edge);
+    expect(left[0].position.y).toBe(edge);
     const right = createArenaMods(mods, () => 1 - Number.EPSILON);
     expect(right[right.length - 1].position.x).toBe(ARENA_WIDTH - edge);
     expect(right[0].position.y).toBeCloseTo(ARENA_HEIGHT - edge);
@@ -474,20 +529,20 @@ describe("mods", () => {
       health: 1,
       mods: [],
     };
-    const shield: Mod = { name: "shield", health: null, time: 10 };
-    const locked = addCharacterMod(addCharacterMod(player, shield), shield);
+    const healthLock: Mod = { name: "health-lock", health: null, time: 10 };
+    const locked = addCharacterMod(addCharacterMod(player, healthLock), healthLock);
     const withLife = addCharacterMod(locked, {
       name: "life",
       health: 1,
       time: null,
     });
     expect(withLife.health).toBe(2);
-    expect(withLife.mods).toEqual([{ ...shield, time: 20, duration: 20, stacks: 2 }]);
+    expect(withLife.mods).toEqual([{ ...healthLock, time: 20, duration: 20, stacks: 2 }]);
     expect(isStatLocked(withLife, "health")).toBe(true);
     const expired = advanceCharacterMods(withLife, 20);
     expect(expired.health).toBe(2);
     expect(isStatLocked(expired, "health")).toBe(false);
-    expect(addCharacterMod({ ...player, health: undefined }, shield).mods).toEqual([]);
+    expect(addCharacterMod({ ...player, health: undefined }, healthLock).mods).toEqual([]);
   });
 
   it("locks any stat against gameplay changes and expires locks independently by name", () => {
