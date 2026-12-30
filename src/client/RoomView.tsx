@@ -46,6 +46,8 @@ import { FreePlayOptions } from "./FreePlayOptions";
 import { Scoreboard } from "./Scoreboard";
 import { LevelIntro, levelIntro, type Intro } from "./LevelIntro";
 import { clockValue, isAlive, updateLevelClock, type SurvivalTime } from "./levelClock";
+import { loopSound, playSound } from "./sound";
+import { feedSound, soundCues } from "./soundCues";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
 const roomQuery = {
@@ -53,6 +55,7 @@ const roomQuery = {
   [MATCH_FEED_PARAM]: MATCH_FEED_VERSION,
 };
 const IMPACT_CUE_MS = 250;
+const FEED_REPLAY_MS = 500;
 const INVALID_ROOM_MESSAGE = "Received an invalid room message.";
 const MISSING_SNAPSHOT = "Received a room update without a matching room snapshot.";
 const arenaSizing: CSSProperties & { "--arena-ratio": number } = {
@@ -222,8 +225,16 @@ function SurvivalClock({ elapsedMs, receivedAt, duration }: SurvivalTime) {
   useEffect(() => {
     const time = timeRef.current;
     if (!time || receivedAt === null) return;
+    let ticked = 0;
     const update = (now: number) => {
-      time.textContent = formatSurvivalTime(clockValue({ elapsedMs, receivedAt, duration }, now));
+      const value = clockValue({ elapsedMs, receivedAt, duration }, now);
+      time.textContent = formatSurvivalTime(value);
+      // Count down the last three seconds of a timed level.
+      const second = Math.ceil(value / 1000);
+      if (duration !== undefined && second >= 1 && second <= 3 && second !== ticked) {
+        ticked = second;
+        playSound("tick");
+      }
       frame = requestAnimationFrame(update);
     };
     let frame = requestAnimationFrame(update);
@@ -255,6 +266,7 @@ interface RoomMessageContext {
   resyncRequested: MutableRefObject<boolean>;
   acknowledgedStartId: MutableRefObject<number | undefined>;
   inputAllowed: MutableRefObject<boolean>;
+  joinedAt: MutableRefObject<number>;
   impactCues: MutableRefObject<ImpactCueBatch[]>;
   collectionCues: MutableRefObject<CollectionCue[]>;
   targetCues: MutableRefObject<Map<string, number>>;
@@ -428,6 +440,8 @@ function handleSnapshotMessage(
   context.snapshot.current = next;
   const now = performance.now();
   updatePlayerMeters(next, peer, context);
+  for (const cue of soundCues(previous, next, peer.id)) playSound(cue);
+  if (!previous) context.joinedAt.current = now;
   updateLevelTiming(message, next, previous, peer.id, now, context);
   updateGameSnapshot(next, previous, now, context);
   updateRoomPresentation(next, previous, peer.id, context);
@@ -449,6 +463,12 @@ function handleRoomSocketMessage(event: MessageEvent, context: RoomMessageContex
   } else if (message.type === "match_feed") {
     const { entries } = message;
     context.setMatchFeed((previous) => [...previous, ...entries].slice(-MATCH_FEED_LIMIT));
+    // Joining replays recent history right away; only live results should be heard.
+    if (performance.now() - context.joinedAt.current > FEED_REPLAY_MS) {
+      const name = context.snapshot.current?.players.find((player) => player.id === peer.id)?.name;
+      const sound = feedSound(entries, name);
+      if (sound) playSound(sound);
+    }
   } else if (message.type === "error") {
     context.setRoomError(message.message);
   }
@@ -751,6 +771,26 @@ function curseMessage(player: RoomPlayer | undefined) {
   return player.flagSeconds === undefined ? "You are cursed!" : "You have the flag!";
 }
 
+/** Beats while the player is cursed, once any "Get ready" screen is over. */
+function useHeartbeat(player: RoomPlayer | undefined, preparing: boolean, intro: Intro | null) {
+  const active = !preparing && curseMessage(player) !== null;
+  const startsAt = intro?.endsAt ?? 0;
+  useEffect(() => {
+    if (!active) return;
+    let stop: (() => void) | undefined;
+    const timer = setTimeout(
+      () => {
+        stop = loopSound("heartbeat");
+      },
+      Math.max(0, startsAt - performance.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+    };
+  }, [active, startsAt]);
+}
+
 function GamePanel({
   renderer,
   renderFailed,
@@ -805,6 +845,7 @@ function GamePanel({
   staminaRef: MutableRefObject<HTMLProgressElement | null>;
 }) {
   const current = snapshot.current;
+  useHeartbeat(currentPlayer, preparing, intro);
   return (
     <div className="arena-layout">
       <div className="arena-header grid min-h-7 grid-cols-[1fr_auto_1fr] items-center gap-3">
@@ -949,6 +990,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const resyncRequested = useRef(false);
   const acknowledgedStartId = useRef<number | undefined>(undefined);
   const inputAllowed = useRef(false);
+  const joinedAt = useRef(0);
   const staminaRef = useRef<HTMLProgressElement>(null);
   const exhaustionRef = useRef<HTMLSpanElement>(null);
   const modTimers = useRef(new Map<string, SVGCircleElement>());
@@ -1028,6 +1070,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         resyncRequested,
         acknowledgedStartId,
         inputAllowed,
+        joinedAt,
         impactCues,
         collectionCues,
         targetCues,

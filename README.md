@@ -15,7 +15,8 @@ A real-time multiplayer arena tag & survival web game.
 - **Arena Renderer:** PixiJS v8 running outside React's render cycle (WebGL with a Canvas 2D fallback)
 - **Multiplayer Backend (`src/worker/`):** Cloudflare Workers, Hono, and SQLite-backed Durable Objects via `partyserver` (with `partysocket` on the client)
 - **Shared Code (`src/shared/`):** Arena geometry, shared character stats and mods, player and enemy mechanics, deterministic match simulation, and message schemas
-- **Audio & Stats (planned):** Howler.js for SFX/music; Durable Object SQLite / Cloudflare D1 for team leaderboards
+- **Audio:** Howler.js playing effects synthesized in `src/client/sound.ts` (no audio files), with a mute toggle
+- **Music & Stats (planned):** Howler.js for tension music; Durable Object SQLite / Cloudflare D1 for team leaderboards
 
 ## Project Structure
 

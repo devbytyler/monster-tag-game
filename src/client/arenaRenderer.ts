@@ -30,6 +30,7 @@ import { drawWalls } from "./walls";
 const MARKER_RADIUS = 7;
 const MYSTERY_BOX_SIZE = 21;
 const IMPACT_RADIUS = 5;
+const COLLECTION_RISE = 24;
 const SHIELD_RADIUS = 13;
 const PLAYER_LABEL_OFFSET = 12;
 const NAMEPLATE_STYLE = {
@@ -669,7 +670,10 @@ export async function createArenaRenderer() {
             Math.max(halfWidth, Math.min(ARENA_WIDTH - halfWidth, cue.position.x)) - cue.position.x,
             10,
           );
-          view.position.set(cue.position.x, cue.position.y);
+          view.position.set(
+            cue.position.x,
+            cue.position.y - (reducedMotion.matches ? 0 : COLLECTION_RISE * progress),
+          );
           view.alpha = reducedMotion.matches ? 1 : 1 - progress;
         },
       );

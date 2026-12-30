@@ -19,7 +19,7 @@ export interface ImpactCueBatch {
 }
 
 export type CollectionCue = PickupCollection & { startedAt: number; expiresAt: number };
-export const COLLECTION_CUE_MS = 1100;
+export const COLLECTION_CUE_MS = 500;
 
 interface GameCanvasProps {
   renderer: Awaited<ReturnType<typeof createArenaRenderer>> | null;

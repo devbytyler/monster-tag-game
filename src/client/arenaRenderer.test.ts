@@ -11,7 +11,7 @@ import { enemySkins } from "./enemySkins";
 import { HealthHearts } from "./HealthHearts";
 import { ActiveMods } from "./ActiveMods";
 import { getModAppearance } from "./modAppearance";
-import { hasAllSeeing } from "./GameCanvas";
+import { COLLECTION_CUE_MS, hasAllSeeing } from "./GameCanvas";
 import { targetAcquisitions } from "./targetCues";
 import { zombies } from "../shared/games";
 
@@ -613,7 +613,7 @@ describe("player skins", () => {
 });
 
 describe("potion pickups", () => {
-  it("reveals collected mystery pickups and fades the icon and name", async () => {
+  it("reveals collected mystery pickups and quickly raises and fades the icon and name", async () => {
     const preference = { matches: false };
     vi.stubGlobal("window", { matchMedia: () => preference });
     const arena = await createArenaRenderer();
@@ -622,7 +622,7 @@ describe("potion pickups", () => {
       name: "haste",
       position: { x: 100, y: 100 },
       startedAt: 0,
-      expiresAt: 1000,
+      expiresAt: COLLECTION_CUE_MS,
     };
     const player = {
       size: 24,
@@ -647,14 +647,16 @@ describe("potion pickups", () => {
       mocks.render.mock.lastCall?.[0].children[2].children[0].label.style,
     );
     expect(marker.position.y).toBe(100);
-    draw(500);
-    expect(marker.position.y).toBe(100);
+    expect(marker.alpha).toBe(1);
+    expect(COLLECTION_CUE_MS).toBeLessThanOrEqual(500);
+    draw(COLLECTION_CUE_MS / 2);
+    expect(marker.position.y).toBe(88);
     expect(marker.alpha).toBe(0.5);
     preference.matches = true;
-    draw(500);
+    draw(COLLECTION_CUE_MS / 2);
     expect(marker.position.y).toBe(100);
     expect(marker.alpha).toBe(1);
-    draw(1000);
+    draw(COLLECTION_CUE_MS);
     expect(mocks.render.mock.lastCall?.[0].children[4].children).toHaveLength(0);
     arena.destroy();
   });

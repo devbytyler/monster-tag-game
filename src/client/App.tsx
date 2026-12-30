@@ -6,7 +6,9 @@ import {
   normalizeRoomCode,
   parseRoomCodeFromPath,
 } from "../shared/roomCode";
+import { MuteButton } from "./MuteButton";
 import { RoomView } from "./RoomView";
+import { installUiSounds } from "./sound";
 import { TitleImage } from "./TitleImage";
 
 function App() {
@@ -30,6 +32,8 @@ function App() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  useEffect(() => installUiSounds(document), []);
 
   const enterRoom = (code: string) => {
     const normalized = normalizeRoomCode(code);
@@ -60,6 +64,7 @@ function App() {
 
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-zinc-950 px-6 text-zinc-100">
+      <MuteButton />
       {roomCode ? (
         <RoomView key={roomCode} roomCode={roomCode} onLeave={leaveRoom} />
       ) : (

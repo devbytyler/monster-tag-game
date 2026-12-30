@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { RoomState } from "../shared/protocol";
 import { levelTitle } from "./levelTitle";
+import { playSound } from "./sound";
 
 export type Intro = { state: RoomState; endsAt: number };
 
@@ -20,7 +21,13 @@ export function LevelIntro({ state, endsAt }: Intro) {
   const [over, setOver] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setOver(true), Math.max(0, endsAt - performance.now()));
+    const timer = setTimeout(
+      () => {
+        setOver(true);
+        playSound("go");
+      },
+      Math.max(0, endsAt - performance.now()),
+    );
     return () => clearTimeout(timer);
   }, [endsAt]);
 
