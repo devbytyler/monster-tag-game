@@ -16,11 +16,11 @@ export const minions: GameConfig = {
       velocity: SPEED.verySlow,
       acceleration: 0,
     },
-    every(ish(3), {
+    every(ish(2), {
       name: "skeleton-2",
       size: ish(SIZE.small),
       velocity: ish(SPEED.slow),
-      acceleration: 0,
+      acceleration: 1,
     }),
   ],
   mods: [],

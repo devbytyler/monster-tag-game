@@ -175,6 +175,8 @@ const PlayerTickSchema = z.object({
   ensnared: z.string().min(1).optional(),
   movementSpeed: z.number().finite().nonnegative(),
   position: PlayerPositionSchema.nullable(),
+  // Present for survivors on Capture the Flag levels.
+  flagSeconds: z.number().finite().nonnegative().optional(),
 });
 const RoomStateSchema = z.object({
   type: z.literal("room_state"),
@@ -202,6 +204,8 @@ const RoomStateSchema = z.object({
       name: PlayerNameSchema,
       ready: z.boolean(),
       skin: z.enum(PLAYER_SKINS).optional(),
+      // Rounds won this party; absent for spectators, forfeits, and other modes.
+      crowns: z.number().int().nonnegative().optional(),
     }),
   ),
   impacts: SnapshotImpactsSchema,
@@ -237,6 +241,7 @@ const RoomDeltaSchema = z.object({
   w: RoomStateSchema.shape.wallInset,
   m: pickupMovesSchema.optional(),
   r: z.array(z.tuple([rosterIndex, z.string().min(1).nullable()])).optional(),
+  f: z.array(z.tuple([rosterIndex, z.number().finite().nonnegative()])).optional(),
   s: z
     .array(
       z.tuple([
@@ -273,9 +278,17 @@ const MatchFeedEntrySchema = z.discriminatedUnion("type", [
   z.object({ ...feedEntryFields, type: z.literal("player_respawned") }),
   z.object({ ...feedEntryFields, type: z.literal("enemy_spawned") }),
   z.object({
+    ...feedEntryFields,
+    type: z.literal("round_won"),
+    flagSeconds: z.number().finite().nonnegative().optional(),
+  }),
+  z.object({
     id: feedEntryFields.id,
     type: z.literal("game_over"),
     winner: PlayerNameSchema.nullable(),
+    // Set when the winner of a party is decided by crowns.
+    crowns: z.number().int().positive().optional(),
+    coWinners: z.array(PlayerNameSchema).optional(),
   }),
 ]);
 
@@ -356,6 +369,7 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
       name: previous.name,
       ready: previous.ready,
       skin: previous.skin,
+      crowns: previous.crowns,
     });
   }
   return {
@@ -456,19 +470,18 @@ function wallUpdate(previous: RoomState, current: RoomState) {
   return w === wireCoordinate(previous.wallInset ?? 0) ? {} : { w };
 }
 
-export function createRoomDelta(previous: RoomState, current: RoomState): RoomDelta | null {
-  const { matchTick: n, matchElapsedMs: t } = current;
-  if (n === undefined || t === undefined || previous.level !== current.level) return null;
-  const p = entityMoves(previous.players, current.players, true);
-  // Enemy movement is never predicted on the client; only keyframes carry its stats.
-  const e = entityMoves(previous.enemies, current.enemies, false);
-  const m = pickupMoves(previous.arenaMods, current.arenaMods);
-  if (!p || !e || !m) return null;
+function playerUpdates(previous: RoomState["players"], current: RoomState["players"]) {
   const s: [number, number, number, number][] = [];
   const r: [number, string | null][] = [];
-  for (const [index, player] of current.players.entries()) {
-    const old = previous.players[index];
-    if (player.skin !== old.skin) return null;
+  const f: [number, number][] = [];
+  for (const [index, player] of current.entries()) {
+    const old = previous[index];
+    if (player.skin !== old.skin || player.crowns !== old.crowns) return null;
+    if (player.flagSeconds !== old.flagSeconds) {
+      // Gaining or losing the field is a roster change that needs a full update.
+      if (player.flagSeconds === undefined || old.flagSeconds === undefined) return null;
+      f.push([index, player.flagSeconds]);
+    }
     if (player.ensnared !== old.ensnared) r.push([index, player.ensnared ?? null]);
     const stamina = wireCoordinate(player.stamina);
     const exhaustion = wireExhaustion(player.exhaustion);
@@ -481,6 +494,19 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
       s.push([index, stamina, exhaustion, movementSpeed]);
     }
   }
+  return { ...(s.length && { s }), ...(r.length && { r }), ...(f.length && { f }) };
+}
+
+export function createRoomDelta(previous: RoomState, current: RoomState): RoomDelta | null {
+  const { matchTick: n, matchElapsedMs: t } = current;
+  if (n === undefined || t === undefined || previous.level !== current.level) return null;
+  const p = entityMoves(previous.players, current.players, true);
+  // Enemy movement is never predicted on the client; only keyframes carry its stats.
+  const e = entityMoves(previous.enemies, current.enemies, false);
+  const m = pickupMoves(previous.arenaMods, current.arenaMods);
+  if (!p || !e || !m) return null;
+  const updates = playerUpdates(previous.players, current.players);
+  if (!updates) return null;
   return {
     type: "d",
     t,
@@ -490,8 +516,7 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
     ...(e.length && { e }),
     ...sizeUpdates(previous, current),
     ...(m.length && { m }),
-    ...(s.length && { s }),
-    ...(r.length && { r }),
+    ...updates,
   };
 }
 
@@ -581,6 +606,19 @@ function applySizes<T extends MovingEntity>(entities: T[], sizes: RoomDelta["ps"
   return next;
 }
 
+function applyFlagTimes(players: RoomState["players"], updates: RoomDelta["f"]) {
+  let next = players;
+  let previousIndex = -1;
+  for (const [index, flagSeconds] of updates ?? []) {
+    const player = players[index];
+    if (player?.flagSeconds === undefined || index <= previousIndex) return null;
+    if (next === players) next = players.slice();
+    next[index] = { ...player, flagSeconds };
+    previousIndex = index;
+  }
+  return next;
+}
+
 export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomState | null {
   if (
     !base?.started ||
@@ -599,6 +637,8 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
   enemies = applySizes(enemies, delta.es);
   if (!players || !enemies) return null;
   players = applySnares(players, delta.r);
+  if (!players) return null;
+  players = applyFlagTimes(players, delta.f);
   if (!players) return null;
   let previousIndex = -1;
   for (const [index, stamina, exhaustion, movementSpeed] of delta.s ?? []) {

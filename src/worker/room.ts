@@ -20,6 +20,7 @@ import {
   gameOutcome,
   removeGamePlayer,
   restoreGame,
+  roundWinners,
   type GameConfig,
   type GameEvent,
   type GameState,
@@ -65,9 +66,17 @@ type PlayerState = {
   health: number;
   matchStartedAt?: number;
   matchParticipant?: boolean;
+  crowns?: number;
   levelIndex?: number;
   levelStartedAt?: number;
 };
+
+function hasRunningTimers(game: GameState) {
+  return (
+    game.flagHeld !== undefined ||
+    [...game.activePlayers.values()].some((player) => player.mods.length > 0)
+  );
+}
 
 export class GameRoom extends Server<Env> {
   static options = { hibernate: true };
@@ -172,14 +181,12 @@ export class GameRoom extends Server<Env> {
       }
       this.publishEvents(result.events);
       const changed = this.inputChanged || result.changed;
-      const refreshMods =
-        this.matchTick % TICK_RATE === 0 &&
-        [...this.game.activePlayers.values()].some((player) => player.mods.length > 0);
+      const refreshTimers = this.matchTick % TICK_RATE === 0 && hasRunningTimers(this.game);
       const impacts = result.impacts.length > 0 ? result.impacts : undefined;
       const collections = result.collections.length > 0 ? result.collections : undefined;
       this.inputChanged = false;
       if (this.roundOutcome()) this.finishRound(undefined, impacts, collections);
-      else if (changed || refreshMods) {
+      else if (changed || refreshTimers) {
         if (
           eliminated ||
           collections ||
@@ -187,7 +194,7 @@ export class GameRoom extends Server<Env> {
         ) {
           this.broadcastRoomState(undefined, impacts, undefined, collections);
         } else {
-          this.broadcastGameTick(result.events.length > 0, impacts, refreshMods, previousPickups);
+          this.broadcastGameTick(result.events.length > 0, impacts, refreshTimers, previousPickups);
         }
       }
       if (this.tickTimer !== null) scheduleTick();
@@ -260,6 +267,7 @@ export class GameRoom extends Server<Env> {
       this.gameMode === "party"
         ? participants
         : participants.filter((connection) => activePlayers.has(connection.id));
+    if (this.gameMode === "party") this.awardCrowns(participants);
     const nextConfig = this.nextLevel();
     if (!nextConfig || continuing.length === 0) {
       this.finishGame(excludeId, impacts, collections);
@@ -286,6 +294,43 @@ export class GameRoom extends Server<Env> {
     this.publishEvents(this.game.enemies.map(({ id }) => ({ type: "enemy_spawned", id })));
   }
 
+  private awardCrowns(participants: Connection<PlayerState>[]) {
+    if (!this.game) throw new Error("Cannot award crowns before a round starts.");
+    const winners = new Set(roundWinners(this.game));
+    const entries: MatchFeedEntry[] = [];
+    let id = this.matchFeed.at(-1)?.id ?? 0;
+    for (const connection of participants) {
+      const state = connection.state;
+      if (!state || !winners.has(connection.id)) continue;
+      connection.setState({ ...state, crowns: (state.crowns ?? 0) + 1 });
+      const { flagSeconds } = this.projectPlayer(connection.id, state);
+      entries.push({ id: ++id, type: "round_won", name: state.name, flagSeconds });
+    }
+    this.publishFeed(entries, this.feedSubscribers());
+  }
+
+  private feedSubscribers(excludeId?: string) {
+    return [...this.getConnections<PlayerState>()].filter(
+      (connection) => connection.id !== excludeId && connection.state?.matchFeed,
+    );
+  }
+
+  // A party goes to whoever collected the most crowns; everyone tied for most shares it.
+  private partyResult(excludeId?: string) {
+    const participants = [...this.getConnections<PlayerState>()].flatMap(({ id, state }) =>
+      id !== excludeId && state?.matchParticipant ? [state] : [],
+    );
+    const crowns = Math.max(0, ...participants.map((state) => state.crowns ?? 0));
+    const [winner, ...coWinners] = crowns
+      ? participants.filter((state) => state.crowns === crowns).map((state) => state.name)
+      : [];
+    return {
+      winner: winner ?? null,
+      ...(winner && { crowns }),
+      ...(coWinners.length && { coWinners }),
+    };
+  }
+
   private finishGame(
     excludeId?: string,
     impacts?: readonly EnemyImpact[],
@@ -295,14 +340,14 @@ export class GameRoom extends Server<Env> {
     const outcome = this.roundOutcome();
     if (!outcome) throw new Error("Cannot finish a game that is still in progress.");
     const players = this.getPlayers(excludeId);
-    const winner = players.find((player) => player.id === outcome.winnerId)?.name ?? null;
+    const result =
+      this.gameMode === "party"
+        ? this.partyResult(excludeId)
+        : { winner: players.find((player) => player.id === outcome.winnerId)?.name ?? null };
     this.broadcastRoomState(players, impacts, excludeId, collections);
-    const subscribers = [...this.getConnections<PlayerState>()].filter(
-      (connection) => connection.id !== excludeId && connection.state?.matchFeed,
-    );
     this.publishFeed(
-      [{ id: (this.matchFeed.at(-1)?.id ?? 0) + 1, type: "game_over", winner }],
-      subscribers,
+      [{ id: (this.matchFeed.at(-1)?.id ?? 0) + 1, type: "game_over", ...result }],
+      this.feedSubscribers(excludeId),
     );
     this.stopLoop();
     for (const connection of this.getConnections<PlayerState>()) {
@@ -350,9 +395,9 @@ export class GameRoom extends Server<Env> {
   private cancelStart(message: string, excludeId?: string) {
     this.stopLoop();
     for (const player of this.getConnections<PlayerState>()) {
-      if (player.id !== excludeId && player.state?.health === 0) {
-        player.setState({ ...player.state, health: PLAYER_DEFAULT_HEALTH });
-      }
+      if (player.id === excludeId || !player.state) continue;
+      const health = player.state.health || PLAYER_DEFAULT_HEALTH;
+      player.setState({ ...player.state, health, crowns: undefined });
     }
     this.broadcastRoomState(this.getPlayers(excludeId), undefined, excludeId);
     this.broadcast(
@@ -517,10 +562,15 @@ export class GameRoom extends Server<Env> {
       name: state.name,
       skin: state.skin,
       ready: state.ready,
+      crowns: state.crowns,
       isCursed: game ? id === game.curse.cursedPlayerId : state.isCursed,
       health,
       ...movement,
       position: health === 0 ? null : movement.position,
+      ...(active &&
+        game?.flagHeld && {
+          flagSeconds: Math.round((game.flagHeld.get(id) ?? 0) * 10) / 10,
+        }),
     };
   }
 
@@ -585,7 +635,7 @@ export class GameRoom extends Server<Env> {
   private broadcastGameTick(
     event: boolean,
     impacts: readonly EnemyImpact[] | undefined,
-    refreshMods: boolean,
+    refreshTimers: boolean,
     previousPickups: GameState["arenaMods"],
   ) {
     const players: RoomState["players"] = [];
@@ -606,7 +656,7 @@ export class GameRoom extends Server<Env> {
       return;
     }
     const state = this.roomState(players, undefined, impacts);
-    if (sparse.length && !this.sendSparseTick(sparse, state, event, impacts, refreshMods)) {
+    if (sparse.length && !this.sendSparseTick(sparse, state, event, impacts, refreshTimers)) {
       this.broadcastRoomState(players, impacts);
       return;
     }
@@ -618,7 +668,7 @@ export class GameRoom extends Server<Env> {
         matchTick: state.matchTick,
         wallInset: state.wallInset,
         players: state.players.map(
-          ({ name: _name, ready: _ready, skin: _skin, ...player }) => player,
+          ({ name: _name, ready: _ready, skin: _skin, crowns: _crowns, ...player }) => player,
         ),
         enemies: state.enemies,
         ...(moves?.length && { m: moves }),
@@ -638,7 +688,7 @@ export class GameRoom extends Server<Env> {
     state: RoomState,
     event: boolean,
     impacts: readonly EnemyImpact[] | undefined,
-    refreshMods: boolean,
+    refreshTimers: boolean,
   ): boolean {
     const delta = !event && !impacts && this.deltaBase && createRoomDelta(this.deltaBase, state);
     if (!delta) return false;
@@ -650,7 +700,7 @@ export class GameRoom extends Server<Env> {
       delta.ps ||
       delta.es ||
       delta.w !== undefined ||
-      refreshMods
+      refreshTimers
     ) {
       this.sendToConnections(sparse, JSON.stringify(delta));
       this.deltaBase = state;
@@ -862,6 +912,7 @@ export class GameRoom extends Server<Env> {
       isCursed: false,
       position: null,
       matchParticipant: false,
+      crowns: undefined,
     });
     if (this.roundOutcome()) this.finishRound();
     else this.broadcastRoomState();
@@ -897,6 +948,7 @@ export class GameRoom extends Server<Env> {
       player.setState({
         ...player.state,
         matchParticipant: true,
+        crowns: this.gameMode === "party" ? 0 : undefined,
         levelIndex: 0,
         skin: player.state.skin ?? PLAYER_SKINS[Math.floor(Math.random() * PLAYER_SKINS.length)],
       });

@@ -683,6 +683,17 @@ describe("protocol schemas", () => {
     expect(speedOnly?.s).toEqual([[1, 100, 0, 225]]);
     if (!speedOnly) throw new Error("Missing speed delta");
     expect(applyRoomDelta(before, speedOnly)?.players[1].movementSpeed).toBe(225);
+
+    const flag = (flagSeconds: number) => ({
+      ...current,
+      players: [player, { ...current.players[1], flagSeconds }],
+    });
+    const flagDelta = createRoomDelta(flag(1), flag(1.1));
+    expect(flagDelta?.f).toEqual([[1, 1.1]]);
+    expect(
+      applyRoomDelta(flag(1), { ...flagDelta!, n: flagDelta!.n + 1 })?.players[1].flagSeconds,
+    ).toBe(1.1);
+    expect(createRoomDelta(current, flag(1))).toBeNull();
   });
 
   it("accepts only bounded whole-number movement directions", () => {

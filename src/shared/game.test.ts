@@ -9,6 +9,7 @@ import {
   gameOutcome,
   removeGamePlayer,
   restoreGame,
+  roundWinners,
   type GameState,
 } from "./game";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, trySafeSpawn } from "./arena";
@@ -18,7 +19,7 @@ import { every } from "./util/every";
 import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
 import { repeat } from "./util/repeat";
 import { resolveSample, sample } from "./util/sample";
-import { glutton, mineField, minions, speedDemon, squeeze } from "./levels";
+import { captureTheFlag, glutton, mineField, minions, speedDemon, squeeze } from "./levels";
 import { disorientation, haste, life, shield, snare } from "./mods";
 import { party, tutorial } from "./games";
 
@@ -281,32 +282,93 @@ describe("game simulation", () => {
     expect(collected.activePlayers.get("hidden")?.visible).toBe(false);
   });
 
-  it("cycles independently through party levels with their configured durations", () => {
-    const first = party()[Symbol.iterator]();
-    const second = party()[Symbol.iterator]();
-    const rounds = Array.from({ length: 6 }, () => first.next().value);
-    expect(rounds.map((level) => level?.duration)).toEqual([
-      undefined,
-      30,
+  it("ends the party with Capture the Flag", () => {
+    const levels = [...party()];
+    expect(levels.map((level) => level.duration)).toEqual([
       undefined,
       undefined,
       undefined,
       undefined,
+      undefined,
+      45,
     ]);
-    expect(rounds.map((level) => level?.mods)).toEqual([
-      expect.anything(),
+    expect(levels.map((level) => level.mods)).toEqual([
+      mineField.mods,
       speedDemon.mods,
       minions.mods,
       glutton.mods,
       squeeze.mods,
-      rounds[0]?.mods,
+      captureTheFlag.mods,
     ]);
-    expect(rounds[0]?.enemies).toBe(rounds[5]?.enemies);
-    expect(second.next().value?.enemies).toBe(rounds[0]?.enemies);
+  });
+
+  it("awards Capture the Flag to the longest-holding survivor", () => {
+    const game = createGame(
+      ["one", "two"].map((id) => ({ id, health: 1, velocity: 0 })),
+      random,
+      { enemies: [], mods: [], duration: 10, captureTheFlag: true },
+    );
+    const holder = game.curse.cursedPlayerId!;
+    const other = holder === "one" ? "two" : "one";
+    const held = advanceGame(game, new Map(), 2, random).state;
+    expect(held.flagHeld).toEqual(new Map([[holder, 2]]));
+    expect(gameOutcome(held, 9)).toBeNull();
+    expect(gameOutcome(held, 10)).toEqual({ winnerId: holder });
+
+    const longest = {
+      ...held,
+      flagHeld: new Map([
+        [holder, 2],
+        [other, 3],
+      ]),
+    };
+    expect(gameOutcome(longest, 10)).toEqual({ winnerId: other });
+    // Dying forfeits the lead.
+    expect(gameOutcome(removeGamePlayer(longest, other, "forfeit", random), 10)).toEqual({
+      winnerId: holder,
+    });
+    const tied = {
+      ...held,
+      flagHeld: new Map([
+        [holder, 2],
+        [other, 2],
+      ]),
+    };
+    expect(gameOutcome(tied, 10)).toEqual({ winnerId: null });
+    expect(gameOutcome({ ...longest, activePlayers: new Map() })).toEqual({ winnerId: null });
+  });
+
+  it("ends a competitive round at one survivor and crowns the last ones standing", () => {
+    const players = ["one", "two"].map((id) => ({ id, health: 1, velocity: 0 }));
+    const config = { enemies: [], mods: [], competitive: true };
+    const game = createGame(players, random, config);
+    expect(party()).toSatisfy((levels: Iterable<{ competitive?: boolean }>) =>
+      [...levels].every((level) => level.competitive),
+    );
+    expect(gameOutcome(game)).toBeNull();
+    expect(gameOutcome(createGame([players[0]], random, config))).toBeNull();
+
+    const survivor = removeGamePlayer(game, "one", "forfeit", random);
+    expect(gameOutcome(survivor)).not.toBeNull();
+    expect(roundWinners(survivor)).toEqual(["two"]);
+
+    // Both die on the same tick, so they share the round.
+    const arenaMods = [...game.activePlayers.values()].map(({ position }, index) => ({
+      id: `poison-${index}`,
+      name: "poison",
+      health: -1,
+      time: null,
+      position,
+    }));
+    const wiped = advanceGame({ ...game, arenaMods }, new Map(), TICK_SECONDS, random).state;
+    expect(wiped.activePlayers.size).toBe(0);
+    expect(roundWinners(wiped)).toEqual(["one", "two"]);
   });
 
   it("closes the Squeeze walls, pushing characters but not pickups, up to the limit", () => {
-    const game = createGame([{ id: "one", health: 1, velocity: 0 }], () => 0.5, squeeze);
+    // Set the limit here so tuning the level does not change this test.
+    const config = { ...squeeze, squeeze: { speed: 2, limit: 150 } };
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], () => 0.5, config);
     const corner = {
       ...game,
       enemies: [{ ...game.enemies[0], velocity: 0, position: { x: 620, y: 370 } }],

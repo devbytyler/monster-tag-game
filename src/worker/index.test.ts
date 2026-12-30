@@ -284,7 +284,7 @@ describe("worker", () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it("advances party rounds after all players die and keeps forfeits and spectators out", () => {
+    it("advances party rounds at the last survivor and keeps forfeits and spectators out", () => {
       vi.useFakeTimers();
       const advance = vi
         .spyOn(enemySimulation, "advanceEnemies")
@@ -314,30 +314,82 @@ describe("worker", () => {
         vi.advanceTimersToNextTimer();
       };
       eliminate("one");
-      room.onMessage(forfeited, JSON.stringify({ type: "leave_game" }));
       room.onMessage(last, JSON.stringify({ type: "resync" }));
       expect(lastMessage(last)).toMatchObject({
         level: 1,
-        players: [{ health: 0 }, { health: 0 }, { health: 1 }, { health: 0 }],
+        players: [{ health: 0 }, { health: 1 }, { health: 1 }, { health: 0 }],
+      });
+      // Forfeiting leaves one player standing, who wins the round.
+      room.onMessage(forfeited, JSON.stringify({ type: "leave_game" }));
+      room.onMessage(first, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(first)).toMatchObject({
+        started: true,
+        level: 2,
+        players: [{ health: 1, crowns: 0 }, { health: 0 }, { health: 1, crowns: 1 }, { health: 0 }],
+      });
+      eliminate("one");
+      room.onMessage(first, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(first)).toMatchObject({
+        level: 3,
+        players: [{ crowns: 0 }, {}, { crowns: 2 }, {}],
       });
       eliminate("three");
       room.onMessage(first, JSON.stringify({ type: "resync" }));
       expect(lastMessage(first)).toMatchObject({
         started: true,
-        level: 2,
-        levelDuration: 30,
-        players: [{ health: 1 }, { health: 0 }, { health: 1 }, { health: 0 }],
-      });
-      eliminate("one");
-      vi.advanceTimersByTime(30_035);
-      room.onMessage(first, JSON.stringify({ type: "resync" }));
-      expect(lastMessage(first)).toMatchObject({
-        started: true,
-        level: 3,
-        players: [{ health: 1 }, { health: 0 }, { health: 1 }, { health: 0 }],
+        level: 4,
+        players: [{ health: 1, crowns: 1 }, { health: 0 }, { health: 1, crowns: 2 }, { health: 0 }],
       });
       room.onMessage(first, JSON.stringify({ type: "leave_game" }));
       room.onMessage(last, JSON.stringify({ type: "leave_game" }));
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("ends the party after Capture the Flag and crowns its winner", () => {
+      vi.useFakeTimers();
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
+        enemies: [...enemies],
+        hits: [],
+      }));
+      const { createGame } = gameSimulation;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, {
+          enemies: [],
+          mods: [],
+          duration: 2,
+          captureTheFlag: true,
+        }),
+      );
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player, FEED_CONTEXT);
+      room.onMessage(player, JSON.stringify({ type: "set_game_mode", gameMode: "party" }));
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+
+      // Each of the five earlier levels is replaced by a short Capture the Flag round.
+      for (let level = 1; level < 6; level++) vi.advanceTimersByTime(2_035);
+      room.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({ started: true, level: 6 });
+      vi.mocked(player.send).mockClear();
+      vi.advanceTimersByTime(2_035);
+
+      const messages = vi
+        .mocked(player.send)
+        .mock.calls.map(([data]) => ServerMessageSchema.parse(JSON.parse(String(data))));
+      const entries = messages.flatMap((message) =>
+        message.type === "match_feed" ? message.entries : [],
+      );
+      const name = player.state?.name;
+      expect(entries).toContainEqual(
+        expect.objectContaining({ type: "round_won", name, flagSeconds: 2 }),
+      );
+      expect(entries).toContainEqual(
+        expect.objectContaining({ type: "game_over", winner: name, crowns: 6 }),
+      );
+      room.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({ started: false, players: [{ crowns: 6 }] });
       expect(vi.getTimerCount()).toBe(0);
     });
 

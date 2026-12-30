@@ -10,5 +10,5 @@ export const squeeze: GameConfig = {
   enemies: [{ name: "ogre", size: SIZE.large, velocity: SPEED.slow, acceleration: 0 }],
   mods: [every(ish(5), haste)],
   // the walls stop after 75 seconds, leaving a narrow corridor
-  squeeze: { speed: 2, limit: 150 },
+  squeeze: { speed: 2, limit: 100 },
 };

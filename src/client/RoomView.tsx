@@ -42,6 +42,7 @@ import { targetAcquisitions } from "./targetCues";
 import { updateStaminaMeter } from "./staminaMeter";
 import { TitleImage } from "./TitleImage";
 import { levelTitle } from "./levelTitle";
+import { Scoreboard } from "./Scoreboard";
 import { LevelIntro, levelIntro, type Intro } from "./LevelIntro";
 import { clockValue, isAlive, updateLevelClock, type SurvivalTime } from "./levelClock";
 
@@ -69,8 +70,38 @@ function formatMatchEvent(entry: MatchFeedEntry): string {
       return `${entry.name} respawned`;
     case "enemy_spawned":
       return `${entry.name} spawned`;
+    case "round_won":
+      return entry.flagSeconds === undefined
+        ? `${entry.name} wins a crown!`
+        : `${entry.name} wins a crown, holding the flag for ${entry.flagSeconds.toFixed(1)}s!`;
     case "game_over":
-      return entry.winner ? `${entry.winner} wins!` : "Game over.";
+      return formatGameOver(entry);
+  }
+}
+
+function formatGameOver({
+  winner,
+  crowns,
+  coWinners,
+}: Extract<MatchFeedEntry, { type: "game_over" }>): string {
+  if (!winner) return "Game over.";
+  if (crowns === undefined) return `${winner} wins!`;
+  const total = `${crowns} ${crowns === 1 ? "crown" : "crowns"}`;
+  return coWinners
+    ? `${[winner, ...coWinners].join(" and ")} tie for the party with ${total}!`
+    : `${winner} wins the party with ${total}!`;
+}
+
+function isAboutPlayer(entry: MatchFeedEntry, name: string): boolean {
+  switch (entry.type) {
+    case "game_over":
+      return entry.winner === name || (entry.coWinners?.includes(name) ?? false);
+    case "enemy_spawned":
+      return false;
+    case "pickup_collected":
+      return entry.collector === "player" && entry.name === name;
+    default:
+      return entry.name === name;
   }
 }
 
@@ -95,6 +126,10 @@ function sameRoomSummary(
         player.skin === other.skin &&
         player.ready === other.ready &&
         player.health === other.health &&
+        player.crowns === other.crowns &&
+        // The flag scoreboard shows whole seconds and marks the holder.
+        Math.floor(player.flagSeconds ?? -1) === Math.floor(other.flagSeconds ?? -1) &&
+        (player.flagSeconds === undefined || player.isCursed === other.isCursed) &&
         (player.id !== localPlayerId ||
           (player.isCursed === other.isCursed &&
             player.mods.length === other.mods.length &&
@@ -446,12 +481,7 @@ function MessageBoard({
               <li
                 key={entry.id}
                 className={
-                  localPlayerName &&
-                  (entry.type === "game_over"
-                    ? entry.winner === localPlayerName
-                    : entry.type !== "enemy_spawned" &&
-                      (entry.type !== "pickup_collected" || entry.collector === "player") &&
-                      entry.name === localPlayerName)
+                  localPlayerName && isAboutPlayer(entry, localPlayerName)
                     ? "text-green-400"
                     : undefined
                 }
@@ -705,6 +735,11 @@ function LobbyPanel({
   );
 }
 
+function curseMessage(player: RoomPlayer | undefined) {
+  if (!player?.isCursed || player.health <= 0) return null;
+  return player.flagSeconds === undefined ? "You are cursed!" : "You have the flag!";
+}
+
 function GamePanel({
   renderer,
   renderFailed,
@@ -768,7 +803,7 @@ function GamePanel({
           )}
         </div>
         <p role="status" className="text-lg leading-7 font-black text-orange-400">
-          {started && currentPlayer?.isCursed && currentPlayer.health > 0 && "You are cursed!"}
+          {started && curseMessage(currentPlayer)}
         </p>
         <div className="flex justify-end">
           {survivalTime?.duration !== undefined && (
@@ -795,6 +830,7 @@ function GamePanel({
       </GameCanvas>
       <div className="arena-sidebar flex min-h-0 flex-col gap-4">
         {preparing && <p role="status">Waiting for players to draw the arena...</p>}
+        {current && <Scoreboard players={current.players} />}
         {started &&
           currentPlayer &&
           (currentPlayer.health > 0 ? (

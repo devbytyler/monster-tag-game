@@ -51,6 +51,8 @@ export interface GameState {
   squeeze?: GameConfig["squeeze"];
   // How far each wall has closed in from its starting position.
   wallInset?: number;
+  // Seconds each player has held the curse; only tracked on Capture the Flag levels.
+  flagHeld?: ReadonlyMap<string, number>;
   activePlayers: ReadonlyMap<string, Player>;
   health: ReadonlyMap<string, number>;
   enemies: readonly Enemy[];
@@ -62,6 +64,9 @@ export interface GameState {
   nextModId: number;
   curse: CurseState;
   multiplayer: boolean;
+  competitive?: boolean;
+  // Players eliminated by the latest tick that eliminated anyone.
+  lastEliminated?: readonly string[];
 }
 
 export type GameEvent =
@@ -123,6 +128,10 @@ export interface GameConfig {
   mods: ModDefinitions;
   // Walls close in at `speed` arena units per second until each has moved `limit` units.
   squeeze?: { speed: number; limit: number };
+  // The survivor who held the curse longest when time runs out wins.
+  captureTheFlag?: boolean;
+  // Multiplayer rounds end as soon as only one player is left.
+  competitive?: boolean;
 }
 
 const DEFAULT_ENEMY_SPEED = 75;
@@ -324,6 +333,8 @@ export function createGame(
     levelBriefing: config.briefing,
     duration: config.duration,
     squeeze: config.squeeze,
+    competitive: config.competitive,
+    ...(config.captureTheFlag && { flagHeld: new Map<string, number>() }),
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
@@ -386,6 +397,8 @@ export function restoreGame(
     levelBriefing: config.briefing,
     duration: config.duration,
     squeeze: config.squeeze,
+    competitive: config.competitive,
+    ...(config.captureTheFlag && { flagHeld: new Map<string, number>() }),
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
@@ -426,12 +439,48 @@ export function gameOutcome(
   state: GameState,
   elapsedSeconds = 0,
 ): { winnerId: string | null } | null {
+  const lastStanding = state.competitive && state.multiplayer && state.activePlayers.size === 1;
   if (
+    lastStanding ||
     state.activePlayers.size === 0 ||
     (state.duration !== undefined && elapsedSeconds >= state.duration)
   )
-    return { winnerId: null };
+    return { winnerId: longestFlagHolder(state) };
   return null;
+}
+
+/**
+ * Returns who earns a crown for a finished round: the survivors, or the last players
+ * eliminated if nobody survived. Capture the Flag narrows them to the longest holders.
+ *
+ * @example
+ * if (gameOutcome(state, elapsed)) roundWinners(state); // ["player-id"]
+ */
+export function roundWinners({ activePlayers, flagHeld, lastEliminated }: GameState): string[] {
+  const contenders = activePlayers.size ? [...activePlayers.keys()] : [...(lastEliminated ?? [])];
+  if (!flagHeld) return contenders;
+  const longest = Math.max(...contenders.map((id) => flagHeld.get(id) ?? 0));
+  return contenders.filter((id) => (flagHeld.get(id) ?? 0) > longest - 1e-9);
+}
+
+// Only survivors are eligible, and an exact tie has no winner.
+function longestFlagHolder({ flagHeld, activePlayers }: GameState): string | null {
+  if (!flagHeld) return null;
+  let winnerId: string | null = null;
+  let longest = 0;
+  for (const id of activePlayers.keys()) {
+    const held = flagHeld.get(id) ?? 0;
+    if (held > longest + 1e-9) {
+      winnerId = id;
+      longest = held;
+    } else if (held > longest - 1e-9) winnerId = null;
+  }
+  return winnerId;
+}
+
+function holdFlag(flagHeld: ReadonlyMap<string, number>, holderId: string | null, dt: number) {
+  if (holderId === null) return flagHeld;
+  return new Map(flagHeld).set(holderId, (flagHeld.get(holderId) ?? 0) + dt);
 }
 
 export function removeGamePlayer(
@@ -956,10 +1005,17 @@ export function advanceGame(
     const remaining = new Set(arenaMods.map((mod) => mod.id));
     pickupVelocities = new Map([...pickupVelocities].filter(([id]) => remaining.has(id)));
   }
+  const eliminated = context.events?.flatMap((event) =>
+    event.type === "player_eliminated" ? [event.id] : [],
+  );
   return {
     state: {
       ...state,
       ...(state.squeeze && { wallInset }),
+      ...(eliminated?.length && { lastEliminated: eliminated }),
+      ...(state.flagHeld && {
+        flagHeld: holdFlag(state.flagHeld, context.curse.cursedPlayerId, dt),
+      }),
       activePlayers: context.activePlayers,
       health: context.health,
       enemies: context.enemies,
