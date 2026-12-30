@@ -1,5 +1,5 @@
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_SIDE_WALL, type Position } from "./arena";
-import { modStat, type ActiveMod, type Mod, type NumericModStat } from "./mod";
+import { modStat, type ActiveMod, type Mod, type ModStat, type NumericModStat } from "./mod";
 
 export interface CharacterStats {
   size: number;
@@ -78,7 +78,7 @@ export function clearCharacterMods<T extends Character>(character: T): T {
       stat === "shielded"
     )
       continue;
-    const amount = mod[stat];
+    const amount = (mod as unknown as Partial<Record<NumericModStat, number | null>>)[stat];
     if (amount === undefined) throw new Error(`Mod ${mod.name} is missing ${stat}.`);
     if (amount !== null) amounts[stat] += amount;
   }
@@ -123,11 +123,12 @@ export function advanceCharacterMods<T extends Character>(character: T, dt: numb
 }
 
 function addBooleanMod<T extends Character>(character: T, mod: Mod): T {
+  const effect = mod as Mod & Partial<Record<ModStat, unknown>>;
   if (
-    (mod.visible !== false &&
-      mod.allSeeing !== true &&
-      mod.reverseControls !== true &&
-      mod.shielded !== true) ||
+    (effect.visible !== false &&
+      effect.allSeeing !== true &&
+      effect.reverseControls !== true &&
+      effect.shielded !== true) ||
     mod.time === null
   )
     throw new Error(`Invalid mod ${mod.name}.`);
@@ -141,7 +142,7 @@ function addBooleanMod<T extends Character>(character: T, mod: Mod): T {
   const next = { ...mod, time, duration: time, stacks };
   return {
     ...character,
-    visible: mod.visible === false ? false : character.visible,
+    visible: effect.visible === false ? false : character.visible,
     mods: existing
       ? character.mods.map((active) => (active === existing ? next : active))
       : [...character.mods, next],
@@ -167,7 +168,9 @@ export function addCharacterMod<T extends Character>(character: T, mod: Mod): T 
   if (!existing)
     return { ...updated, mods: [...character.mods, { ...mod, duration: mod.time, stacks: 1 }] };
   const existingStat = modStat(existing);
-  const existingAmount = existing[stat];
+  const existingAmount = (existing as unknown as Partial<Record<NumericModStat, number | null>>)[
+    stat
+  ];
   if (existingStat !== stat || (existingAmount === null) !== (amount === null)) {
     throw new Error(`Conflicting mod name ${mod.name}.`);
   }

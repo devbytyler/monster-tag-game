@@ -20,6 +20,7 @@ function matchCues(previous: RoomState, next: RoomState, playerId: string): Soun
     const old = before.get(player.id);
     if (!old) continue;
     if (player.health <= 0 && old.health > 0) cues.add("eliminated");
+    if (player.health > 0 && old.health <= 0) cues.add("revive");
     if (player.id === playerId) {
       for (const cue of localCues(old, player)) cues.add(cue);
     } else if (player.isCursed && !old.isCursed) {

@@ -52,12 +52,36 @@ export const disorientation = {
   // hidden: chance(0.6),
 } satisfies ModDefinition;
 
+export const allSeeing = {
+  name: "all-seeing",
+  allSeeing: true,
+  time: 10,
+  // hidden: chance(0.6),
+} satisfies ModDefinition;
+
+export const revive = {
+  name: "revive",
+  revive: true,
+  time: null,
+  // hidden: chance(0.6),
+} satisfies ModDefinition;
+
+export const cleanse = {
+  name: "cleanse",
+  cleanse: true,
+  time: null,
+  // hidden: chance(0.6),
+} satisfies ModDefinition;
+
 export const randomMod = sample([
+  cleanse,
   shield,
   haste,
   invisibility,
   magnetism,
   life,
+  allSeeing,
+  revive,
   snare,
   disorientation,
 ]);

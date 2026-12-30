@@ -14,7 +14,7 @@ import {
   isStatLocked,
   MAX_CHARACTER_SIZE,
 } from "./character";
-import { advanceCurse, type CurseState } from "./curse";
+import { advanceCurse, CURSE_IMMUNITY_SECONDS, type CurseState } from "./curse";
 import { advanceEnemies, ENEMY_RADIUS, type Enemy, type EnemyImpact } from "./enemy";
 import { every, type Every } from "./util/every";
 import { ish, sampleIsh, type Ish } from "./util/ish";
@@ -26,6 +26,7 @@ import {
   prepareModDefinitions,
   spawnArenaMod,
   touchesMod,
+  isImmediateMod,
   type ArenaMod,
   type ModChoice,
   type ModDefinitions,
@@ -37,7 +38,9 @@ import {
   clampPlayerPosition,
   MAX_STAMINA,
   PLAYER_ACCELERATION,
+  PLAYER_DEFAULT_HEALTH,
   PLAYER_RADIUS,
+  PLAYER_SPEED,
   type MovementInput,
   type Player,
 } from "./player";
@@ -701,6 +704,22 @@ function findModCollector(
   return { collector, enemyIndex };
 }
 
+// Passes the collector's curse to a random unshielded player, if there is one.
+function cleanseCurse(context: AdvanceContext, id: string) {
+  if (context.curse.cursedPlayerId !== id) return;
+  const others = [...context.activePlayers].flatMap(([otherId, other]) =>
+    otherId !== id && !isShielded(other) ? [otherId] : [],
+  );
+  if (others.length === 0) return;
+  const cursedPlayerId = randomPlayerId(others, context.random)!;
+  const immunity = new Map(context.curse.immunity);
+  immunity.delete(cursedPlayerId);
+  immunity.set(id, CURSE_IMMUNITY_SECONDS);
+  context.curse = { cursedPlayerId, immunity };
+  // The curse has already left anyone who respawned this tick.
+  context.cursedRespawned = false;
+}
+
 function collectPlayerMod(
   context: AdvanceContext,
   id: string,
@@ -719,6 +738,48 @@ function collectPlayerMod(
     throw new Error(`Missing active health for ${id}`);
   }
   if (effect.blockedByShield && isShielded(player)) return;
+  if (effect.cleanse) {
+    cleanseCurse(context, id);
+    return;
+  }
+  if (mod.name === "revive") {
+    const eliminated = [...context.health].flatMap(([playerId, health]) =>
+      health <= 0 && !context.activePlayers.has(playerId) ? [playerId] : [],
+    );
+    if (eliminated.length > 0) {
+      const revivedId = eliminated[Math.floor(context.random() * eliminated.length)]!;
+      const occupied = context.enemies.map(({ position, size }) => ({
+        position,
+        radius: characterBounds(size, ENEMY_RADIUS, 12).radius,
+      }));
+      for (const other of context.activePlayers.values()) {
+        occupied.push({
+          position: other.position,
+          radius: characterBounds(other.size, PLAYER_RADIUS, 9).radius,
+        });
+      }
+      const bounds = characterBounds(DEFAULT_CHARACTER_SIZE, PLAYER_RADIUS, 9, context.wallInset);
+      const position =
+        trySafeSpawn(bounds.radius, occupied, context.random, bounds) ??
+        safeSpawn(bounds.radius, [], context.random, bounds);
+      context.health.set(revivedId, PLAYER_DEFAULT_HEALTH);
+      context.activePlayers.set(revivedId, {
+        position,
+        size: DEFAULT_CHARACTER_SIZE,
+        velocity: PLAYER_SPEED,
+        acceleration: PLAYER_ACCELERATION,
+        magnetism: 0,
+        visible: true,
+        mods: [],
+        respawnVersion: player.respawnVersion + 1,
+        stamina: MAX_STAMINA,
+        exhaustion: 0,
+      });
+      context.events.push({ type: "player_respawned", id: revivedId });
+    }
+    context.changed = true;
+    return;
+  }
   let character =
     mod.name === "snare"
       ? { ...player, health: remaining, ensnared: mod.id }
@@ -731,7 +792,7 @@ function collectPlayerMod(
     context.health.set(id, 0);
     context.activePlayers.delete(id);
     context.events.push({ type: "player_eliminated", id });
-    if (id === context.state.curse.cursedPlayerId) context.cursedEliminated = true;
+    if (id === context.curse.cursedPlayerId) context.cursedEliminated = true;
   } else {
     context.health.set(id, updatedHealth);
     context.activePlayers.set(id, updatedPlayer);
@@ -746,7 +807,9 @@ function collectEnemyMod(context: AdvanceContext, enemyIndex: number, mod: Arena
     pickup: mod.name,
   });
   context.enemies = context.enemies.map((enemy, index) =>
-    index === enemyIndex && !(effect.blockedByShield && isShielded(enemy))
+    index === enemyIndex &&
+    !isImmediateMod(effect) &&
+    !(effect.blockedByShield && isShielded(enemy))
       ? addCharacterMod(enemy, effect)
       : enemy,
   );
@@ -841,15 +904,15 @@ function updateCurse(context: AdvanceContext) {
     }
     return;
   }
-  let previousCurse = state.curse;
+  let previousCurse = context.curse;
   if (context.cursedEliminated || context.cursedRespawned) {
     const survivors = [...activePlayers.keys()];
     const otherSurvivors = context.cursedEliminated
       ? survivors
-      : survivors.filter((id) => id !== state.curse.cursedPlayerId);
+      : survivors.filter((id) => id !== context.curse.cursedPlayerId);
     previousCurse = {
       cursedPlayerId: randomPlayerId(otherSurvivors.length ? otherSurvivors : survivors, random),
-      immunity: context.cursedEliminated ? new Map() : state.curse.immunity,
+      immunity: context.cursedEliminated ? new Map() : context.curse.immunity,
     };
   }
   const curse = advanceCurse(

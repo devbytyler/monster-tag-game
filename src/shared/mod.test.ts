@@ -23,9 +23,15 @@ import {
 import { PLAYER_RADIUS } from "./player";
 import { repeat } from "./util/repeat";
 import { every } from "./util/every";
-import { sample } from "./util/sample";
+import { choiceOptions, sample } from "./util/sample";
+import { randomMod } from "./mods";
 
 describe("mods", () => {
+  it("includes All-Seeing and Revive in the random pickup pool", () => {
+    const names = choiceOptions(randomMod).map((mod) => mod.name);
+    expect(names).toContain("all-seeing");
+    expect(names).toContain("revive");
+  });
   it("supports shield mods on characters without health and expires stacked protection", () => {
     const enemy = {
       size: 24,
@@ -43,9 +49,7 @@ describe("mods", () => {
     expect(isShielded(advanceCharacterMods(protectedEnemy, 6))).toBe(false);
     expect(isShielded(clearCharacterMods(protectedEnemy))).toBe(false);
     expect(isShielded({ ...enemy, shielded: true })).toBe(true);
-    // @ts-expect-error Shield mods must be enabled.
     expect(() => createArenaMods([{ ...shield, shielded: false }], () => 0)).toThrow();
-    // @ts-expect-error Shield mods must have a finite duration.
     expect(() => createArenaMods([{ ...shield, time: null }], () => 0)).toThrow();
     // @ts-expect-error Shield classification must be a boolean.
     expect(() => createArenaMods([{ ...shield, blockedByShield: "yes" }], () => 0)).toThrow();
@@ -65,9 +69,7 @@ describe("mods", () => {
     expect(stacked.mods).toEqual([{ ...effect, time: 6, duration: 6, stacks: 2 }]);
     expect(advanceCharacterMods(stacked, 6).mods).toEqual([]);
     expect(clearCharacterMods(stacked).mods).toEqual([]);
-    // @ts-expect-error Control reversal must be enabled temporarily.
     expect(() => createArenaMods([{ ...effect, reverseControls: false }], () => 0)).toThrow();
-    // @ts-expect-error Control reversal cannot be permanent.
     expect(() => createArenaMods([{ ...effect, time: null }], () => 0)).toThrow();
   });
   it("stacks magnetism and restores it on expiration or clearing", () => {
@@ -152,9 +154,7 @@ describe("mods", () => {
     expect(advanceCharacterMods(stacked, 5).mods).toHaveLength(1);
     expect(advanceCharacterMods(stacked, 6)).toMatchObject({ visible: false, mods: [] });
     expect(clearCharacterMods(stacked)).toMatchObject({ visible: false, mods: [] });
-    // @ts-expect-error All-Seeing must be enabled temporarily.
     expect(() => createArenaMods([{ ...eye, allSeeing: false }], () => 0)).toThrow();
-    // @ts-expect-error All-Seeing cannot be permanent.
     expect(() => createArenaMods([{ ...eye, time: null }], () => 0)).toThrow();
   });
   it("stacks invisibility durations and restores visibility only when all effects end", () => {
@@ -182,9 +182,7 @@ describe("mods", () => {
     );
     expect(advanceCharacterMods(naturallyHidden, 1).visible).toBe(false);
     expect(clearCharacterMods(naturallyHidden).visible).toBe(false);
-    // @ts-expect-error Visibility effects must be temporary and set visibility to false.
     expect(() => createArenaMods([{ name: "bad", visible: true, time: 3 }], () => 0)).toThrow();
-    // @ts-expect-error Permanent visibility effects are not supported.
     expect(() => createArenaMods([{ name: "bad", visible: false, time: null }], () => 0)).toThrow();
   });
   it.each([
@@ -335,7 +333,6 @@ describe("mods", () => {
       { name: "invalid hidden", velocity: 1, hidden: "yes", time: 10 },
     ];
     for (const mod of invalid) {
-      // @ts-expect-error Exercise runtime validation of untyped definitions.
       expect(() => createArenaMods([mod], () => 0)).toThrow("Invalid mod at index 0.");
     }
   });

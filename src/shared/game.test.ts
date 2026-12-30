@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ENEMY_RADIUS } from "./enemy";
-import { addCharacterMod } from "./character";
+import { addCharacterMod, DEFAULT_CHARACTER_SIZE } from "./character";
 import { chance } from "./util";
 import {
   advanceGame,
@@ -13,15 +13,21 @@ import {
   type GameState,
 } from "./game";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH, TICK_SECONDS, trySafeSpawn } from "./arena";
-import { advancePlayer, PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
+import {
+  advancePlayer,
+  PLAYER_ACCELERATION,
+  PLAYER_RADIUS,
+  PLAYER_SIDE_EDGE,
+  PLAYER_SPEED,
+} from "./player";
 import { ish, sampleIsh } from "./util/ish";
 import { every } from "./util/every";
 import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
 import { repeat } from "./util/repeat";
 import { resolveSample, sample } from "./util/sample";
 import { captureTheFlag, glutton, mineField, minions, speedDemon, squeeze } from "./levels";
-import { disorientation, haste, life, shield, snare } from "./mods";
-import { party, tutorial } from "./games";
+import { cleanse, disorientation, haste, life, randomMod, revive, shield, snare } from "./mods";
+import { freePlay, party, tutorial } from "./games";
 
 const random = () => 0;
 
@@ -68,6 +74,122 @@ function playersAt(positions: Array<[string, number, number]>): GameState {
 }
 
 describe("game simulation", () => {
+  it("includes revive in the Free Play random pickup schedule", () => {
+    const rounds = freePlay()[Symbol.iterator]();
+    const round = rounds.next();
+    if (round.done) throw new Error("Missing Free Play round");
+    expect(round.value.mods).toContainEqual({
+      kind: "every",
+      interval: expect.anything(),
+      value: randomMod,
+    });
+  });
+
+  it("revives one eliminated player at random when the revive pickup is collected", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+      ["three", 500, 300],
+    ]);
+    const state: GameState = {
+      ...initial,
+      enemies: [],
+      health: new Map([
+        ["one", 1],
+        ["two", 0],
+        ["three", 0],
+      ]),
+      // The collector's boosts must not carry over to the revived player.
+      activePlayers: new Map([
+        [
+          "one",
+          {
+            ...addCharacterMod(initial.activePlayers.get("one")!, { ...haste, hidden: false }),
+            size: 48,
+            growth: 5,
+            acceleration: 3,
+          },
+        ],
+      ]),
+      arenaMods: [{ ...revive, hidden: false, id: "revive", position: { x: 100, y: 100 } }],
+    };
+
+    const result = advanceGame(state, new Map(), 0, () => 0);
+
+    expect(result.events).toEqual([
+      { type: "pickup_collected", collector: "player", id: "one", pickup: "revive" },
+      { type: "player_respawned", id: "two" },
+    ]);
+    expect(result.state.health.get("two")).toBe(1);
+    expect(result.state.activePlayers.has("two")).toBe(true);
+    expect(result.state.activePlayers.get("two")).toMatchObject({
+      size: DEFAULT_CHARACTER_SIZE,
+      velocity: PLAYER_SPEED,
+      acceleration: PLAYER_ACCELERATION,
+      mods: [],
+      respawnVersion: 1,
+    });
+    expect(result.state.activePlayers.get("two")?.growth).toBeUndefined();
+    expect(result.state.health.get("three")).toBe(0);
+  });
+
+  it.each([
+    ["one", "two"],
+    ["two", "two"],
+  ])("cleanse collected while %s is cursed leaves %s cursed", (cursed, expected) => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+    ]);
+    const state: GameState = {
+      ...initial,
+      enemies: [],
+      curse: { cursedPlayerId: cursed, immunity: new Map() },
+      arenaMods: [{ ...cleanse, id: "cleanse", position: { x: 100, y: 100 } }],
+    };
+
+    const result = advanceGame(state, new Map(), 0, () => 0);
+
+    expect(result.state.curse.cursedPlayerId).toBe(expected);
+    expect(result.state.curse.immunity.has("one")).toBe(cursed === "one");
+    expect(result.state.arenaMods).toEqual([]);
+  });
+
+  it("cleanse skips shielded players", () => {
+    const initial = playersAt([
+      ["one", 100, 100],
+      ["two", 400, 300],
+      ["three", 500, 300],
+    ]);
+    const two = initial.activePlayers.get("two")!;
+    const state: GameState = {
+      ...initial,
+      enemies: [],
+      curse: { cursedPlayerId: "one", immunity: new Map() },
+      activePlayers: new Map(initial.activePlayers).set("two", { ...two, shielded: true }),
+      arenaMods: [{ ...cleanse, id: "cleanse", position: { x: 100, y: 100 } }],
+    };
+
+    const result = advanceGame(state, new Map(), 0, () => 0);
+
+    expect(result.state.curse.cursedPlayerId).toBe("three");
+    expect(result.events).toContainEqual({ type: "player_cursed", id: "three" });
+  });
+
+  it.each([cleanse, revive])("lets a monster consume $name without effect", (mod) => {
+    const initial = playersAt([["one", 100, 100]]);
+    const enemy = initial.enemies[0];
+    const state: GameState = {
+      ...initial,
+      arenaMods: [{ ...mod, id: "pickup", position: enemy.position }],
+    };
+
+    const result = advanceGame(state, new Map(), 0, () => 0);
+
+    expect(result.state.arenaMods).toEqual([]);
+    expect(result.state.enemies[0].mods).toEqual([]);
+  });
+
   it.each([undefined, "existing"])(
     "blocks classified pickups with existing snare %s",
     (existingSnare) => {

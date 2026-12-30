@@ -475,7 +475,7 @@ describe("arena background", () => {
 
   it("keeps the arena usable if the background cannot load", async () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    for (let index = 0; index < 11; index++) {
+    for (let index = 0; index < 13; index++) {
       mocks.loadTexture.mockImplementationOnce(async (url) => ({ source: { url } }));
     }
     mocks.loadTexture.mockRejectedValueOnce(new Error("load failed"));
@@ -517,7 +517,7 @@ describe("enemy skins", () => {
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
     expect(mocks.load).toHaveBeenCalledTimes(23);
-    expect(mocks.initSource).toHaveBeenCalledTimes(35);
+    expect(mocks.initSource).toHaveBeenCalledTimes(37);
 
     const enemy = (id: string, name: string) => ({
       id,
@@ -789,7 +789,7 @@ describe("potion pickups", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const arena = await createArenaRenderer();
     arena.prepareRoster([]);
-    expect(mocks.loadTexture).toHaveBeenCalledTimes(12);
+    expect(mocks.loadTexture).toHaveBeenCalledTimes(14);
     const mods = ["haste", "snare", "life", "shield", "other"].map((name) => ({
       id: name,
       name,

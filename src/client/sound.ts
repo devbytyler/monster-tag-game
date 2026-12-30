@@ -32,6 +32,12 @@ const EFFECTS = {
     ["square", 660, 660, 0.06],
     ["square", 990, 990, 0.1],
   ],
+  revive: [
+    ["sine", 523, 523, 0.18],
+    ["sine", 659, 659, 0.22],
+    ["triangle", 784, 784, 0.35],
+    ["sine", 1047, 1047, 0.55],
+  ],
   snare: [["sawtooth", 240, 90, 0.25]],
   escape: [["triangle", 300, 900, 0.18]],
   spawn: [["sawtooth", 70, 150, 0.4]],

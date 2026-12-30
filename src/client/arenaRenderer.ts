@@ -13,6 +13,7 @@ import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import { type EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { mineField, minions, speedDemon, tutorialLevels } from "../shared/levels";
+import { allSeeing, cleanse, revive } from "../shared/mods";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
 import { PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
@@ -534,9 +535,14 @@ export async function createArenaRenderer() {
 
   const pickupPreviews = [
     ...new Set(
-      [mineField, speedDemon, minions, DEFAULT_GAME_CONFIG, ...tutorialLevels].map(
-        ({ mods }) => mods,
-      ),
+      [
+        mineField,
+        speedDemon,
+        minions,
+        DEFAULT_GAME_CONFIG,
+        { mods: [allSeeing, revive, cleanse] },
+        ...tutorialLevels,
+      ].map(({ mods }) => mods),
     ),
   ].flatMap((mods) => {
     const visible = createArenaMods(mods, () => 1 - Number.EPSILON, true);

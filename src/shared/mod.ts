@@ -7,7 +7,7 @@ import {
   type Position,
 } from "./arena";
 import type { CharacterStats } from "./character";
-import { rollChance, type Chance } from "./util";
+import { rollChance } from "./util";
 import { every, type Every } from "./util/every";
 import { choiceOptions, resolveChoice, type Choice } from "./util/sample";
 
@@ -28,10 +28,52 @@ const MOD_STATS = [
   "reverseControls",
   "shielded",
 ] as const;
-const MOD_PROPERTIES = new Set<string>(["name", "time", "hidden", "blockedByShield", ...MOD_STATS]);
+const IMMEDIATE_MOD_STATS = ["revive", "cleanse"] as const;
+const MOD_DEFINITION_STATS = [...MOD_STATS, ...IMMEDIATE_MOD_STATS] as const;
+const MOD_PROPERTIES = new Set<string>([
+  "name",
+  "time",
+  "hidden",
+  "blockedByShield",
+  ...MOD_DEFINITION_STATS,
+]);
 export type ModStat = (typeof MOD_STATS)[number];
+type ModDefinitionStat = (typeof MOD_DEFINITION_STATS)[number];
 export type NumericModStat = (typeof NUMERIC_MOD_STATS)[number];
-type ModEffect =
+export type Mod = {
+  name: string;
+  hidden?: boolean;
+  blockedByShield?: boolean;
+  time: number | null;
+  velocity?: number | null;
+  acceleration?: number | null;
+  magnetism?: number | null;
+  health?: number | null;
+  visible?: boolean;
+  allSeeing?: boolean;
+  reverseControls?: boolean;
+  shielded?: boolean;
+  revive?: boolean;
+  cleanse?: boolean;
+};
+export type ModDefinition = {
+  name: string;
+  hidden?: unknown;
+  blockedByShield?: boolean;
+  time: number | null;
+  velocity?: number | null;
+  acceleration?: number | null;
+  magnetism?: number | null;
+  health?: number | null;
+  visible?: boolean;
+  allSeeing?: boolean;
+  reverseControls?: boolean;
+  shielded?: boolean;
+  revive?: boolean;
+  cleanse?: boolean;
+};
+
+type ActiveModEffect =
   | {
       [S in NumericModStat]:
         | (Record<S, number> &
@@ -45,13 +87,11 @@ type ModEffect =
       reverseControls: true;
       time: number;
     } & Partial<Record<Exclude<ModStat, "reverseControls">, never>>);
-export type Mod = { name: string; hidden?: boolean; blockedByShield?: boolean } & ModEffect;
-export type ModDefinition = {
+export type ActiveMod = {
   name: string;
-  hidden?: boolean | Chance;
+  hidden?: boolean;
   blockedByShield?: boolean;
-} & ModEffect;
-export type ActiveMod = Mod & { time: number; duration: number; stacks: number };
+} & ActiveModEffect & { time: number; duration: number; stacks: number };
 
 export type ArenaMod = Mod & { id: string; position: Position };
 export type PickupCollection = Pick<ArenaMod, "id" | "name" | "position">;
@@ -75,7 +115,12 @@ function validHidden(hidden: unknown): boolean {
   );
 }
 
-function validAmount(stat: ModStat | undefined, amount: unknown, time: number | null): boolean {
+function validAmount(
+  stat: ModDefinitionStat | undefined,
+  amount: unknown,
+  time: number | null,
+): boolean {
+  if (stat === "revive" || stat === "cleanse") return amount === true && time === null;
   if (
     stat === "visible" ||
     stat === "allSeeing" ||
@@ -88,12 +133,14 @@ function validAmount(stat: ModStat | undefined, amount: unknown, time: number | 
 
 function validateMod(
   mod: ModDefinition,
-  definition: { stat: ModStat; locked: boolean } | undefined,
+  definition: { stat: ModDefinitionStat; locked: boolean } | undefined,
   index: number,
-): { stat: ModStat; locked: boolean } {
-  const stats = MOD_STATS.filter((stat) => Object.prototype.hasOwnProperty.call(mod, stat));
+): { stat: ModDefinitionStat; locked: boolean } {
+  const stats = MOD_DEFINITION_STATS.filter((stat) =>
+    Object.prototype.hasOwnProperty.call(mod, stat),
+  );
   const stat = stats[0];
-  const amount = stat === undefined ? undefined : mod[stat];
+  const amount = stat === undefined ? undefined : (mod as unknown as Record<string, unknown>)[stat];
   const invalidDefinition =
     definition !== undefined &&
     (definition.stat !== stat || definition.locked !== (amount === null));
@@ -130,6 +177,16 @@ export function modStat(mod: Mod): ModStat {
 }
 
 /**
+ * Reports whether a mod acts once on pickup instead of changing a stat.
+ *
+ * @example
+ * isImmediateMod({ name: "cleanse", cleanse: true, time: null }); // true
+ */
+export function isImmediateMod(mod: Mod): boolean {
+  return IMMEDIATE_MOD_STATS.some((stat) => mod[stat] === true);
+}
+
+/**
  * Validates and separates immediate and scheduled pickup definitions.
  *
  * @example
@@ -151,7 +208,7 @@ export function prepareModDefinitions(entries: ModDefinitions): {
   const immediate: ModChoice[] = [];
   const scheduled: Every<ModChoice>[] = [];
   const all: ModDefinition[] = [];
-  const definitions = new Map<string, { stat: ModStat; locked: boolean }>();
+  const definitions = new Map<string, { stat: ModDefinitionStat; locked: boolean }>();
   flattened.forEach((entry, index) => {
     const rule =
       "kind" in entry && entry.kind === "every" ? every(entry.interval, entry.value) : null;
@@ -169,7 +226,15 @@ export function prepareModDefinitions(entries: ModDefinitions): {
 function resolveMod(choice: ModChoice, random: () => number): Mod {
   const { hidden, ...mod } = resolveChoice(choice, random);
   if (hidden === undefined) return mod;
-  return { ...mod, hidden: typeof hidden === "object" ? rollChance(hidden, random) : hidden };
+  return {
+    ...mod,
+    hidden:
+      typeof hidden === "object" && hidden !== null
+        ? rollChance(hidden as Parameters<typeof rollChance>[0], random)
+        : typeof hidden === "boolean"
+          ? hidden
+          : undefined,
+  };
 }
 
 export function createArenaMods(
@@ -200,7 +265,7 @@ export function createArenaMods(
       arenaMods[index].position,
     ];
   }
-  return arenaMods;
+  return arenaMods as ArenaMod[];
 }
 
 /**
@@ -237,7 +302,7 @@ export function spawnArenaMod(
       x: edge + random() * (ARENA_WIDTH - edge * 2),
       y: edge + random() * (ARENA_HEIGHT - edge * 2),
     },
-  };
+  } as ArenaMod;
 }
 
 export function touchesMod(position: Position, radius: number, mod: ArenaMod): boolean {

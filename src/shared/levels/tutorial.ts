@@ -29,7 +29,7 @@ export const tutorialLevels: readonly GameConfig[] = [
     mods: [pickups(invisibility)],
   },
   {
-    briefing: "All-seeing reveals hidden pickups.",
+    briefing: "All-seeing reveals hidden pickups and players.",
     duration: 10,
     enemies: [],
     mods: [pickups(allSeeing), pickups(invisibility), repeat(4, () => ({ ...life, hidden: true }))],

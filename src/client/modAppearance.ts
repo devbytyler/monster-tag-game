@@ -7,6 +7,8 @@ import allSeeingUrl from "./assets/all-seeing.webp";
 import magnetUrl from "./assets/magnet.webp";
 import hiddenUrl from "./assets/mystery-box.webp";
 import disorientationUrl from "./assets/disorientation.webp";
+import reviveUrl from "./assets/revive.png";
+import cleanseUrl from "./assets/cleanse.png";
 
 export const modSprites = {
   life: heartUrl,
@@ -18,6 +20,8 @@ export const modSprites = {
   magnet: magnetUrl,
   hidden: hiddenUrl,
   disorientation: disorientationUrl,
+  revive: reviveUrl,
+  cleanse: cleanseUrl,
 };
 
 interface ModAppearance {
@@ -45,6 +49,8 @@ const modAppearances = new Map<string, ModAppearance>([
     "disorientation",
     { color: "#a855f7", textColor: "#1d1030", symbol: "D", sprite: modSprites.disorientation },
   ],
+  ["revive", { color: "#FFD700", textColor: "#172554", symbol: "R", sprite: modSprites.revive }],
+  ["cleanse", { color: "#FFC20E", textColor: "#172554", symbol: "C", sprite: modSprites.cleanse }],
 ]);
 const unknownModAppearance = {
   color: "#a1a1aa",

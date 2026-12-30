@@ -27,6 +27,8 @@ const NumericModSchema = z.strictObject({
   allSeeing: z.never().optional(),
   reverseControls: z.never().optional(),
   shielded: z.never().optional(),
+  revive: z.never().optional(),
+  cleanse: z.never().optional(),
   time: z.number().finite().positive().nullable(),
 });
 const LockModSchema = NumericModSchema.extend({
@@ -92,20 +94,72 @@ const arenaFields = {
       .max(ARENA_HEIGHT - ARENA_PLAY_INSET - MOD_RADIUS),
   }),
 };
-const ArenaModSchema = z.union([
-  numericMods[0].extend(arenaFields),
-  numericMods[1].extend(arenaFields),
-  numericMods[2].extend(arenaFields),
-  numericMods[3].extend(arenaFields),
-  lockMods[0].extend(arenaFields),
-  lockMods[1].extend(arenaFields),
-  lockMods[2].extend(arenaFields),
-  lockMods[3].extend(arenaFields),
-  visibilityMod.extend(arenaFields),
-  allSeeingMod.extend(arenaFields),
-  reverseControlsMod.extend(arenaFields),
-  shieldMod.extend(arenaFields),
-]);
+const ArenaModSchema = z
+  .strictObject({
+    name: ModNameSchema,
+    hidden: z.boolean().optional(),
+    blockedByShield: z.boolean().optional(),
+    time: z.number().finite().nullable(),
+    velocity: z.number().finite().nullable().optional(),
+    acceleration: z.number().finite().nullable().optional(),
+    health: z.number().finite().nullable().optional(),
+    magnetism: z.number().finite().nullable().optional(),
+    visible: z.boolean().optional(),
+    allSeeing: z.boolean().optional(),
+    reverseControls: z.boolean().optional(),
+    shielded: z.boolean().optional(),
+    revive: z.boolean().optional(),
+    cleanse: z.boolean().optional(),
+    ...arenaFields,
+  })
+  // oxlint-disable-next-line complexity -- Arena pickup validation enumerates each effect shape explicitly.
+  .superRefine((mod, ctx) => {
+    const stats = [
+      "velocity",
+      "acceleration",
+      "health",
+      "magnetism",
+      "visible",
+      "allSeeing",
+      "reverseControls",
+      "shielded",
+      "revive",
+      "cleanse",
+    ].filter((stat) => Object.prototype.hasOwnProperty.call(mod, stat));
+    if (stats.length !== 1) {
+      ctx.addIssue({ code: "custom", message: "Arena pickup must have exactly one effect." });
+      return;
+    }
+    const stat = stats[0];
+    const amount = mod[stat as keyof typeof mod];
+    if (stat === "visible" && (amount !== false || mod.time === null)) {
+      ctx.addIssue({ code: "custom", message: "Invalid visible effect." });
+    } else if (stat === "allSeeing" && (amount !== true || mod.time === null)) {
+      ctx.addIssue({ code: "custom", message: "Invalid allSeeing effect." });
+    } else if (stat === "reverseControls" && (amount !== true || mod.time === null)) {
+      ctx.addIssue({ code: "custom", message: "Invalid reverseControls effect." });
+    } else if (stat === "shielded" && (amount !== true || mod.time === null)) {
+      ctx.addIssue({ code: "custom", message: "Invalid shielded effect." });
+    } else if (stat === "revive" && (amount !== true || mod.time !== null)) {
+      ctx.addIssue({ code: "custom", message: "Invalid revive effect." });
+    } else if (stat === "cleanse" && (amount !== true || mod.time !== null)) {
+      ctx.addIssue({ code: "custom", message: "Invalid cleanse effect." });
+    } else if (
+      stat === "velocity" ||
+      stat === "acceleration" ||
+      stat === "health" ||
+      stat === "magnetism"
+    ) {
+      if (amount === null) {
+        if (mod.time === null)
+          ctx.addIssue({ code: "custom", message: "Locked effects need time." });
+      } else if (mod.time === null && typeof amount === "number") {
+        // Permanent numeric mods, such as life, are valid.
+      } else if (mod.time !== null && (!Number.isFinite(mod.time) || mod.time <= 0)) {
+        ctx.addIssue({ code: "custom", message: "Invalid mod duration." });
+      }
+    }
+  });
 
 export const PlayerNameSchema = z
   .string()
