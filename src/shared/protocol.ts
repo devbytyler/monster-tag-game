@@ -182,6 +182,7 @@ const RoomStateSchema = z.object({
   gameMode: GameModeSchema,
   level: z.number().int().positive().optional(),
   levelName: z.string().min(1).optional(),
+  levelBriefing: z.string().min(1).optional(),
   levelDuration: z
     .number()
     .finite()
@@ -247,7 +248,10 @@ const RoomDeltaSchema = z.object({
     )
     .optional(),
 });
-const MatchLiveSchema = z.object({ type: z.literal("match_live") });
+const MatchLiveSchema = z.object({
+  type: z.literal("match_live"),
+  levelStartedAtMs: z.number().finite().nonnegative(),
+});
 
 export const SNAPSHOT_VERSION_PARAM = "snapshot";
 export const COMPACT_SNAPSHOT_VERSION = "2";

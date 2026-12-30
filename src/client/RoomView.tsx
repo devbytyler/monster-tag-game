@@ -42,6 +42,7 @@ import { targetAcquisitions } from "./targetCues";
 import { updateStaminaMeter } from "./staminaMeter";
 import { TitleImage } from "./TitleImage";
 import { levelTitle } from "./levelTitle";
+import { LevelIntro, levelIntro, type Intro } from "./LevelIntro";
 import { clockValue, isAlive, updateLevelClock, type SurvivalTime } from "./levelClock";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
@@ -230,6 +231,7 @@ interface RoomMessageContext {
   setView: Dispatch<SetStateAction<"room" | "game">>;
   setMatchFeed: Dispatch<SetStateAction<MatchFeedEntry[]>>;
   setSurvivalTime: Dispatch<SetStateAction<SurvivalTime | null>>;
+  setIntro: Dispatch<SetStateAction<Intro | null>>;
 }
 
 function requestRoomResync(peer: PartySocket, message: string, context: RoomMessageContext) {
@@ -264,7 +266,13 @@ function nextRoomSnapshot(message: SnapshotMessage, base: RoomState | null): Roo
   if (message.type === "room_tick") return applyRoomTick(base, message);
   if (message.type === "d") return applyRoomDelta(base, message);
   if (base?.started && base.matchElapsedMs === undefined) {
-    return { ...base, matchElapsedMs: 0, matchTick: 0, arenaStartId: undefined };
+    return {
+      ...base,
+      levelStartedAtMs: message.levelStartedAtMs,
+      matchElapsedMs: 0,
+      matchTick: 0,
+      arenaStartId: undefined,
+    };
   }
   return null;
 }
@@ -290,16 +298,18 @@ function updatePlayerMeters(next: RoomState, peer: PartySocket, context: RoomMes
   }
 }
 
-function updateSurvivalTime(
+function updateLevelTiming(
   message: SnapshotMessage,
   next: RoomState,
   previous: RoomState | null,
   playerId: string,
   now: number,
-  setSurvivalTime: Dispatch<SetStateAction<SurvivalTime | null>>,
+  context: RoomMessageContext,
 ) {
   if (message.type !== "room_state" && message.type !== "match_live") return;
-  setSurvivalTime((time) => updateLevelClock(time, next, previous, playerId, now));
+  context.setSurvivalTime((time) => updateLevelClock(time, next, previous, playerId, now));
+  const intro = levelIntro(next, now);
+  if (intro || !next.started) context.setIntro(intro);
 }
 
 function updateGameSnapshot(
@@ -381,7 +391,7 @@ function handleSnapshotMessage(
   context.snapshot.current = next;
   const now = performance.now();
   updatePlayerMeters(next, peer, context);
-  updateSurvivalTime(message, next, previous, peer.id, now, context.setSurvivalTime);
+  updateLevelTiming(message, next, previous, peer.id, now, context);
   updateGameSnapshot(next, previous, now, context);
   updateRoomPresentation(next, previous, peer.id, context);
   if (!sameRoomSummary(previous, next, peer.id)) context.setRoomState(next);
@@ -711,6 +721,7 @@ function GamePanel({
   sendEscapeSnare,
   preparing,
   survivalTime,
+  intro,
   started,
   currentPlayer,
   participating,
@@ -736,6 +747,7 @@ function GamePanel({
   sendEscapeSnare: (id: string) => boolean;
   preparing: boolean;
   survivalTime: SurvivalTime | null;
+  intro: Intro | null;
   started: boolean;
   currentPlayer: RoomPlayer | undefined;
   participating: boolean;
@@ -778,7 +790,9 @@ function GamePanel({
         onArenaDrawn={onArenaDrawn}
         onInputChange={sendInput}
         onEscapeSnare={sendEscapeSnare}
-      />
+      >
+        {intro && <LevelIntro key={intro.endsAt} {...intro} />}
+      </GameCanvas>
       <div className="arena-sidebar flex min-h-0 flex-col gap-4">
         {preparing && <p role="status">Waiting for players to draw the arena...</p>}
         {started &&
@@ -871,6 +885,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
   const [view, setView] = useState<"room" | "game">("room");
   const [matchFeed, setMatchFeed] = useState<MatchFeedEntry[]>([]);
   const [survivalTime, setSurvivalTime] = useState<SurvivalTime | null>(null);
+  const [intro, setIntro] = useState<Intro | null>(null);
   const [renderer, setRenderer] = useState<Awaited<ReturnType<typeof createArenaRenderer>> | null>(
     null,
   );
@@ -934,6 +949,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
       setView("room");
       setMatchFeed([]);
       setSurvivalTime(null);
+      setIntro(null);
       inputAllowed.current = false;
       hasTickBaseline.current = false;
       resyncRequested.current = false;
@@ -952,7 +968,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         time && time.receivedAt !== null
           ? {
               ...time,
-              elapsedMs: time.elapsedMs + now - time.receivedAt,
+              elapsedMs: time.elapsedMs + Math.max(0, now - time.receivedAt),
               receivedAt: null,
             }
           : time,
@@ -978,6 +994,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
         setView,
         setMatchFeed,
         setSurvivalTime,
+        setIntro,
       });
     },
   });
@@ -1104,6 +1121,7 @@ export function RoomView({ roomCode, onLeave }: RoomViewProps) {
           sendEscapeSnare={sendEscapeSnare}
           preparing={preparing}
           survivalTime={survivalTime}
+          intro={intro}
           started={started}
           currentPlayer={currentPlayer}
           participating={participating}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   clampPlayerPosition,
   advancePlayer,
@@ -35,6 +35,7 @@ interface GameCanvasProps {
   onArenaDrawn: (startId: number) => void;
   onInputChange: (input: MovementInput) => void;
   onEscapeSnare: (id: string) => boolean;
+  children?: ReactNode;
 }
 
 const movementKeys = new Set([
@@ -140,6 +141,9 @@ function predictLocalPlayer(
   smoothing: boolean,
 ) {
   if (!smoothing || !state.localPosition || !state.localPlayer) return;
+  // Nobody moves during the pause before a level.
+  const { matchElapsedMs = 0, levelStartedAtMs = 0 } = state.lastSnapshot ?? {};
+  if (matchElapsedMs < levelStartedAtMs) return;
   state.predicted ??= { ...state.localPlayer, position: state.localPosition };
   const wallInset = state.lastSnapshot?.wallInset;
   state.predicted = advancePlayer(
@@ -302,6 +306,7 @@ export function GameCanvas({
   onArenaDrawn,
   onInputChange,
   onEscapeSnare,
+  children,
 }: GameCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const snareRef = useRef<HTMLDivElement>(null);
@@ -499,6 +504,7 @@ export function GameCanvas({
           Preparing arena...
         </p>
       ) : null}
+      {children}
     </div>
   );
 }

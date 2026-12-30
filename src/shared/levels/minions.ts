@@ -8,6 +8,7 @@ import { SIZE, SPEED } from "../levelStats";
  */
 export const minions: GameConfig = {
   name: "Minions",
+  briefing: "A giant skeleton that keeps summoning minions.",
   enemies: [
     {
       name: "skeleton-1",

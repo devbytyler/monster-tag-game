@@ -16,6 +16,7 @@ export function zombies(): Iterable<GameConfig> {
     *[Symbol.iterator]() {
       for (let round = 1; ; round++) {
         yield {
+          briefing: round === 1 ? "One slow zombie." : `${round ** 2} slow zombies.`,
           duration: 20,
           enemies: repeat(round ** 2, (index) => ({
             name: `zombie-${(index % 3) + 1}`,

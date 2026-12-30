@@ -63,6 +63,18 @@ describe("title image", () => {
       arenaMods: [],
     };
 
+    it("holds the countdown until the pause before a level ends", () => {
+      const time = updateLevelClock(
+        null,
+        { ...state, levelStartedAtMs: 3000, matchElapsedMs: 1000 },
+        null,
+        "player",
+        500,
+      );
+      expect(time && clockValue(time, 2500)).toBe(state.levelDuration! * 1000);
+      expect(time && clockValue(time, 3500)).toBe(state.levelDuration! * 1000 - 1000);
+    });
+
     it("counts down for spectators, clamps at zero, and freezes when the match ends", () => {
       const time = updateLevelClock(null, state, null, "spectator", 100);
       expect(time).not.toBeNull();

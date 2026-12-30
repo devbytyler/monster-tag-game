@@ -9,16 +9,47 @@ const allSeeing = { name: "all-seeing", allSeeing: true, time: 10 } satisfies Mo
 const pickups = (mod: ModDefinition) => repeat(6, () => ({ ...mod, hidden: false }));
 
 export const tutorialLevels: readonly GameConfig[] = [
-  { duration: 10, enemies: [], mods: [pickups(haste)] },
-  { duration: 10, enemies: [enemy], mods: [pickups(shield)] },
-  { duration: 10, enemies: [enemy], mods: [pickups(life)] },
-  { duration: 10, enemies: [], mods: [pickups(invisibility)] },
+  { briefing: "Haste makes you faster.", duration: 10, enemies: [], mods: [pickups(haste)] },
   {
+    briefing: "A zombie! Shields protect you.",
+    duration: 10,
+    enemies: [enemy],
+    mods: [pickups(shield)],
+  },
+  {
+    briefing: "A zombie! Life grants extra health.",
+    duration: 10,
+    enemies: [enemy],
+    mods: [pickups(life)],
+  },
+  {
+    briefing: "Try invisibility.",
+    duration: 10,
+    enemies: [],
+    mods: [pickups(invisibility)],
+  },
+  {
+    briefing: "All-seeing reveals hidden pickups.",
     duration: 10,
     enemies: [],
     mods: [pickups(allSeeing), pickups(invisibility), repeat(4, () => ({ ...life, hidden: true }))],
   },
-  { duration: 10, enemies: [], mods: [pickups(magnetism), pickups(life)] },
-  { duration: 10, enemies: [], mods: [pickups(snare)] },
-  { duration: 10, enemies: [], mods: [pickups(disorientation)] },
+  {
+    briefing: "Magnetism pulls pickups to you.",
+    duration: 10,
+    enemies: [],
+    mods: [pickups(magnetism), pickups(life)],
+  },
+  {
+    briefing: "Snares trap you. Tap Space to escape.",
+    duration: 10,
+    enemies: [],
+    mods: [pickups(snare)],
+  },
+  {
+    briefing: "Disorientation scrambles your controls.",
+    duration: 10,
+    enemies: [],
+    mods: [pickups(disorientation)],
+  },
 ];

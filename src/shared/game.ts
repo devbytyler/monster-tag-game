@@ -46,6 +46,7 @@ import { shield, haste, invisibility, magnetism, life, snare, disorientation } f
 
 export interface GameState {
   levelName?: string;
+  levelBriefing?: string;
   duration?: number;
   squeeze?: GameConfig["squeeze"];
   // How far each wall has closed in from its starting position.
@@ -115,6 +116,8 @@ type ModSchedule = {
 export interface GameConfig {
   // Shown in the arena title; unnamed levels are numbered instead.
   name?: string;
+  // Read during the pause before the level, so keep it to one short line.
+  briefing?: string;
   duration?: number;
   enemies: Iterable<EnemyChoice | Every<EnemyChoice>>;
   mods: ModDefinitions;
@@ -318,6 +321,7 @@ export function createGame(
   }
   return {
     levelName: config.name,
+    levelBriefing: config.briefing,
     duration: config.duration,
     squeeze: config.squeeze,
     activePlayers,
@@ -379,6 +383,7 @@ export function restoreGame(
   }));
   return {
     levelName: config.name,
+    levelBriefing: config.briefing,
     duration: config.duration,
     squeeze: config.squeeze,
     activePlayers,

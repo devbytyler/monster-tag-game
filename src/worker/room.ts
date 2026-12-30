@@ -3,6 +3,7 @@ import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generato
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
 import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import type { EnemyImpact } from "../shared/enemy";
+import { LEVEL_INTERMISSION_MS } from "../shared/levelIntro";
 import type { PickupCollection } from "../shared/mod";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
 import {
@@ -149,6 +150,11 @@ export class GameRoom extends Server<Env> {
         if (this.tickTimer !== null) scheduleTick();
         return;
       }
+      if (this.inIntermission()) {
+        this.matchTick++;
+        scheduleTick();
+        return;
+      }
       // Discard long stalls rather than running an unbounded catch-up burst.
       if (Date.now() - loopStartedAt > ((this.matchTick + 2) * 1000) / TICK_RATE) {
         loopStartedAt = Date.now() - ((this.matchTick + 1) * 1000) / TICK_RATE;
@@ -187,6 +193,10 @@ export class GameRoom extends Server<Env> {
       if (this.tickTimer !== null) scheduleTick();
     };
     scheduleTick();
+  }
+
+  private inIntermission() {
+    return this.levelStartedAt !== null && Date.now() < this.levelStartedAt;
   }
 
   private roundOutcome() {
@@ -258,7 +268,7 @@ export class GameRoom extends Server<Env> {
 
     this.broadcastRoomState(this.getPlayers(excludeId), impacts, excludeId, collections);
     this.levelIndex++;
-    this.levelStartedAt = Date.now();
+    this.levelStartedAt = Date.now() + LEVEL_INTERMISSION_MS;
     this.game = createGame(
       continuing.map((connection) => ({
         id: connection.id,
@@ -355,7 +365,7 @@ export class GameRoom extends Server<Env> {
     if (!this.game) throw new Error("Cannot start an unprepared match.");
     this.clearArenaWait();
     this.matchStartedAt = Date.now();
-    this.levelStartedAt = this.matchStartedAt;
+    this.levelStartedAt = this.matchStartedAt + LEVEL_INTERMISSION_MS;
     const sparse: Connection<PlayerState>[] = [];
     const legacy: Connection<PlayerState>[] = [];
     for (const player of this.getConnections<PlayerState>()) {
@@ -377,7 +387,10 @@ export class GameRoom extends Server<Env> {
       this.compactFrames = 0;
       this.sendToConnections(
         sparse,
-        JSON.stringify({ type: "match_live" } satisfies ServerMessage),
+        JSON.stringify({
+          type: "match_live",
+          levelStartedAtMs: LEVEL_INTERMISSION_MS,
+        } satisfies ServerMessage),
       );
       if (legacy.length) this.sendToConnections(legacy, JSON.stringify(this.deltaBase));
     } else {
@@ -537,6 +550,7 @@ export class GameRoom extends Server<Env> {
       started: this.game !== null,
       level: this.game ? this.levelIndex + 1 : undefined,
       levelName: this.game?.levelName,
+      levelBriefing: this.game?.levelBriefing,
       levelDuration: this.game?.duration,
       levelStartedAtMs:
         this.levelStartedAt !== null && this.matchStartedAt !== null

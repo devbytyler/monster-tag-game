@@ -6,6 +6,7 @@ import { every, ish } from "../util";
 /** Squeeze: Evade one enemy while the walls close in. */
 export const squeeze: GameConfig = {
   name: "Squeeze",
+  briefing: "A big ogre, and the walls are closing in.",
   enemies: [{ name: "ogre", size: SIZE.large, velocity: SPEED.slow, acceleration: 0 }],
   mods: [every(ish(5), haste)],
   // the walls stop after 75 seconds, leaving a narrow corridor

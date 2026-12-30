@@ -9,6 +9,7 @@ import { disorientation, snare } from "../mods";
  */
 export const mineField: GameConfig = {
   name: "Mine Field",
+  briefing: "A shielded ogre. Watch out for traps.",
   enemies: [
     {
       name: "ogre",

@@ -10,6 +10,7 @@ import { SIZE, SPEED } from "../levelStats";
  */
 export const speedDemon: GameConfig = {
   name: "Speed Demon",
+  briefing: "A golem that keeps getting faster. Grab haste!",
   duration: 30,
   enemies: [
     {

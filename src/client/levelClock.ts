@@ -28,7 +28,8 @@ export function updateLevelClock(
   if (live && next.levelDuration !== undefined && next.matchElapsedMs !== undefined) {
     return {
       elapsedMs: Math.max(0, next.matchElapsedMs - (next.levelStartedAtMs ?? 0)),
-      receivedAt: now,
+      // Hold the countdown until the pre-level pause ends.
+      receivedAt: now + Math.max(0, (next.levelStartedAtMs ?? 0) - next.matchElapsedMs),
       duration: next.levelDuration,
     };
   }

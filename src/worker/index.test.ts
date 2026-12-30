@@ -1,6 +1,14 @@
 import type { Connection } from "partyserver";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Most tests exercise live play, so they skip the pause before each level.
+const intermission = vi.hoisted(() => ({ ms: 0 }));
+vi.mock("../shared/levelIntro", () => ({
+  get LEVEL_INTERMISSION_MS() {
+    return intermission.ms;
+  },
+}));
+
 vi.mock("partyserver", () => ({
   Server: class {
     getConnections() {
@@ -164,6 +172,7 @@ function arrangeHastePickup(collector: "player" | "enemy") {
 
 describe("worker", () => {
   afterEach(() => {
+    intermission.ms = 0;
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -175,6 +184,41 @@ describe("worker", () => {
   });
 
   describe("room players", () => {
+    it("holds play and the level clock for a pause before every level", () => {
+      vi.useFakeTimers();
+      intermission.ms = 3000;
+      const { createGame } = gameSimulation;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, random) =>
+        createGame(players, random, { duration: 1, enemies: [], mods: [] }),
+      );
+      const advance = vi.spyOn(gameSimulation, "advanceGame");
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player);
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      const resync = () => {
+        room.onMessage(player, JSON.stringify({ type: "resync" }));
+        return lastMessage(player);
+      };
+      expect(resync()).toMatchObject({ level: 1, levelStartedAtMs: 3000 });
+
+      vi.advanceTimersByTime(2950);
+      expect(advance).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(100);
+      expect(advance).toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1000);
+      expect(resync()).toMatchObject({ level: 2 });
+      advance.mockClear();
+      vi.advanceTimersByTime(2900);
+      expect(advance).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(200);
+      expect(advance).toHaveBeenCalled();
+      room.onClose(player);
+    });
+
     it("starts, restores, and completes the selected tutorial", () => {
       vi.useFakeTimers();
       vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
