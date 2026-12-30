@@ -7,6 +7,7 @@ import { SIZE, SPEED } from "../levelStats";
  * Minions: One large, slow enemy that spawns many small, fast enemies
  */
 export const minions: GameConfig = {
+  name: "Minions",
   enemies: [
     {
       name: "skeleton-1",

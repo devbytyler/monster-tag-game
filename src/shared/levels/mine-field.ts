@@ -8,6 +8,7 @@ import { disorientation, snare } from "../mods";
  * Mine Field: Many snares scattered around the arena
  */
 export const mineField: GameConfig = {
+  name: "Mine Field",
   enemies: [
     {
       name: "ogre",

@@ -45,6 +45,7 @@ import { choiceOptions, resolveChoice, sample, type Choice } from "./util/sample
 import { shield, haste, invisibility, magnetism, life, snare, disorientation } from "./mods";
 
 export interface GameState {
+  levelName?: string;
   duration?: number;
   squeeze?: GameConfig["squeeze"];
   // How far each wall has closed in from its starting position.
@@ -112,6 +113,8 @@ type ModSchedule = {
 };
 
 export interface GameConfig {
+  // Shown in the arena title; unnamed levels are numbered instead.
+  name?: string;
   duration?: number;
   enemies: Iterable<EnemyChoice | Every<EnemyChoice>>;
   mods: ModDefinitions;
@@ -314,6 +317,7 @@ export function createGame(
     });
   }
   return {
+    levelName: config.name,
     duration: config.duration,
     squeeze: config.squeeze,
     activePlayers,
@@ -374,6 +378,7 @@ export function restoreGame(
     radius: characterBounds(size, PLAYER_RADIUS, 9).radius,
   }));
   return {
+    levelName: config.name,
     duration: config.duration,
     squeeze: config.squeeze,
     activePlayers,

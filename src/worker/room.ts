@@ -536,6 +536,7 @@ export class GameRoom extends Server<Env> {
       gameMode: this.gameMode,
       started: this.game !== null,
       level: this.game ? this.levelIndex + 1 : undefined,
+      levelName: this.game?.levelName,
       levelDuration: this.game?.duration,
       levelStartedAtMs:
         this.levelStartedAt !== null && this.matchStartedAt !== null

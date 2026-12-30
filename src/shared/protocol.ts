@@ -181,6 +181,7 @@ const RoomStateSchema = z.object({
   started: z.boolean(),
   gameMode: GameModeSchema,
   level: z.number().int().positive().optional(),
+  levelName: z.string().min(1).optional(),
   levelDuration: z
     .number()
     .finite()

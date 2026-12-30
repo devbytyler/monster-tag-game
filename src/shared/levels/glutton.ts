@@ -5,6 +5,7 @@ import { every, ish } from "../util";
 
 /** Glutton: Evade one steadily growing enemy for as long as possible. */
 export const glutton: GameConfig = {
+  name: "Glutton",
   enemies: [
     {
       name: "ogre",

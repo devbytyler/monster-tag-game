@@ -9,6 +9,7 @@ import { SIZE, SPEED } from "../levelStats";
  * Lots of speed powerups to keep up with them.
  */
 export const speedDemon: GameConfig = {
+  name: "Speed Demon",
   duration: 30,
   enemies: [
     {

@@ -51,11 +51,16 @@
   gap: 1rem;
 }
 
+.arena-header {
+  grid-column: 1 / -1;
+  margin-bottom: -0.5rem;
+}
+
 @media (min-width: 64rem) {
   .arena-frame {
     --arena-sidebar-width: clamp(14rem, 16vw, 20rem);
-    /* Leave room for the margins and canvas border. */
-    --arena-play-height: max(12rem, 100dvh - 5.25rem - 1px);
+    /* Leave room for the title, margins and canvas border. */
+    --arena-play-height: max(12rem, 100dvh - 7.5rem - 1px);
     max-width: min(
       104rem,
       calc(var(--arena-play-height) * var(--arena-ratio) + var(--arena-sidebar-width) + 1rem)
@@ -64,6 +69,11 @@
 
   .arena-layout {
     grid-template-columns: minmax(0, 1fr) var(--arena-sidebar-width);
+  }
+
+  .arena-header {
+    /* End at the arena's right edge, not the sidebar's. */
+    margin-right: calc(var(--arena-sidebar-width) + 1rem);
   }
 
   .arena-sidebar {

@@ -41,6 +41,7 @@ import { createSnapshotBuffer } from "./snapshotBuffer";
 import { targetAcquisitions } from "./targetCues";
 import { updateStaminaMeter } from "./staminaMeter";
 import { TitleImage } from "./TitleImage";
+import { levelTitle } from "./levelTitle";
 import { clockValue, isAlive, updateLevelClock, type SurvivalTime } from "./levelClock";
 
 type ConnectionStatus = "connecting" | "connected" | "disconnected";
@@ -193,8 +194,8 @@ function SurvivalClock({ elapsedMs, receivedAt, duration }: SurvivalTime) {
   return (
     <p
       role="timer"
-      aria-label={duration === undefined ? "Time survived" : "Time remaining"}
-      className="rounded-lg border border-amber-500/25 bg-zinc-950/70 px-3 py-2 text-center font-mono text-3xl font-bold tracking-tight text-amber-300 tabular-nums"
+      aria-label="Time remaining"
+      className="ml-auto rounded-md border border-amber-500/25 bg-zinc-950/70 px-2 font-mono text-xl leading-[1.625rem] font-bold tracking-tight text-amber-300 tabular-nums"
     >
       <span ref={timeRef}>
         {formatSurvivalTime(clockValue({ elapsedMs, receivedAt, duration }))}
@@ -744,9 +745,17 @@ function GamePanel({
   exhaustionRef: MutableRefObject<HTMLSpanElement | null>;
   staminaRef: MutableRefObject<HTMLProgressElement | null>;
 }) {
-  const level = snapshot.current?.level;
+  const current = snapshot.current;
   return (
     <div className="arena-layout">
+      <div className="arena-header flex min-h-7 items-center gap-3">
+        {started && current?.level !== undefined && (
+          <h2 className="text-lg leading-7 font-bold text-zinc-100">{levelTitle(current)}</h2>
+        )}
+        {survivalTime?.duration !== undefined && (
+          <SurvivalClock key={survivalTime.receivedAt} {...survivalTime} />
+        )}
+      </div>
       <GameCanvas
         renderer={renderer}
         renderFailed={renderFailed}
@@ -763,9 +772,7 @@ function GamePanel({
         onEscapeSnare={sendEscapeSnare}
       />
       <div className="arena-sidebar flex min-h-0 flex-col gap-4">
-        {started && level !== undefined && <p>Level {level}</p>}
         {preparing && <p role="status">Waiting for players to draw the arena...</p>}
-        {survivalTime && <SurvivalClock key={survivalTime.receivedAt} {...survivalTime} />}
         {started &&
           currentPlayer &&
           (currentPlayer.health > 0 ? (

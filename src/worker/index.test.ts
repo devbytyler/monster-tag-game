@@ -326,6 +326,7 @@ describe("worker", () => {
       expect(lastMessage(players[0])).toMatchObject({
         gameMode: "party",
         level: 1,
+        levelName: "Mine Field",
         enemies: [{ name: "ogre" }],
       });
       expect(lastMessage(players[0])).not.toHaveProperty("levelDuration");
