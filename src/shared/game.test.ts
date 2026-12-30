@@ -18,7 +18,7 @@ import { every } from "./util/every";
 import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
 import { repeat } from "./util/repeat";
 import { resolveSample, sample } from "./util/sample";
-import { mineField, minions, speedDemon } from "./levels";
+import { glutton, mineField, minions, speedDemon } from "./levels";
 import { disorientation, haste, life, shield, snare } from "./mods";
 import { party, tutorial } from "./games";
 
@@ -284,11 +284,12 @@ describe("game simulation", () => {
   it("cycles independently through party levels with their configured durations", () => {
     const first = party()[Symbol.iterator]();
     const second = party()[Symbol.iterator]();
-    const rounds = Array.from({ length: 5 }, () => first.next().value);
+    const rounds = Array.from({ length: 6 }, () => first.next().value);
     expect(rounds.map((level) => level?.duration)).toEqual([
       undefined,
       30,
       undefined,
+      30,
       undefined,
       undefined,
     ]);
@@ -296,11 +297,71 @@ describe("game simulation", () => {
       expect.anything(),
       speedDemon.mods,
       minions.mods,
+      glutton.mods,
       DEFAULT_GAME_CONFIG.mods,
       rounds[0]?.mods,
     ]);
-    expect(rounds[0]?.enemies).toBe(rounds[4]?.enemies);
+    expect(rounds[0]?.enemies).toBe(rounds[5]?.enemies);
     expect(second.next().value?.enemies).toBe(rounds[0]?.enemies);
+  });
+
+  it("grows the Glutton over time and validates character growth rates", () => {
+    const player = { id: "one", health: 1, velocity: 0 };
+    const game = createGame([player], () => 0.5, glutton);
+    expect(game.enemies).toHaveLength(1);
+    expect(game.enemies[0]).toMatchObject({ name: "ogre", size: 24, growth: 5 });
+    expect(game.duration).toBe(30);
+    expect(game.enemySchedules).toHaveLength(0);
+    const isolated = {
+      ...game,
+      enemies: [{ ...game.enemies[0], velocity: 0 }],
+      activePlayers: new Map(
+        [...game.activePlayers].map(([id, value]) => [
+          id,
+          { ...value, position: { x: 600, y: 200 } },
+        ]),
+      ),
+    };
+    const first = advanceGame(isolated, new Map(), 2, random);
+    expect(first.changed).toBe(true);
+    expect(first.state.enemies[0].size).toBe(34);
+    expect(advanceGame(first.state, new Map(), 2, random).state.enemies[0].size).toBe(44);
+    const withGrowth = createGame([{ ...player, growth: 3 }], random, { enemies: [], mods: [] });
+    expect(advanceGame(withGrowth, new Map(), 2, random).state.activePlayers.get("one")?.size).toBe(
+      30,
+    );
+    const restored = restoreGame(
+      [{ ...player, growth: 3, position: { x: 100, y: 100 }, isCursed: true }],
+      false,
+      random,
+      { enemies: [], mods: [] },
+    );
+    expect(advanceGame(restored, new Map(), 2, random).state.activePlayers.get("one")?.size).toBe(
+      30,
+    );
+    const scheduled = createGame([player], random, {
+      enemies: [every(1, { velocity: 0, growth: 5 })],
+      mods: [],
+    });
+    const spawned = advanceGame(scheduled, new Map(), 1, random).state;
+    expect(spawned.enemies[0].growth).toBe(5);
+    expect(advanceGame(spawned, new Map(), 1, random).state.enemies[0].size).toBe(29);
+    for (const growth of [-1, NaN, Infinity]) {
+      expect(() => createGame([{ ...player, growth }], random, glutton)).toThrow(
+        "Invalid player growth",
+      );
+      expect(() =>
+        restoreGame(
+          [{ ...player, growth, position: { x: 100, y: 100 }, isCursed: true }],
+          false,
+          random,
+          glutton,
+        ),
+      ).toThrow("Invalid player growth");
+      expect(() =>
+        createGame([player], random, { enemies: [every(1, { velocity: 0, growth })], mods: [] }),
+      ).toThrow("Invalid enemy configuration");
+    }
   });
 
   it("ends timed levels at their deadline or when everyone is out", () => {

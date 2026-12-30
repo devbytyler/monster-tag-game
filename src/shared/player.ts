@@ -191,9 +191,6 @@ function advancePlayerMotion<T extends Player>(
   const { character, distance } = advanceCharacterMotion(player, dt, maxDistance, multiplier);
   return {
     ...character,
-    position:
-      magnitude === 0
-        ? player.position
-        : moveAlong(player.position, x, y, Math.max(0, distance), player.size),
+    position: moveAlong(player.position, x, y, Math.max(0, distance), character.size),
   };
 }

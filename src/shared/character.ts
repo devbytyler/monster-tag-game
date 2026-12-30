@@ -3,6 +3,7 @@ import { modStat, type ActiveMod, type Mod, type NumericModStat } from "./mod";
 
 export interface CharacterStats {
   size: number;
+  growth?: number;
   velocity: number;
   acceleration: number;
   magnetism: number;
@@ -236,6 +237,12 @@ export function advanceCharacterMotion<T extends Character>(
     distance = Math.min(maxDistance, distance + traveled);
     updated = advanceCharacterMods(updated, duration);
     remaining -= duration;
+  }
+  if (updated.growth) {
+    updated = {
+      ...updated,
+      size: Math.min(MAX_CHARACTER_SIZE, updated.size + updated.growth * dt),
+    };
   }
   return { character: updated, distance };
 }

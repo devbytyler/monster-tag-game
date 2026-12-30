@@ -9,6 +9,7 @@
  */
 
 export * from "./minions";
+export * from "./glutton";
 export * from "./speed-demon";
 export * from "./mine-field";
 export * from "./tutorial";

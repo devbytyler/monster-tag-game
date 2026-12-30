@@ -830,6 +830,12 @@ function GamePanel({
               You are spectating.
             </p>
           ))}
+        {started && (
+          <p className="text-xs text-zinc-400">
+            Red outlines mark enemy hit areas; white marks yours. A hit requires 5 arena pixels of
+            overlap.
+          </p>
+        )}
         {messageBoard}
         <button
           type="button"

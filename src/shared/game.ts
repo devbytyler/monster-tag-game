@@ -79,6 +79,7 @@ type GamePlayer = {
   velocity: number;
   acceleration?: number;
   size?: number;
+  growth?: number;
 };
 
 type EnemyDefinition = {
@@ -86,6 +87,7 @@ type EnemyDefinition = {
   velocity: number | Ish;
   acceleration?: number | Ish;
   size?: number | Ish;
+  growth?: number;
   shielded?: boolean;
 };
 type EnemyChoice = Choice<EnemyDefinition>;
@@ -144,6 +146,7 @@ function validateEnemy({
   velocity: velocityConfig,
   acceleration: accelerationConfig = 10,
   size: sizeConfig = DEFAULT_CHARACTER_SIZE,
+  growth = 0,
   shielded,
 }: EnemyDefinition) {
   const minVelocity =
@@ -167,6 +170,8 @@ function validateEnemy({
     !Number.isFinite(sizeRange.value) ||
     sizeRange.value - sizeRange.spread <= 0 ||
     sizeRange.value + sizeRange.spread > MAX_CHARACTER_SIZE ||
+    !Number.isFinite(growth) ||
+    growth < 0 ||
     (shielded !== undefined && typeof shielded !== "boolean")
   ) {
     throw new Error("Invalid enemy configuration.");
@@ -188,6 +193,7 @@ function spawnEnemy(
     name = "enemy",
     velocity: velocityConfig,
     acceleration: accelerationConfig = 10,
+    growth,
     shielded,
   } = definition;
   const velocity = sampleIsh(velocityConfig, random);
@@ -202,6 +208,7 @@ function spawnEnemy(
     visible: true,
     position,
     mods: [],
+    ...(growth === undefined ? {} : { growth }),
     ...(shielded === undefined ? {} : { shielded }),
   };
 }
@@ -274,6 +281,8 @@ export function createGame(
     const size = player.size ?? DEFAULT_CHARACTER_SIZE;
     if (!Number.isFinite(size) || size <= 0 || size > MAX_CHARACTER_SIZE)
       throw new Error(`Invalid player size for ${player.id}.`);
+    if (player.growth !== undefined && (!Number.isFinite(player.growth) || player.growth < 0))
+      throw new Error(`Invalid player growth for ${player.id}.`);
     const bounds = characterBounds(size, PLAYER_RADIUS, 9);
     health.set(player.id, player.health);
     const position = safeSpawn(bounds.radius, occupied, random, bounds);
@@ -281,6 +290,7 @@ export function createGame(
     activePlayers.set(player.id, {
       position,
       size,
+      ...(player.growth === undefined ? {} : { growth: player.growth }),
       velocity: player.velocity,
       acceleration: player.acceleration ?? PLAYER_ACCELERATION,
       magnetism: 0,
@@ -325,11 +335,14 @@ export function restoreGame(
     const size = player.size ?? DEFAULT_CHARACTER_SIZE;
     if (!Number.isFinite(size) || size <= 0 || size > MAX_CHARACTER_SIZE)
       throw new Error(`Invalid player size for ${player.id}.`);
+    if (player.growth !== undefined && (!Number.isFinite(player.growth) || player.growth < 0))
+      throw new Error(`Invalid player growth for ${player.id}.`);
     health.set(player.id, player.health);
     if (player.health > 0 && player.position) {
       activePlayers.set(player.id, {
         position: clampPlayerPosition(player.position, size),
         size,
+        ...(player.growth === undefined ? {} : { growth: player.growth }),
         velocity: player.velocity,
         acceleration: player.acceleration ?? PLAYER_ACCELERATION,
         magnetism: 0,
@@ -471,7 +484,11 @@ function advancePlayers(context: AdvanceContext) {
     if (next.x !== player.position.x || next.y !== player.position.y) {
       context.changed = true;
     }
-    if (character.mods.length !== player.mods.length || character.velocity !== player.velocity)
+    if (
+      character.mods.length !== player.mods.length ||
+      character.velocity !== player.velocity ||
+      character.size !== player.size
+    )
       context.changed = true;
     if (character.stamina !== player.stamina || character.exhaustion !== player.exhaustion)
       context.changed = true;
@@ -499,6 +516,7 @@ function advanceEnemyMovement(context: AdvanceContext) {
         enemy.position.x !== state.enemies[index].position.x ||
         enemy.position.y !== state.enemies[index].position.y ||
         enemy.velocity !== state.enemies[index].velocity ||
+        enemy.size !== state.enemies[index].size ||
         enemy.mods.length !== state.enemies[index].mods.length,
     )
   )

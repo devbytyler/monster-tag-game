@@ -148,6 +148,7 @@ const EnemySchema = z.object({
   id: z.string().min(1),
   name: z.string().trim().min(1),
   size: z.number().finite().positive().max(MAX_CHARACTER_SIZE),
+  growth: z.number().finite().nonnegative().optional(),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
   magnetism: z.number().finite(),
@@ -160,6 +161,7 @@ const PlayerTickSchema = z.object({
   id: z.string().min(1),
   isCursed: z.boolean(),
   size: z.number().finite().positive().max(MAX_CHARACTER_SIZE),
+  growth: z.number().finite().nonnegative().optional(),
   health: z.number().finite().nonnegative(),
   velocity: z.number().finite(),
   acceleration: z.number().finite().min(0),
@@ -225,6 +227,8 @@ const RoomDeltaSchema = z.object({
   e: z
     .array(z.tuple([rosterIndex, EnemyPositionSchema.shape.x, EnemyPositionSchema.shape.y]))
     .optional(),
+  ps: z.array(z.tuple([rosterIndex, PlayerTickSchema.shape.size])).optional(),
+  es: z.array(z.tuple([rosterIndex, EnemySchema.shape.size])).optional(),
   m: pickupMovesSchema.optional(),
   r: z.array(z.tuple([rosterIndex, z.string().min(1).nullable()])).optional(),
   s: z
@@ -406,7 +410,7 @@ function entityMoves(
     const old = previous[index];
     if (
       entity.id !== old.id ||
-      entity.size !== old.size ||
+      entity.growth !== old.growth ||
       entity.visible !== old.visible ||
       innateShieldChanged(old, entity) ||
       entity.magnetism !== old.magnetism ||
@@ -425,6 +429,16 @@ function entityMoves(
     }
   }
   return moves;
+}
+
+function sizeUpdates(previous: RoomState, current: RoomState) {
+  const ps: [number, number][] = [];
+  const es: [number, number][] = [];
+  for (const [index, player] of current.players.entries())
+    if (player.size !== previous.players[index].size) ps.push([index, player.size]);
+  for (const [index, enemy] of current.enemies.entries())
+    if (enemy.size !== previous.enemies[index].size) es.push([index, enemy.size]);
+  return { ...(ps.length && { ps }), ...(es.length && { es }) };
 }
 
 export function createRoomDelta(previous: RoomState, current: RoomState): RoomDelta | null {
@@ -458,6 +472,7 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
     n,
     ...(p.length && { p }),
     ...(e.length && { e }),
+    ...sizeUpdates(previous, current),
     ...(m.length && { m }),
     ...(s.length && { s }),
     ...(r.length && { r }),
@@ -537,6 +552,19 @@ function applySnares(players: RoomState["players"], updates: RoomDelta["r"]) {
   return next;
 }
 
+function applySizes<T extends MovingEntity>(entities: T[], sizes: RoomDelta["ps"]) {
+  let next = entities;
+  let previousIndex = -1;
+  for (const [index, size] of sizes ?? []) {
+    const entity = entities[index];
+    if (!entity || index <= previousIndex) return null;
+    if (next === entities) next = entities.slice();
+    next[index] = { ...entity, size };
+    previousIndex = index;
+  }
+  return next;
+}
+
 export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomState | null {
   if (
     !base?.started ||
@@ -548,9 +576,12 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
     return null;
   const dt = (delta.n - base.matchTick) * TICK_SECONDS;
   let players = applyMoves(base.players, delta.p, dt);
-  const enemies = applyMoves(base.enemies, delta.e, dt);
+  let enemies = applyMoves(base.enemies, delta.e, dt);
   const arenaMods = applyPickupMoves(base.arenaMods, delta.m);
   if (!players || !enemies || !arenaMods) return null;
+  players = applySizes(players, delta.ps);
+  enemies = applySizes(enemies, delta.es);
+  if (!players || !enemies) return null;
   players = applySnares(players, delta.r);
   if (!players) return null;
   let previousIndex = -1;

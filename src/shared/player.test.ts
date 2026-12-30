@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
-import { addCharacterMod, clearCharacterMods } from "./character";
+import { addCharacterMod, clearCharacterMods, MAX_CHARACTER_SIZE } from "./character";
 import { SPEED } from "./levelStats";
 import {
   PLAYER_RADIUS,
@@ -31,6 +31,30 @@ describe("player", () => {
   });
 
   describe("player movement", () => {
+    it("grows while ensnared or still and respects size-dependent wall bounds", () => {
+      const player: Player = {
+        size: 24,
+        growth: 12,
+        visible: true,
+        position: { x: 17, y: 28.5 },
+        velocity: 100,
+        acceleration: 0,
+        magnetism: 0,
+        mods: [],
+        respawnVersion: 0,
+        stamina: 100,
+        exhaustion: 0,
+        ensnared: "snare",
+      };
+      const grown = advancePlayer(player, { x: 1, y: 0 }, 2);
+      expect(grown.size).toBe(48);
+      expect(grown.position).toEqual({ x: 26, y: 40 });
+      expect(advancePlayer(grown, { x: 0, y: 0 }, 100).size).toBe(MAX_CHARACTER_SIZE);
+      const split = advancePlayer(advancePlayer(player, { x: 0, y: 0 }, 1), { x: 0, y: 0 }, 1);
+      expect(split.size).toBe(grown.size);
+      expect(split.position).toEqual(grown.position);
+    });
+
     it("blocks sprinting while ensnared and keeps other timers running", () => {
       const player: Player = {
         size: 24,

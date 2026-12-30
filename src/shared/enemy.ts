@@ -1,4 +1,11 @@
-import { ARENA_HEIGHT, ARENA_SIDE_WALL, ARENA_WIDTH, circlesCollide, type Position } from "./arena";
+import {
+  ARENA_HEIGHT,
+  ARENA_PLAY_INSET,
+  ARENA_SIDE_WALL,
+  ARENA_WIDTH,
+  COLLISION_OVERLAP,
+  type Position,
+} from "./arena";
 import { PLAYER_RADIUS } from "./player";
 import {
   advanceCharacterMotion,
@@ -8,8 +15,7 @@ import {
 } from "./character";
 
 export const ENEMY_RADIUS = 8;
-// Enemy frames are 24 pixels wide after scaling.
-export const ENEMY_SIDE_EDGE = ARENA_SIDE_WALL + 12;
+export const ENEMY_SIDE_EDGE = ARENA_SIDE_WALL + ENEMY_RADIUS;
 const IDLE_RADIUS = 12;
 const IDLE_SPEED = 15;
 
@@ -24,9 +30,51 @@ export interface EnemyImpact {
   enemyPosition: Position;
 }
 
+/**
+ * Returns the rounded collision footprint for an enemy of the given size.
+ *
+ * @example
+ * enemyCollisionShape(48); // { halfWidth: 16, halfHeight: 20, radius: 8 }
+ */
+export function enemyCollisionShape(size: number) {
+  // Fits the visible body, which leaves much of the square sprite frame transparent.
+  return {
+    halfWidth: size / 3,
+    halfHeight: (size * 5) / 12,
+    radius: ENEMY_RADIUS * Math.min(1, size / DEFAULT_CHARACTER_SIZE),
+  };
+}
+
+// Lets the hit area, rather than the padded sprite frame, meet the walls.
+function enemyBounds(size: number) {
+  const { halfWidth, halfHeight } = enemyCollisionShape(size);
+  const { radius } = characterBounds(size, ENEMY_RADIUS, 12);
+  return {
+    x: ARENA_SIDE_WALL + halfWidth,
+    y: Math.max(ARENA_PLAY_INSET + radius, 16 + halfHeight),
+  };
+}
+
+function clampEnemyPosition(position: Position, size: number): Position {
+  const { x, y } = enemyBounds(size);
+  return {
+    x: Math.max(x, Math.min(ARENA_WIDTH - x, position.x)),
+    y: Math.max(y, Math.min(ARENA_HEIGHT - y, position.y)),
+  };
+}
+
+function touchesPlayer(enemy: Enemy, player: { position: Position; size: number }): boolean {
+  const { halfWidth, halfHeight, radius } = enemyCollisionShape(enemy.size);
+  const dx = Math.max(0, Math.abs(enemy.position.x - player.position.x) - (halfWidth - radius));
+  const dy = Math.max(0, Math.abs(enemy.position.y - player.position.y) - (halfHeight - radius));
+  const playerRadius = (PLAYER_RADIUS * player.size) / DEFAULT_CHARACTER_SIZE;
+  const reach = Math.max(0, radius + playerRadius - COLLISION_OVERLAP);
+  return dx * dx + dy * dy <= reach * reach;
+}
+
 function idleEnemy(enemy: Enemy, dt: number): Enemy {
   let current = enemy;
-  const { x: sideEdge, y: edge } = characterBounds(enemy.size, ENEMY_RADIUS, 12);
+  const { x: sideEdge, y: edge } = enemyBounds(enemy.size);
   let angle = enemy.idleAngle ?? 0;
   let remaining = dt;
   while (remaining > 0) {
@@ -49,7 +97,8 @@ function idleEnemy(enemy: Enemy, dt: number): Enemy {
         ),
       ),
     };
-    current = { ...advanceCharacterMotion(current, duration, 0).character, position };
+    const character = advanceCharacterMotion(current, duration, 0).character;
+    current = { ...character, position: clampEnemyPosition(position, character.size) };
     angle = nextAngle;
     remaining -= duration;
   }
@@ -64,7 +113,7 @@ export function advanceEnemies(
 ): { enemies: Enemy[]; hits: { id: string; enemyPosition: Position }[] } {
   const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
-    const { x: sideEdge, y: edge } = characterBounds(enemy.size, ENEMY_RADIUS, 12);
+    const { x: sideEdge, y: edge } = enemyBounds(enemy.size);
     const { idleAngle: _idleAngle, ...pursuing } = enemy;
     const sightTime =
       target && !target.visible
@@ -98,19 +147,12 @@ export function advanceEnemies(
                 Math.min(ARENA_HEIGHT - edge, enemy.position.y + (dy / distance) * step),
               ),
             };
-    const chased = { ...character, position };
+    const chased = { ...character, position: clampEnemyPosition(position, character.size) };
     return dt > chaseTime ? idleEnemy(chased, dt - chaseTime) : chased;
   });
   const hits = [];
   for (const player of players) {
-    const enemy = moved.find((enemy) =>
-      circlesCollide(
-        player.position,
-        (PLAYER_RADIUS * player.size) / DEFAULT_CHARACTER_SIZE,
-        enemy.position,
-        (ENEMY_RADIUS * enemy.size) / DEFAULT_CHARACTER_SIZE,
-      ),
-    );
+    const enemy = moved.find((enemy) => touchesPlayer(enemy, player));
     if (enemy) hits.push({ id: player.id, enemyPosition: enemy.position });
   }
   return { enemies: moved, hits };

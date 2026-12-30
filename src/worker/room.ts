@@ -471,6 +471,7 @@ export class GameRoom extends Server<Env> {
       ? {
           velocity: active.velocity,
           acceleration: active.acceleration,
+          growth: active.growth,
           magnetism: active.magnetism,
           visible: active.visible,
           mods: [...active.mods],
@@ -620,7 +621,7 @@ export class GameRoom extends Server<Env> {
   ): boolean {
     const delta = !event && !impacts && this.deltaBase && createRoomDelta(this.deltaBase, state);
     if (!delta) return false;
-    if (delta.p || delta.e || delta.m || delta.s || refreshMods) {
+    if (delta.p || delta.e || delta.m || delta.s || delta.ps || delta.es || refreshMods) {
       this.sendToConnections(sparse, JSON.stringify(delta));
       this.deltaBase = state;
     }

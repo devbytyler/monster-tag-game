@@ -566,13 +566,40 @@ describe("protocol schemas", () => {
       enemies: [{ ...enemy, size: 48 }],
     };
     expect(ServerMessageSchema.parse(resized)).toEqual(resized);
-    expect(createRoomDelta(before, { ...current, enemies: [{ ...enemy, size: 48 }] })).toBeNull();
+    const sizeDelta = createRoomDelta(before, {
+      ...current,
+      players: [{ ...player, size: 36 }, current.players[1]],
+      enemies: [{ ...enemy, size: 48 }],
+    });
+    expect(sizeDelta).toMatchObject({ ps: [[0, 36]], es: [[0, 48]] });
+    const parsedSize = ServerMessageSchema.parse(sizeDelta);
+    if (parsedSize.type !== "d") throw new Error("Missing size delta");
+    const appliedSize = applyRoomDelta(before, parsedSize);
+    expect(appliedSize?.players[0].size).toBe(36);
+    expect(appliedSize?.enemies[0].size).toBe(48);
+    expect(before.players[0].size).toBe(24);
+    expect(applyRoomDelta(before, { ...parsedSize, es: [[1, 48]] })).toBeNull();
     expect(
-      createRoomDelta(before, {
-        ...current,
-        players: [{ ...player, size: 36 }, current.players[1]],
+      applyRoomDelta(before, {
+        ...parsedSize,
+        ps: [
+          [0, 36],
+          [0, 48],
+        ],
       }),
     ).toBeNull();
+    expect(ServerMessageSchema.safeParse({ ...parsedSize, es: [[0, 0]] }).success).toBe(false);
+    expect(ServerMessageSchema.safeParse({ ...parsedSize, ps: [[0, 357]] }).success).toBe(false);
+    const growing = {
+      ...before,
+      players: [{ ...player, growth: 2 }, before.players[1]],
+      enemies: [{ ...enemy, growth: 4 }],
+    };
+    expect(ServerMessageSchema.parse(growing)).toEqual(growing);
+    expect(createRoomDelta(before, { ...current, enemies: growing.enemies })).toBeNull();
+    expect(
+      ServerMessageSchema.safeParse({ ...growing, enemies: [{ ...enemy, growth: -1 }] }).success,
+    ).toBe(false);
     expect(
       ServerMessageSchema.safeParse({ ...resized, enemies: [{ ...enemy, size: 0 }] }).success,
     ).toBe(false);

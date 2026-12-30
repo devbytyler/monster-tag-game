@@ -105,10 +105,12 @@ vi.mock("pixi.js", () => {
   class Graphics extends Container {
     strokes: { from: number[]; to: number[] }[] = [];
     rectangles: number[][] = [];
+    circles: number[][] = [];
     clearCalls = 0;
     from: number[] = [];
     to: number[] = [];
-    circle() {
+    circle(...coordinates: number[]) {
+      this.circles.push(coordinates);
       return this;
     }
     roundRect(...coordinates: number[]) {
@@ -139,6 +141,8 @@ vi.mock("pixi.js", () => {
       this.clearCalls++;
       this.strokes = [];
       this.rectangles = [];
+      this.circles = [];
+      return this;
     }
   }
   class FillGradient {
@@ -251,6 +255,63 @@ describe("enemy target cues", () => {
     expect(marker.alert.visible).toBe(false);
     draw(200, [{ ...monster, visible: false }]);
     expect(mocks.render.mock.lastCall?.[0].children[3].children).toHaveLength(0);
+    arena.destroy();
+  });
+});
+
+describe("collision outlines", () => {
+  it("draws the shared enemy footprint and local player radius, updating as they grow", async () => {
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const arena = await createArenaRenderer();
+    const player = {
+      id: "local",
+      name: "Local",
+      isLocal: true,
+      isCursed: false,
+      shielded: false,
+      visible: true,
+      size: 24,
+      velocity: 100,
+      respawnVersion: 0,
+      position: { x: 100, y: 120 },
+    };
+    const enemy = {
+      id: "enemy",
+      name: "ogre",
+      visible: true,
+      size: 24,
+      position: { x: 200, y: 120 },
+    };
+    arena.draw(0, [player], [enemy], [], []);
+    const stage = mocks.render.mock.lastCall?.[0];
+    const enemyBoundary = stage.children[3].children[0].boundary;
+    const playerBoundary = stage.children.at(-2);
+    expect(enemyBoundary.rectangles).toEqual([
+      [-8, -10, 16, 20, 8],
+      [-8, -10, 16, 20, 8],
+    ]);
+    expect(playerBoundary.circles).toEqual([
+      [0, 0, 6.5],
+      [0, 0, 6.5],
+    ]);
+    expect(playerBoundary.position).toMatchObject(player.position);
+    expect(playerBoundary.visible).toBe(true);
+
+    arena.draw(1, [{ ...player, size: 48 }], [{ ...enemy, size: 96 }], [], []);
+    expect(enemyBoundary.rectangles).toEqual([
+      [-32, -40, 64, 80, 8],
+      [-32, -40, 64, 80, 8],
+    ]);
+    expect(playerBoundary.circles).toEqual([
+      [0, 0, 13],
+      [0, 0, 13],
+    ]);
+    const clearCalls = enemyBoundary.clearCalls;
+    arena.draw(2, [{ ...player, size: 48 }], [{ ...enemy, size: 96 }], [], []);
+    expect(enemyBoundary.clearCalls).toBe(clearCalls);
+    arena.draw(3, [], [{ ...enemy, visible: false }], [], []);
+    expect(playerBoundary.visible).toBe(false);
+    expect(stage.children[3].children).toHaveLength(0);
     arena.destroy();
   });
 });
@@ -463,11 +524,14 @@ vi.mock("./characterPreview", async () => {
       mocks.load(name);
       return {
         sheets: [{ source: { name } }],
-        create: () => ({
-          sprite: Object.assign(new Container(), { skin: name }),
-          reset: vi.fn(),
-          update: vi.fn(),
-        }),
+        create: () => {
+          const update = vi.fn();
+          return {
+            sprite: Object.assign(new Container(), { skin: name, update }),
+            reset: vi.fn(),
+            update,
+          };
+        },
         destroy: vi.fn(),
       };
     },
@@ -565,6 +629,12 @@ describe("enemy skins", () => {
     expect(shieldedMarker.shield.visible).toBe(true);
     arena.draw(0, [], [enemy("1", "golem-1")], [], []);
     expect(shieldedMarker.shield.visible).toBe(false);
+    arena.draw(2, [], [{ ...enemy("1", "golem-1"), size: 100 }], [], []);
+    expect(shieldedMarker.children[0].children[0].update).toHaveBeenLastCalledWith(
+      { x: 10, y: 10 },
+      2,
+      100,
+    );
 
     arena.draw(
       1,

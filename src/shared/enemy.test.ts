@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_WIDTH } from "./arena";
-import { advanceEnemies, ENEMY_RADIUS, ENEMY_SIDE_EDGE } from "./enemy";
+import { ARENA_HEIGHT, ARENA_PLAY_INSET, ARENA_SIDE_WALL, ARENA_WIDTH } from "./arena";
+import { characterBounds, MAX_CHARACTER_SIZE } from "./character";
+import { advanceEnemies, ENEMY_RADIUS, ENEMY_SIDE_EDGE, enemyCollisionShape } from "./enemy";
 import { PLAYER_RADIUS, PLAYER_SIDE_EDGE } from "./player";
 import { ServerMessageSchema } from "./protocol";
 
@@ -23,14 +24,71 @@ describe("enemies", () => {
     expect(advanceEnemies([enemy], [target], target.id, 0).hits).toEqual([]);
     expect(advanceEnemies([large], [target], target.id, 0).hits).toHaveLength(1);
     expect(
-      advanceEnemies([large], [{ ...target, position: { x: 117.51, y: 100 } }], target.id, 0).hits,
+      advanceEnemies([large], [{ ...target, position: { x: 121.51, y: 100 } }], target.id, 0).hits,
     ).toEqual([]);
     const atCorner = { ...large, velocity: 100, position: { x: 100, y: 100 } };
     const cornerTarget = { ...target, position: { x: 0, y: 0 } };
     expect(advanceEnemies([atCorner], [cornerTarget], target.id, 10).enemies[0].position).toEqual({
-      x: 32,
-      y: 40,
+      x: 24,
+      y: 38,
     });
+  });
+
+  it.each([24, 48, 100, 200, MAX_CHARACTER_SIZE])(
+    "can reach players against every wall and corner at size %s",
+    (size) => {
+      const { x, y } = characterBounds(24, PLAYER_RADIUS, 9);
+      const targets = [
+        { x, y: 200 },
+        { x: ARENA_WIDTH - x, y: 200 },
+        { x: 320, y },
+        { x: 320, y: ARENA_HEIGHT - y },
+        { x, y },
+        { x: ARENA_WIDTH - x, y },
+        { x, y: ARENA_HEIGHT - y },
+        { x: ARENA_WIDTH - x, y: ARENA_HEIGHT - y },
+      ];
+      const { halfWidth, halfHeight } = enemyCollisionShape(size);
+      const bounds = {
+        x: ARENA_SIDE_WALL + halfWidth,
+        y: Math.max(ARENA_PLAY_INSET + (ENEMY_RADIUS * size) / 24, 16 + halfHeight),
+      };
+      for (const position of targets) {
+        const target = { id: "cursed", visible: true, size: 24, position };
+        const result = advanceEnemies(
+          [{ ...enemy, size, velocity: 100, position: { x: 320, y: 200 } }],
+          [target],
+          target.id,
+          10,
+        );
+        expect(result.hits).toHaveLength(1);
+        expect(result.enemies[0].position.x).toBeGreaterThanOrEqual(bounds.x);
+        expect(result.enemies[0].position.x).toBeLessThanOrEqual(ARENA_WIDTH - bounds.x);
+        expect(result.enemies[0].position.y).toBeGreaterThanOrEqual(bounds.y);
+        expect(result.enemies[0].position.y).toBeLessThanOrEqual(ARENA_HEIGHT - bounds.y);
+      }
+    },
+  );
+
+  it("grows while stationary or idling, clamps to walls and increases collision reach", () => {
+    const growing = { ...enemy, velocity: 0, growth: 12, position: { x: 20, y: 30 } };
+    const idle = advanceEnemies([growing], [], null, 2).enemies[0];
+    expect(idle.size).toBe(48);
+    expect(idle.position).toEqual({ x: 24, y: 38 });
+    const bounds = {
+      x: ARENA_SIDE_WALL + enemyCollisionShape(MAX_CHARACTER_SIZE).halfWidth,
+      y: 16 + enemyCollisionShape(MAX_CHARACTER_SIZE).halfHeight,
+    };
+    const capped = advanceEnemies([idle], [], null, 100).enemies[0];
+    expect(capped.size).toBe(MAX_CHARACTER_SIZE);
+    expect(capped.position.x).toBeGreaterThanOrEqual(bounds.x);
+    expect(capped.position.y).toBeGreaterThanOrEqual(bounds.y);
+    const target = { id: "target", visible: true, size: 24, position: { x: 117, y: 100 } };
+    const stationary = { ...enemy, velocity: 0, growth: 12 };
+    expect(advanceEnemies([stationary], [target], target.id, 0).hits).toEqual([]);
+    const result = advanceEnemies([stationary], [target], target.id, 2);
+    expect(result.enemies[0].size).toBe(48);
+    expect(result.hits).toHaveLength(1);
   });
 
   it("circles instead of chasing an invisible cursed player, then resumes pursuit", () => {
@@ -280,7 +338,7 @@ describe("enemies", () => {
     const atWall = { ...enemy, position: { x: ENEMY_SIDE_EDGE, y: 200 } };
     const result = advanceEnemies(
       [atWall],
-      [{ size: 24, visible: true, id: "cursed", position: { x: PLAYER_SIDE_EDGE, y: 100 } }],
+      [{ size: 24, visible: true, id: "cursed", position: { x: ENEMY_SIDE_EDGE, y: 100 } }],
       "cursed",
       0.1,
     );

@@ -9,12 +9,12 @@ import {
 } from "pixi.js";
 import type { Texture } from "pixi.js";
 import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
-import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
-import type { EnemyImpact } from "../shared/enemy";
+import { characterBounds, DEFAULT_CHARACTER_SIZE } from "../shared/character";
+import { enemyCollisionShape, type EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
 import { mineField, minions, speedDemon, tutorialLevels } from "../shared/levels";
 import { createArenaMods, type ArenaMod } from "../shared/mod";
-import { PLAYER_SPEED } from "../shared/player";
+import { PLAYER_RADIUS, PLAYER_SPEED } from "../shared/player";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
 import { loadCharacterPreview } from "./characterPreview";
 import { enemySkins } from "./enemySkins";
@@ -40,7 +40,7 @@ const NAMEPLATE_STYLE = {
 const CURSE_PULSE_MS = 2000;
 const CURSE_THREAT_DISTANCE = 300;
 const ARENA_LABEL =
-  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber and sees a steady pulsing red arena boundary that tightens as an enemy approaches. Shielded characters are surrounded by a blue bubble. Enemies appear as monsters or purple dots, with exclamation marks when they acquire a target. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, disorientation pickups are mushrooms, and hidden pickups are mystery boxes.";
+  "Game arena. Each visible player is labeled with their name. Your invisible player appears translucent; invisible opponents and enemies are hidden unless you have All-Seeing, which reveals invisible characters and mystery box contents through a translucent box. Without player sprites, your player is red and other players are blue. The cursed player glows amber and sees a steady pulsing red arena boundary that tightens as an enemy approaches. Shielded characters are surrounded by a blue bubble. Enemies appear as monsters or purple dots, with exclamation marks when they acquire a target. Red outlines show enemy hit areas; a white circle shows yours. Hits require five arena pixels of overlap. Haste pickups are lightning bolts, snare pickups are traps, health pickups are red hearts, shield pickups are blue shields, invisibility pickups are purple cloaks, All-Seeing pickups are eyes, magnetism pickups are magnets, disorientation pickups are mushrooms, and hidden pickups are mystery boxes.";
 
 interface PositionedMarker {
   id: string;
@@ -223,11 +223,27 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
   const container = new Container();
   const figure = new Container();
   const shield = createShield();
+  const boundary = new Graphics();
+  let boundarySize = 0;
+  const updateBoundary = (size: number) => {
+    if (boundarySize === size) return;
+    boundarySize = size;
+    const { halfWidth, halfHeight, radius } = enemyCollisionShape(size);
+    boundary
+      .clear()
+      .roundRect(-halfWidth, -halfHeight, halfWidth * 2, halfHeight * 2, radius)
+      .stroke({ color: 0x09090b, width: 3, alpha: 0.9 });
+    boundary
+      .roundRect(-halfWidth, -halfHeight, halfWidth * 2, halfHeight * 2, radius)
+      .stroke({ color: 0xff5d4c, width: 1.5 });
+  };
+  updateBoundary(DEFAULT_CHARACTER_SIZE);
   figure.addChild(body);
-  container.addChild(figure, shield, alert);
+  container.addChild(figure, boundary, shield, alert);
   return Object.assign(container, {
     alert,
     shield,
+    boundary,
     reset() {
       preview?.reset();
       alert.visible = true;
@@ -243,8 +259,9 @@ function createEnemyMarker(name: string, getSkin: (name: string) => CharacterPre
         body = preview?.sprite ?? new Graphics().circle(0, 0, MARKER_RADIUS).fill(0xc084fc);
         figure.addChild(body);
       }
-      preview?.update(enemy.position, now);
+      preview?.update(enemy.position, now, enemy.size);
       figure.scale.set(enemy.size / DEFAULT_CHARACTER_SIZE);
+      updateBoundary(enemy.size);
       shield.scale.set(enemy.size / DEFAULT_CHARACTER_SIZE);
       shield.visible = enemy.shielded === true;
       const progress = startedAt === undefined ? 1 : Math.max(0, (now - startedAt) / TARGET_CUE_MS);
@@ -510,6 +527,16 @@ export async function createArenaRenderer() {
     return Object.assign(container, { label });
   });
   const impacts = new Graphics();
+  const localBoundary = new Graphics();
+  let localBoundarySize = 0;
+  const updateLocalBoundary = (size: number) => {
+    if (localBoundarySize === size) return;
+    localBoundarySize = size;
+    const { radius } = characterBounds(size, PLAYER_RADIUS, 9);
+    localBoundary.clear().circle(0, 0, radius).stroke({ color: 0x09090b, width: 2.5, alpha: 0.9 });
+    localBoundary.circle(0, 0, radius).stroke({ color: 0xffffff, width: 1.1 });
+  };
+  updateLocalBoundary(DEFAULT_CHARACTER_SIZE);
   const curseBoundary = new Graphics();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   stage.addChild(
@@ -519,6 +546,7 @@ export async function createArenaRenderer() {
     enemies.container,
     collections.container,
     impacts,
+    localBoundary,
     curseBoundary,
   );
 
@@ -603,6 +631,7 @@ export async function createArenaRenderer() {
       impacts.visible = false;
       renderer.render(stage);
       renderer.clear();
+      localBoundary.visible = false;
       players.sync(playerLayout, (view) => view.resetTrail());
       preparedRoster = signature;
     },
@@ -623,6 +652,12 @@ export async function createArenaRenderer() {
         view.animate(now, reducedMotion.matches);
       });
       const localPlayer = visiblePlayers.find((player) => player.isLocal);
+      localBoundary.visible = !!localPlayer;
+      if (localPlayer) {
+        updateLocalBoundary(localPlayer.size);
+        localBoundary.position.set(localPlayer.position.x, localPlayer.position.y);
+        localBoundary.alpha = localPlayer.visible ? 1 : 0.45;
+      }
       curseBoundary.clear();
       if (localPlayer?.isCursed) {
         const threat = Math.max(0, Math.min(1, 1 - cursedThreatDistance / CURSE_THREAT_DISTANCE));

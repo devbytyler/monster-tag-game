@@ -1,5 +1,6 @@
-import { Assets, Rectangle, Sprite, Texture } from "pixi.js";
+import { Assets, ImageSource, Rectangle, Sprite, Texture } from "pixi.js";
 import type { Position } from "../shared/arena";
+import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import { enemySkins } from "./enemySkins";
 import { playerSkins } from "./playerSkins";
 
@@ -14,8 +15,8 @@ const CHIBI_IDLE_FRAMES = 9;
 const CHIBI_WALK_FRAMES = 8;
 const skins = { ...enemySkins, ...playerSkins };
 
-function sliceFrames(sheet: Texture, size: number) {
-  sheet.source.scaleMode = "nearest";
+function sliceFrames(sheet: Texture, size: number, smooth = false) {
+  sheet.source.scaleMode = smooth ? "linear" : "nearest";
   return Array.from(
     { length: sheet.width / size },
     (_, index) =>
@@ -32,9 +33,13 @@ function createPreview(
   walkFrames: Texture[],
   anchorX: number,
   scale = 1,
+  smoothSheet?: Texture,
+  smoothFrames?: Texture[],
 ) {
+  const smoothIdleFrames = smoothFrames?.slice(0, CHIBI_IDLE_FRAMES);
+  const smoothWalkFrames = smoothFrames?.slice(CHIBI_IDLE_FRAMES);
   return {
-    sheets,
+    sheets: smoothSheet ? [...sheets, smoothSheet] : sheets,
     create() {
       const sprite = new Sprite({
         texture: idleFrames[0],
@@ -56,7 +61,7 @@ function createPreview(
           sprite.scale.x = scale;
           sprite.texture = idleFrames[0];
         },
-        update(position: Position, now: number) {
+        update(position: Position, now: number, size = DEFAULT_CHARACTER_SIZE) {
           if (previous) {
             const dx = position.x - previous.x;
             const dy = position.y - previous.y;
@@ -68,7 +73,13 @@ function createPreview(
           const walking = now - lastMovedAt < 85;
           if (startedAt === undefined || walking !== wasWalking) startedAt = now;
           wasWalking = walking;
-          const frames = walking ? walkFrames : idleFrames;
+          const frames = walking
+            ? size > CHIBI_FRAME_SIZE && smoothWalkFrames
+              ? smoothWalkFrames
+              : walkFrames
+            : size > CHIBI_FRAME_SIZE && smoothIdleFrames
+              ? smoothIdleFrames
+              : idleFrames;
           const frame = Math.floor((now - startedAt) / (walking ? 85 : 140)) % frames.length;
           sprite.texture = frames[frame];
         },
@@ -76,6 +87,8 @@ function createPreview(
     },
     destroy() {
       for (const frame of [...idleFrames, ...walkFrames]) frame.destroy();
+      for (const frame of smoothFrames ?? []) frame.destroy();
+      smoothSheet?.destroy(true);
     },
   };
 }
@@ -90,12 +103,26 @@ export async function loadCharacterPreview(name: "Soldier" | keyof typeof skins)
       throw new Error(`${name} sheet must contain 9 idle and 8 walking frames of 48×48 pixels.`);
     }
     const frames = sliceFrames(sheet, CHIBI_FRAME_SIZE);
+    const smoothSheet =
+      name in enemySkins
+        ? new Texture({
+            source: new ImageSource({
+              resource: sheet.source.resource,
+              width: sheet.width,
+              height: sheet.height,
+              alphaMode: sheet.source.alphaMode,
+            }),
+          })
+        : undefined;
+    const smoothFrames = smoothSheet ? sliceFrames(smoothSheet, CHIBI_FRAME_SIZE, true) : undefined;
     return createPreview(
       [sheet],
       frames.slice(0, CHIBI_IDLE_FRAMES),
       frames.slice(CHIBI_IDLE_FRAMES),
       0.5,
       0.5,
+      smoothSheet,
+      smoothFrames,
     );
   }
 

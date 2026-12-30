@@ -19,7 +19,7 @@ import {
   TICK_SECONDS,
   type Position,
 } from "../shared/arena";
-import { addCharacterMod } from "../shared/character";
+import { addCharacterMod, DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import * as enemySimulation from "../shared/enemy";
 import { ENEMY_RADIUS } from "../shared/enemy";
 import * as gameSimulation from "../shared/game";
@@ -101,7 +101,11 @@ function expectGameOverFeed(player: Connection<State>, winner: string | null | u
 }
 
 function ticksUntilEnemyHit(enemy: Position, player: Position) {
-  const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+  const { halfHeight, radius } = enemySimulation.enemyCollisionShape(DEFAULT_CHARACTER_SIZE);
+  const distance = Math.hypot(
+    enemy.x - player.x,
+    Math.max(0, Math.abs(enemy.y - player.y) - (halfHeight - radius)),
+  );
   const hitRange = PLAYER_RADIUS + ENEMY_RADIUS - COLLISION_OVERLAP;
   return Math.max(1, Math.ceil((distance - hitRange) / (DEFAULT_ENEMY_VELOCITY * TICK_SECONDS)));
 }
@@ -1248,6 +1252,47 @@ describe("worker", () => {
         room.onClose(player);
       },
     );
+
+    it("sends size-only sparse deltas for a stationary growing enemy", () => {
+      vi.useFakeTimers();
+      const createGame = gameSimulation.createGame;
+      vi.spyOn(gameSimulation, "createGame").mockImplementation((players, rng) =>
+        createGame(players, rng, {
+          enemies: [{ name: "ogre", velocity: 0, acceleration: 0, growth: 4 }],
+          mods: [],
+        }),
+      );
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      const broadcast = vi.spyOn(room, "broadcast");
+      room.onConnect(player, { request: new Request("https://example.test/room?snapshot=3") });
+      room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      room.onMessage(player, JSON.stringify({ type: "start" }));
+      const opening = ServerMessageSchema.parse(JSON.parse(String(broadcast.mock.lastCall?.[0])));
+      if (opening.type !== "room_state") throw new Error("Missing opening state");
+      room.onMessage(player, JSON.stringify({ type: "arena_ready", startId: 1 }));
+      broadcast.mockClear();
+      vi.mocked(player.send).mockClear();
+      vi.advanceTimersByTime(100);
+      let updated = { ...opening, matchElapsedMs: 0, matchTick: 0 };
+      for (const [raw] of vi.mocked(player.send).mock.calls) {
+        const message = ServerMessageSchema.parse(JSON.parse(String(raw)));
+        if (message.type !== "d") continue;
+        expect(message.es).toBeDefined();
+        const next = applyRoomDelta(updated, message);
+        if (!next) throw new Error("Could not apply size delta");
+        updated = {
+          ...next,
+          matchElapsedMs: next.matchElapsedMs ?? 0,
+          matchTick: next.matchTick ?? 0,
+        };
+      }
+      expect(updated.enemies[0].size).toBeGreaterThan(opening.enemies[0].size);
+      expect(broadcast).not.toHaveBeenCalled();
+      room.onClose(player);
+    });
 
     it("sends stamina-only sparse deltas while recovering in place", () => {
       vi.useFakeTimers();
