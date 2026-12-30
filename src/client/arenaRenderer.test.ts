@@ -236,7 +236,7 @@ describe("enemy target cues", () => {
     };
     const cues = new Map([["enemy", 100]]);
     const draw = (time: number, monsters = [monster]) =>
-      arena.draw(time, [], monsters, [], [], false, Infinity, cues);
+      arena.draw(time, [], monsters, [], [], false, cues);
     draw(100);
     const marker = mocks.render.mock.lastCall?.[0].children[3].children[0];
     expect(marker.alert.text).toBe("!!");
@@ -255,63 +255,6 @@ describe("enemy target cues", () => {
     expect(marker.alert.visible).toBe(false);
     draw(200, [{ ...monster, visible: false }]);
     expect(mocks.render.mock.lastCall?.[0].children[3].children).toHaveLength(0);
-    arena.destroy();
-  });
-});
-
-describe("collision outlines", () => {
-  it("draws the shared enemy footprint and local player radius, updating as they grow", async () => {
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    const arena = await createArenaRenderer();
-    const player = {
-      id: "local",
-      name: "Local",
-      isLocal: true,
-      isCursed: false,
-      shielded: false,
-      visible: true,
-      size: 24,
-      velocity: 100,
-      respawnVersion: 0,
-      position: { x: 100, y: 120 },
-    };
-    const enemy = {
-      id: "enemy",
-      name: "ogre",
-      visible: true,
-      size: 24,
-      position: { x: 200, y: 120 },
-    };
-    arena.draw(0, [player], [enemy], [], []);
-    const stage = mocks.render.mock.lastCall?.[0];
-    const enemyBoundary = stage.children[3].children[0].boundary;
-    const playerBoundary = stage.children.at(-2);
-    expect(enemyBoundary.rectangles).toEqual([
-      [-8, -10, 16, 20, 8],
-      [-8, -10, 16, 20, 8],
-    ]);
-    expect(playerBoundary.circles).toEqual([
-      [0, 0, 6.5],
-      [0, 0, 6.5],
-    ]);
-    expect(playerBoundary.position).toMatchObject(player.position);
-    expect(playerBoundary.visible).toBe(true);
-
-    arena.draw(1, [{ ...player, size: 48 }], [{ ...enemy, size: 96 }], [], []);
-    expect(enemyBoundary.rectangles).toEqual([
-      [-32, -40, 64, 80, 8],
-      [-32, -40, 64, 80, 8],
-    ]);
-    expect(playerBoundary.circles).toEqual([
-      [0, 0, 13],
-      [0, 0, 13],
-    ]);
-    const clearCalls = enemyBoundary.clearCalls;
-    arena.draw(2, [{ ...player, size: 48 }], [{ ...enemy, size: 96 }], [], []);
-    expect(enemyBoundary.clearCalls).toBe(clearCalls);
-    arena.draw(3, [], [{ ...enemy, visible: false }], [], []);
-    expect(playerBoundary.visible).toBe(false);
-    expect(stage.children[3].children).toHaveLength(0);
     arena.destroy();
   });
 });
@@ -446,34 +389,6 @@ describe("player trails", () => {
     const markers = mocks.render.mock.lastCall?.[0].children[2].children;
     expect(markers[0].children.at(-1).style.fill).toBe(0x4ade80);
     expect(markers[1].children.at(-1).style.fill).toBe(0xffffff);
-    arena.destroy();
-  });
-  it("tightens the arena boundary as an enemy approaches the cursed local player", async () => {
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
-    const arena = await createArenaRenderer();
-    const player = {
-      size: 24,
-      id: "local",
-      name: "Local",
-      position: { x: 50, y: 50 },
-      velocity: 100,
-      respawnVersion: 0,
-      isLocal: true,
-      isCursed: true,
-      shielded: false,
-      visible: true,
-    };
-    const draw = (isCursed: boolean, distance: number) =>
-      arena.draw(0, [{ ...player, isCursed }], [], [], [], false, distance);
-    draw(true, 300);
-    const boundary = mocks.render.mock.lastCall?.[0].children.at(-1);
-    expect(boundary?.rectangles).toHaveLength(3);
-    const farInset = boundary?.rectangles[1][0];
-    draw(true, 0);
-    const nearInset = boundary?.rectangles[1][0];
-    expect(nearInset).toBeGreaterThan(farInset);
-    draw(false, 0);
-    expect(boundary?.rectangles).toHaveLength(0);
     arena.destroy();
   });
   it("draws behind moving players and clears for respawns and reduced motion", async () => {
@@ -721,8 +636,7 @@ describe("potion pickups", () => {
       shielded: false,
       visible: true,
     };
-    const draw = (time: number) =>
-      arena.draw(time, [player], [], [], [], false, Infinity, undefined, [cue]);
+    const draw = (time: number) => arena.draw(time, [player], [], [], [], false, undefined, [cue]);
     draw(0);
     const marker = mocks.render.mock.lastCall?.[0].children[4].children[0];
     expect(marker.children[0].children[0].options.texture.source.url).toBe(

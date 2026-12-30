@@ -95,7 +95,8 @@ function sameRoomSummary(
         player.ready === other.ready &&
         player.health === other.health &&
         (player.id !== localPlayerId ||
-          (player.mods.length === other.mods.length &&
+          (player.isCursed === other.isCursed &&
+            player.mods.length === other.mods.length &&
             player.mods.every((mod, modIndex) => {
               const nextMod = other.mods[modIndex];
               return (
@@ -195,7 +196,7 @@ function SurvivalClock({ elapsedMs, receivedAt, duration }: SurvivalTime) {
     <p
       role="timer"
       aria-label="Time remaining"
-      className="ml-auto rounded-md border border-amber-500/25 bg-zinc-950/70 px-2 font-mono text-xl leading-[1.625rem] font-bold tracking-tight text-amber-300 tabular-nums"
+      className="rounded-md border border-amber-500/25 bg-zinc-950/70 px-2 font-mono text-xl leading-[1.625rem] font-bold tracking-tight text-amber-300 tabular-nums"
     >
       <span ref={timeRef}>
         {formatSurvivalTime(clockValue({ elapsedMs, receivedAt, duration }))}
@@ -748,13 +749,20 @@ function GamePanel({
   const current = snapshot.current;
   return (
     <div className="arena-layout">
-      <div className="arena-header flex min-h-7 items-center gap-3">
-        {started && current?.level !== undefined && (
-          <h2 className="text-lg leading-7 font-bold text-zinc-100">{levelTitle(current)}</h2>
-        )}
-        {survivalTime?.duration !== undefined && (
-          <SurvivalClock key={survivalTime.receivedAt} {...survivalTime} />
-        )}
+      <div className="arena-header grid min-h-7 grid-cols-[1fr_auto_1fr] items-center gap-3">
+        <div>
+          {started && current?.level !== undefined && (
+            <h2 className="text-lg leading-7 font-bold text-zinc-100">{levelTitle(current)}</h2>
+          )}
+        </div>
+        <p role="status" className="text-lg leading-7 font-black text-orange-400">
+          {started && currentPlayer?.isCursed && currentPlayer.health > 0 && "You are cursed!"}
+        </p>
+        <div className="flex justify-end">
+          {survivalTime?.duration !== undefined && (
+            <SurvivalClock key={survivalTime.receivedAt} {...survivalTime} />
+          )}
+        </div>
       </div>
       <GameCanvas
         renderer={renderer}
@@ -837,12 +845,6 @@ function GamePanel({
               You are spectating.
             </p>
           ))}
-        {started && (
-          <p className="text-xs text-zinc-400">
-            Red outlines mark enemy hit areas; white marks yours. A hit requires 5 arena pixels of
-            overlap.
-          </p>
-        )}
         {messageBoard}
         <button
           type="button"
