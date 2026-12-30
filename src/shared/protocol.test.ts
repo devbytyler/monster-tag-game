@@ -287,6 +287,12 @@ describe("protocol schemas", () => {
       ServerMessageSchema.safeParse({ ...delta, m: [[0, MOD_SIDE_EDGE - 1, 50]] }).success,
     ).toBe(false);
     expect(createRoomDelta(base, { ...next, arenaMods: [] })).toBeNull();
+
+    const closing = createRoomDelta(base, { ...next, wallInset: 12.34 });
+    if (!closing) throw new Error("Missing wall delta");
+    const walls = ServerMessageSchema.parse(closing);
+    if (walls.type !== "d") throw new Error("Expected wall delta");
+    expect(applyRoomDelta(base, walls)?.wallInset).toBe(12.3);
   });
 
   it("parses valid client ping message", () => {

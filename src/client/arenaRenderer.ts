@@ -8,7 +8,13 @@ import {
   Text,
 } from "pixi.js";
 import type { Texture } from "pixi.js";
-import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
+import {
+  ARENA_HEIGHT,
+  ARENA_SIDE_WALL,
+  ARENA_TILE_WALL,
+  ARENA_WIDTH,
+  type Position,
+} from "../shared/arena";
 import { characterBounds, DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import { enemyCollisionShape, type EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
@@ -507,6 +513,26 @@ export async function createArenaRenderer() {
     );
     renderer.texture.initSource(arenaBackground.source);
   }
+  const walls = new Graphics();
+  let drawnWallInset = 0;
+  const updateWalls = (inset: number) => {
+    if (drawnWallInset === inset) return;
+    drawnWallInset = inset;
+    walls.clear();
+    if (inset <= 0) return;
+    if (!walls.parent) background.addChild(walls);
+    const x = ARENA_SIDE_WALL + inset;
+    const y = ARENA_TILE_WALL + inset;
+    const width = ARENA_WIDTH - 2 * x;
+    const height = ARENA_HEIGHT - 2 * y;
+    walls
+      .rect(0, 0, ARENA_WIDTH, y)
+      .rect(0, ARENA_HEIGHT - y, ARENA_WIDTH, y)
+      .rect(0, y, x, height)
+      .rect(ARENA_WIDTH - x, y, x, height)
+      .fill({ color: 0x3f3f46 });
+    walls.rect(x, y, width, height).stroke({ color: 0xa1a1aa, width: 3 });
+  };
   const pickups = markerLayer((mod: ArenaMod) => createPickupMarker(mod, potion, pickupSprites));
   const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>((player) =>
     createPlayerMarker(player, getPlayerSkin, curseGlow),
@@ -626,6 +652,7 @@ export async function createArenaRenderer() {
         );
         view.updateTrail(player, 33, false);
       });
+      updateWalls(0);
       curseBoundary.clear();
       impacts.clear();
       impacts.visible = false;
@@ -645,8 +672,10 @@ export async function createArenaRenderer() {
       cursedThreatDistance = Infinity,
       targetCues?: ReadonlyMap<string, number>,
       collectionCues: readonly CollectionCue[] = [],
+      wallInset = 0,
     ) {
       preparedRoster = null;
+      updateWalls(wallInset);
       pickups.sync(arenaMods, (view, mod) => {
         view.update(mod, allSeeing);
         view.animate(now, reducedMotion.matches);
@@ -663,7 +692,7 @@ export async function createArenaRenderer() {
         const threat = Math.max(0, Math.min(1, 1 - cursedThreatDistance / CURSE_THREAT_DISTANCE));
         const phase = (now / 1000) * 0.9 * Math.PI * 2;
         const beat = reducedMotion.matches ? 0 : (Math.sin(phase) + 1) / 2;
-        const inset = 8 + threat * 13 + beat * (reducedMotion.matches ? 0 : 2);
+        const inset = wallInset + 8 + threat * 13 + beat * (reducedMotion.matches ? 0 : 2);
         const glowAlpha = 0.16 + threat * 0.2 + beat * 0.12;
         curseBoundary
           .roundRect(

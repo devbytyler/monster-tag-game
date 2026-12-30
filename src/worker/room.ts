@@ -479,7 +479,11 @@ export class GameRoom extends Server<Env> {
           stamina: active.stamina,
           exhaustion: active.exhaustion,
           ensnared: active.ensnared,
-          movementSpeed: playerMovementSpeed(active, this.inputs.get(id) ?? { x: 0, y: 0 }),
+          movementSpeed: playerMovementSpeed(
+            active,
+            this.inputs.get(id) ?? { x: 0, y: 0 },
+            this.game?.wallInset,
+          ),
           position: active.position,
         }
       : {
@@ -539,6 +543,7 @@ export class GameRoom extends Server<Env> {
           : undefined,
       matchElapsedMs,
       matchTick: matchElapsedMs === undefined ? undefined : this.matchTick,
+      wallInset: this.game?.wallInset,
       arenaStartId: this.arenaReadyTimer === null ? undefined : this.arenaStartId,
       connections: players.length,
       arenaMods: this.game ? [...this.game.arenaMods] : [],
@@ -596,6 +601,7 @@ export class GameRoom extends Server<Env> {
         type: "room_tick",
         matchElapsedMs: state.matchElapsedMs,
         matchTick: state.matchTick,
+        wallInset: state.wallInset,
         players: state.players.map(
           ({ name: _name, ready: _ready, skin: _skin, ...player }) => player,
         ),
@@ -621,7 +627,16 @@ export class GameRoom extends Server<Env> {
   ): boolean {
     const delta = !event && !impacts && this.deltaBase && createRoomDelta(this.deltaBase, state);
     if (!delta) return false;
-    if (delta.p || delta.e || delta.m || delta.s || delta.ps || delta.es || refreshMods) {
+    if (
+      delta.p ||
+      delta.e ||
+      delta.m ||
+      delta.s ||
+      delta.ps ||
+      delta.es ||
+      delta.w !== undefined ||
+      refreshMods
+    ) {
       this.sendToConnections(sparse, JSON.stringify(delta));
       this.deltaBase = state;
     }

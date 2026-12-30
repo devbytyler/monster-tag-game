@@ -1,4 +1,5 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["dist", "worker-configuration.d.ts", "pnpm-lock.yaml"]
+  "ignorePatterns": ["dist", "worker-configuration.d.ts", "pnpm-lock.yaml"],
+  "printWidth": 100
 }

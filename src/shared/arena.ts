@@ -2,8 +2,11 @@ export const ARENA_WIDTH = 640;
 export const ARENA_HEIGHT = 400;
 // The side walls occupy eight pixels; the top and bottom use 16-pixel tiles.
 export const ARENA_SIDE_WALL = 8;
+export const ARENA_TILE_WALL = 16;
 // Includes clearance for sprites larger than their collision circles.
 export const ARENA_PLAY_INSET = 22;
+// The farthest closing walls may travel from their starting positions.
+export const MAX_WALL_INSET = 150;
 export const TICK_RATE = 30;
 export const TICK_SECONDS = 1 / TICK_RATE;
 

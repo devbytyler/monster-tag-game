@@ -141,7 +141,13 @@ function predictLocalPlayer(
 ) {
   if (!smoothing || !state.localPosition || !state.localPlayer) return;
   state.predicted ??= { ...state.localPlayer, position: state.localPosition };
-  state.predicted = advancePlayer({ ...state.predicted, position: state.localPosition }, input, dt);
+  const wallInset = state.lastSnapshot?.wallInset;
+  state.predicted = advancePlayer(
+    { ...state.predicted, position: state.localPosition },
+    input,
+    dt,
+    wallInset,
+  );
   state.localPosition = state.predicted.position;
   const factor = 1 - Math.exp(-10 * dt);
   state.localPosition = clampPlayerPosition(
@@ -150,6 +156,7 @@ function predictLocalPlayer(
       y: state.localPosition.y + state.correction.y * factor,
     },
     state.localPlayer.size,
+    wallInset,
   );
   state.correction = {
     x: state.correction.x * (1 - factor),
@@ -278,6 +285,7 @@ function drawFrame(
     cursedThreatDistance,
     options.targetCues.current,
     collections,
+    current.wallInset,
   );
   if (
     !state.notified &&

@@ -18,7 +18,7 @@ import { every } from "./util/every";
 import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
 import { repeat } from "./util/repeat";
 import { resolveSample, sample } from "./util/sample";
-import { glutton, mineField, minions, speedDemon } from "./levels";
+import { glutton, mineField, minions, speedDemon, squeeze } from "./levels";
 import { disorientation, haste, life, shield, snare } from "./mods";
 import { party, tutorial } from "./games";
 
@@ -284,10 +284,11 @@ describe("game simulation", () => {
   it("cycles independently through party levels with their configured durations", () => {
     const first = party()[Symbol.iterator]();
     const second = party()[Symbol.iterator]();
-    const rounds = Array.from({ length: 6 }, () => first.next().value);
+    const rounds = Array.from({ length: 7 }, () => first.next().value);
     expect(rounds.map((level) => level?.duration)).toEqual([
       undefined,
       30,
+      undefined,
       undefined,
       undefined,
       undefined,
@@ -298,11 +299,48 @@ describe("game simulation", () => {
       speedDemon.mods,
       minions.mods,
       glutton.mods,
+      squeeze.mods,
       DEFAULT_GAME_CONFIG.mods,
       rounds[0]?.mods,
     ]);
-    expect(rounds[0]?.enemies).toBe(rounds[5]?.enemies);
+    expect(rounds[0]?.enemies).toBe(rounds[6]?.enemies);
     expect(second.next().value?.enemies).toBe(rounds[0]?.enemies);
+  });
+
+  it("closes the Squeeze walls, pushing everything inside them up to the limit", () => {
+    const game = createGame([{ id: "one", health: 1, velocity: 0 }], () => 0.5, squeeze);
+    const corner = {
+      ...game,
+      enemies: [{ ...game.enemies[0], velocity: 0, position: { x: 620, y: 370 } }],
+      activePlayers: new Map([
+        ["one", { ...game.activePlayers.get("one")!, position: { x: 17, y: 28 } }],
+      ]),
+      arenaMods: [{ ...haste, id: "mod-1", position: { x: 620, y: 30 } }],
+    };
+
+    const first = advanceGame(corner, new Map(), 10, random);
+    expect(first.changed).toBe(true);
+    expect(first.state.wallInset).toBe(20);
+    expect(first.state.activePlayers.get("one")?.position).toEqual({ x: 37, y: 48.5 });
+    expect(first.state.enemies[0].position.x).toBeLessThanOrEqual(600);
+    expect(first.state.enemies[0].position.y).toBeLessThanOrEqual(350);
+    expect(first.state.arenaMods[0].position.x).toBeLessThan(610);
+    expect(first.state.arenaMods[0].position.y).toBeGreaterThan(48);
+
+    const closed = advanceGame(first.state, new Map(), 100, random).state;
+    expect(closed.wallInset).toBe(150);
+    for (const { position } of closed.arenaMods) {
+      expect(position.x).toBeGreaterThan(158);
+      expect(position.x).toBeLessThan(482);
+      expect(position.y).toBeGreaterThan(166);
+      expect(position.y).toBeLessThan(234);
+    }
+    expect(() =>
+      createGame([{ id: "one", health: 1, velocity: 0 }], random, {
+        ...squeeze,
+        squeeze: { speed: 2, limit: 200 },
+      }),
+    ).toThrow("squeeze");
   });
 
   it("grows the Glutton over time and validates character growth rates", () => {

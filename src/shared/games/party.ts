@@ -1,5 +1,5 @@
 import { DEFAULT_GAME_CONFIG, type GameConfig } from "../game";
-import { glutton, mineField, minions, speedDemon } from "../levels";
+import { glutton, mineField, minions, speedDemon, squeeze } from "../levels";
 
 /**
  * Cycles through the party levels using their configured ending rules.
@@ -10,7 +10,7 @@ import { glutton, mineField, minions, speedDemon } from "../levels";
 export function party(): Iterable<GameConfig> {
   return {
     *[Symbol.iterator]() {
-      const levels = [mineField, speedDemon, minions, glutton, DEFAULT_GAME_CONFIG];
+      const levels = [mineField, speedDemon, minions, glutton, squeeze, DEFAULT_GAME_CONFIG];
       while (true) {
         yield* levels;
       }

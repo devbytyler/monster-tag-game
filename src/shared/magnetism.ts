@@ -1,17 +1,10 @@
-import {
-  ARENA_HEIGHT,
-  ARENA_PLAY_INSET,
-  ARENA_WIDTH,
-  COLLISION_OVERLAP,
-  type Position,
-} from "./arena";
-import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
+import { COLLISION_OVERLAP, type Position } from "./arena";
+import { clampModPosition, MOD_RADIUS } from "./mod";
 
 const RANGE = 80;
 const ACCELERATION = 300;
 const DRAG = 5;
 const MAX_SPEED = 180;
-const MOD_EDGE = ARENA_PLAY_INSET + MOD_RADIUS;
 
 type MagneticSource = { position: Position; magnetism: number; fraction?: number };
 type Collector = { position: Position; radius: number };
@@ -28,6 +21,7 @@ export function advanceMagneticPickup(
   sources: readonly MagneticSource[],
   collectors: readonly Collector[],
   dt: number,
+  wallInset = 0,
 ): { position: Position; velocity: Position } {
   if (!(dt > 0) || !Number.isFinite(dt)) throw new Error("Invalid magnetic elapsed time.");
   let ax = 0;
@@ -65,12 +59,10 @@ export function advanceMagneticPickup(
     dx *= (MAX_SPEED * dt) / distance;
     dy *= (MAX_SPEED * dt) / distance;
   }
-  const next = {
-    x: Math.max(MOD_SIDE_EDGE, Math.min(ARENA_WIDTH - MOD_SIDE_EDGE, position.x + dx)),
-    y: Math.max(MOD_EDGE, Math.min(ARENA_HEIGHT - MOD_EDGE, position.y + dy)),
-  };
-  if (next.x === MOD_SIDE_EDGE || next.x === ARENA_WIDTH - MOD_SIDE_EDGE) nextVelocity.x = 0;
-  if (next.y === MOD_EDGE || next.y === ARENA_HEIGHT - MOD_EDGE) nextVelocity.y = 0;
+  const unclamped = { x: position.x + dx, y: position.y + dy };
+  const next = clampModPosition(unclamped, wallInset);
+  if (next.x !== unclamped.x) nextVelocity.x = 0;
+  if (next.y !== unclamped.y) nextVelocity.y = 0;
 
   dx = next.x - position.x;
   dy = next.y - position.y;

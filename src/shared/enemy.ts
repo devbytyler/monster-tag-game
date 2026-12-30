@@ -46,17 +46,17 @@ export function enemyCollisionShape(size: number) {
 }
 
 // Lets the hit area, rather than the padded sprite frame, meet the walls.
-function enemyBounds(size: number) {
+function enemyBounds(size: number, wallInset = 0) {
   const { halfWidth, halfHeight } = enemyCollisionShape(size);
   const { radius } = characterBounds(size, ENEMY_RADIUS, 12);
   return {
-    x: ARENA_SIDE_WALL + halfWidth,
-    y: Math.max(ARENA_PLAY_INSET + radius, 16 + halfHeight),
+    x: ARENA_SIDE_WALL + halfWidth + wallInset,
+    y: Math.max(ARENA_PLAY_INSET + radius, 16 + halfHeight) + wallInset,
   };
 }
 
-function clampEnemyPosition(position: Position, size: number): Position {
-  const { x, y } = enemyBounds(size);
+function clampEnemyPosition(position: Position, size: number, wallInset: number): Position {
+  const { x, y } = enemyBounds(size, wallInset);
   return {
     x: Math.max(x, Math.min(ARENA_WIDTH - x, position.x)),
     y: Math.max(y, Math.min(ARENA_HEIGHT - y, position.y)),
@@ -72,9 +72,9 @@ function touchesPlayer(enemy: Enemy, player: { position: Position; size: number 
   return dx * dx + dy * dy <= reach * reach;
 }
 
-function idleEnemy(enemy: Enemy, dt: number): Enemy {
+function idleEnemy(enemy: Enemy, dt: number, wallInset: number): Enemy {
   let current = enemy;
-  const { x: sideEdge, y: edge } = enemyBounds(enemy.size);
+  const { x: sideEdge, y: edge } = enemyBounds(enemy.size, wallInset);
   let angle = enemy.idleAngle ?? 0;
   let remaining = dt;
   while (remaining > 0) {
@@ -98,7 +98,7 @@ function idleEnemy(enemy: Enemy, dt: number): Enemy {
       ),
     };
     const character = advanceCharacterMotion(current, duration, 0).character;
-    current = { ...character, position: clampEnemyPosition(position, character.size) };
+    current = { ...character, position: clampEnemyPosition(position, character.size, wallInset) };
     angle = nextAngle;
     remaining -= duration;
   }
@@ -110,10 +110,11 @@ export function advanceEnemies(
   players: readonly { id: string; position: Position; visible: boolean; size: number }[],
   cursedPlayerId: string | null,
   dt: number,
+  wallInset = 0,
 ): { enemies: Enemy[]; hits: { id: string; enemyPosition: Position }[] } {
   const target = players.find((player) => player.id === cursedPlayerId);
   const moved = enemies.map((enemy) => {
-    const { x: sideEdge, y: edge } = enemyBounds(enemy.size);
+    const { x: sideEdge, y: edge } = enemyBounds(enemy.size, wallInset);
     const { idleAngle: _idleAngle, ...pursuing } = enemy;
     const sightTime =
       target && !target.visible
@@ -122,7 +123,7 @@ export function advanceEnemies(
           ? dt
           : 0;
     const canChase = target && (target.visible || sightTime > 0);
-    if (!canChase) return dt > 0 ? idleEnemy(enemy, dt) : enemy;
+    if (!canChase) return dt > 0 ? idleEnemy(enemy, dt, wallInset) : enemy;
     const targetX = Math.max(sideEdge, Math.min(ARENA_WIDTH - sideEdge, target.position.x));
     const targetY = Math.max(edge, Math.min(ARENA_HEIGHT - edge, target.position.y));
     const dx = targetX - enemy.position.x;
@@ -147,8 +148,11 @@ export function advanceEnemies(
                 Math.min(ARENA_HEIGHT - edge, enemy.position.y + (dy / distance) * step),
               ),
             };
-    const chased = { ...character, position: clampEnemyPosition(position, character.size) };
-    return dt > chaseTime ? idleEnemy(chased, dt - chaseTime) : chased;
+    const chased = {
+      ...character,
+      position: clampEnemyPosition(position, character.size, wallInset),
+    };
+    return dt > chaseTime ? idleEnemy(chased, dt - chaseTime, wallInset) : chased;
   });
   const hits = [];
   for (const player of players) {

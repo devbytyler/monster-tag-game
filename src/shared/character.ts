@@ -19,14 +19,20 @@ export const MAX_CHARACTER_SIZE = ARENA_HEIGHT - 2 * ARENA_PLAY_INSET;
  *
  * @example
  * characterBounds(48, 8, 12); // { radius: 16, x: 32, y: 40 }
+ * characterBounds(48, 8, 12, 10); // closing walls: { radius: 16, x: 42, y: 50 }
  */
-export function characterBounds(size: number, defaultRadius: number, defaultHalfWidth: number) {
+export function characterBounds(
+  size: number,
+  defaultRadius: number,
+  defaultHalfWidth: number,
+  wallInset = 0,
+) {
   const scale = size / DEFAULT_CHARACTER_SIZE;
   const radius = defaultRadius * scale;
   return {
     radius,
-    x: ARENA_SIDE_WALL + defaultHalfWidth * scale,
-    y: Math.max(ARENA_PLAY_INSET + radius, 16 + size / 2),
+    x: ARENA_SIDE_WALL + defaultHalfWidth * scale + wallInset,
+    y: Math.max(ARENA_PLAY_INSET + radius, 16 + size / 2) + wallInset,
   };
 }
 

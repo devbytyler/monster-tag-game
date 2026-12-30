@@ -76,10 +76,10 @@ function movementInput(player: Player, input: MovementInput): MovementInput {
  * @example
  * const speed = playerMovementSpeed(player, { x: 1, y: 0, sprint: true });
  */
-export function playerMovementSpeed(player: Player, input: MovementInput): number {
+export function playerMovementSpeed(player: Player, input: MovementInput, wallInset = 0): number {
   if (player.ensnared !== undefined) return 0;
   input = movementInput(player, input);
-  const { x: sideEdge, y: edge } = characterBounds(player.size, PLAYER_RADIUS, 9);
+  const { x: sideEdge, y: edge } = characterBounds(player.size, PLAYER_RADIUS, 9, wallInset);
   const magnitude = Math.hypot(input.x, input.y);
   if (magnitude === 0) return 0;
   const x =
@@ -95,8 +95,12 @@ export function playerMovementSpeed(player: Player, input: MovementInput): numbe
   return Math.hypot(x, y) * Math.max(0, player.velocity) * movementMultiplier(player, input);
 }
 
-export function clampPlayerPosition(position: Position, size = DEFAULT_CHARACTER_SIZE): Position {
-  const { x: sideEdge, y: edge } = characterBounds(size, PLAYER_RADIUS, 9);
+export function clampPlayerPosition(
+  position: Position,
+  size = DEFAULT_CHARACTER_SIZE,
+  wallInset = 0,
+): Position {
+  const { x: sideEdge, y: edge } = characterBounds(size, PLAYER_RADIUS, 9, wallInset);
   return {
     x: Math.max(sideEdge, Math.min(ARENA_WIDTH - sideEdge, position.x)),
     y: Math.max(edge, Math.min(ARENA_HEIGHT - edge, position.y)),
@@ -121,11 +125,27 @@ function moveAlong(
   y: number,
   distance: number,
   size?: number,
+  wallInset?: number,
 ): Position {
-  return clampPlayerPosition({ x: position.x + x * distance, y: position.y + y * distance }, size);
+  return clampPlayerPosition(
+    { x: position.x + x * distance, y: position.y + y * distance },
+    size,
+    wallInset,
+  );
 }
 
-export function advancePlayer<T extends Player>(player: T, input: MovementInput, dt: number): T {
+/**
+ * Moves a player and keeps them inside the walls, which may have closed in.
+ *
+ * @example
+ * const next = advancePlayer(player, { x: 1, y: 0 }, 1 / 30, state.wallInset);
+ */
+export function advancePlayer<T extends Player>(
+  player: T,
+  input: MovementInput,
+  dt: number,
+  wallInset = 0,
+): T {
   if (!(dt > 0)) return player;
   let updated: T = Object.assign({}, player);
   let remaining = dt;
@@ -148,6 +168,7 @@ export function advancePlayer<T extends Player>(player: T, input: MovementInput,
       updated.ensnared === undefined ? movementInput(updated, input) : { x: 0, y: 0 },
       duration,
       movementMultiplier(updated, input),
+      wallInset,
     );
     const nextStamina = sprinting
       ? Math.max(0, updated.stamina - SPRINT_DRAIN * duration)
@@ -170,11 +191,12 @@ function advancePlayerMotion<T extends Player>(
   input: MovementInput,
   dt: number,
   multiplier: number,
+  wallInset: number,
 ): T {
   const magnitude = Math.hypot(input.x, input.y);
   const x = magnitude === 0 ? 0 : input.x / magnitude;
   const y = magnitude === 0 ? 0 : input.y / magnitude;
-  const { x: sideEdge, y: edge } = characterBounds(player.size, PLAYER_RADIUS, 9);
+  const { x: sideEdge, y: edge } = characterBounds(player.size, PLAYER_RADIUS, 9, wallInset);
   const xDistance =
     x > 0
       ? (ARENA_WIDTH - sideEdge - player.position.x) / x
@@ -191,6 +213,6 @@ function advancePlayerMotion<T extends Player>(
   const { character, distance } = advanceCharacterMotion(player, dt, maxDistance, multiplier);
   return {
     ...character,
-    position: moveAlong(player.position, x, y, Math.max(0, distance), character.size),
+    position: moveAlong(player.position, x, y, Math.max(0, distance), character.size, wallInset),
   };
 }

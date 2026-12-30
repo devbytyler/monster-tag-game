@@ -1,4 +1,10 @@
-import { safeSpawn, trySafeSpawn, type Position, type SpawnObstacle } from "./arena";
+import {
+  MAX_WALL_INSET,
+  safeSpawn,
+  trySafeSpawn,
+  type Position,
+  type SpawnObstacle,
+} from "./arena";
 import {
   addCharacterMod,
   characterBounds,
@@ -16,6 +22,7 @@ import { SIZE } from "./levelStats";
 import { advanceMagneticPickup } from "./magnetism";
 import type { Character } from "./character";
 import {
+  clampModPosition,
   createArenaMods,
   prepareModDefinitions,
   spawnArenaMod,
@@ -40,6 +47,9 @@ import { shield, haste, invisibility, magnetism, life, snare, disorientation } f
 
 export interface GameState {
   duration?: number;
+  squeeze?: GameConfig["squeeze"];
+  // How far each wall has closed in from its starting position.
+  wallInset?: number;
   activePlayers: ReadonlyMap<string, Player>;
   health: ReadonlyMap<string, number>;
   enemies: readonly Enemy[];
@@ -106,6 +116,8 @@ export interface GameConfig {
   duration?: number;
   enemies: Iterable<EnemyChoice | Every<EnemyChoice>>;
   mods: ModDefinitions;
+  // Walls close in at `speed` arena units per second until each has moved `limit` units.
+  squeeze?: { speed: number; limit: number };
 }
 
 const DEFAULT_ENEMY_SPEED = 75;
@@ -264,6 +276,7 @@ export function createGame(
 ): GameState {
   if (players.length === 0) throw new Error("Cannot start a game without players.");
   validateDuration(config.duration);
+  validateSqueeze(config.squeeze);
   const cursedPlayerId = randomPlayerId(
     players.map((player) => player.id),
     random,
@@ -303,6 +316,7 @@ export function createGame(
   }
   return {
     duration: config.duration,
+    squeeze: config.squeeze,
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
@@ -323,6 +337,7 @@ export function restoreGame(
   config: GameConfig = DEFAULT_GAME_CONFIG,
 ): GameState {
   validateDuration(config.duration);
+  validateSqueeze(config.squeeze);
   const activePlayers = new Map<string, Player>();
   const health = new Map<string, number>();
   for (const player of players) {
@@ -361,6 +376,7 @@ export function restoreGame(
   }));
   return {
     duration: config.duration,
+    squeeze: config.squeeze,
     activePlayers,
     health,
     ...initialEnemies(config.enemies, occupied, random),
@@ -377,6 +393,16 @@ export function restoreGame(
     },
     multiplayer,
   };
+}
+
+function validateSqueeze(squeeze: GameConfig["squeeze"]) {
+  if (
+    squeeze &&
+    (!Number.isFinite(squeeze.speed) ||
+      squeeze.speed <= 0 ||
+      !(squeeze.limit > 0 && squeeze.limit <= MAX_WALL_INSET))
+  )
+    throw new Error("Invalid level squeeze.");
 }
 
 function validateDuration(duration: number | undefined) {
@@ -430,6 +456,7 @@ type AdvanceContext = {
   state: GameState;
   inputs: ReadonlyMap<string, MovementInput>;
   dt: number;
+  wallInset: number;
   random: () => number;
   activePlayers: Map<string, Player>;
   health: Map<string, number>;
@@ -451,11 +478,23 @@ type AdvanceContext = {
 
 function validateElapsedTime(state: GameState, dt: number) {
   if (
-    (state.enemySchedules.length > 0 || state.modSchedules.length > 0) &&
+    (state.squeeze || state.enemySchedules.length > 0 || state.modSchedules.length > 0) &&
     (!Number.isFinite(dt) || dt < 0)
   ) {
     throw new Error("Invalid elapsed time for spawn schedules.");
   }
+}
+
+function closeWalls(context: AdvanceContext) {
+  const { state, wallInset } = context;
+  if (wallInset === (state.wallInset ?? 0)) return;
+  context.changed = true;
+  context.arenaMods = state.arenaMods.map((mod) => {
+    const position = clampModPosition(mod.position, wallInset);
+    return position.x === mod.position.x && position.y === mod.position.y
+      ? mod
+      : Object.assign({}, mod, { position });
+  });
 }
 
 function advancePlayers(context: AdvanceContext) {
@@ -466,7 +505,12 @@ function advancePlayers(context: AdvanceContext) {
     if (remaining === undefined || remaining <= 0) {
       throw new Error(`Missing active health for ${id}`);
     }
-    let character = advancePlayer({ ...player, health: remaining }, input ?? NO_MOVEMENT, dt);
+    let character = advancePlayer(
+      { ...player, health: remaining },
+      input ?? NO_MOVEMENT,
+      dt,
+      context.wallInset,
+    );
     if (character.health > 0 && character.health < remaining) {
       character = clearCharacterMods({ ...character, ensnared: undefined });
     }
@@ -509,6 +553,7 @@ function advanceEnemyMovement(context: AdvanceContext) {
     })),
     state.curse.cursedPlayerId,
     dt,
+    context.wallInset,
   );
   if (
     enemyResult.enemies.some(
@@ -570,10 +615,13 @@ function processEnemyHits(
             radius: characterBounds(other.size, PLAYER_RADIUS, 9).radius,
           });
       }
-      const bounds = characterBounds(survivor.size, PLAYER_RADIUS, 9);
+      const bounds = characterBounds(survivor.size, PLAYER_RADIUS, 9, context.wallInset);
       activePlayers.set(id, {
         ...survivor,
-        position: safeSpawn(bounds.radius, occupied, random, bounds),
+        // Closing walls can leave no clear space, so fall back to any spot inside them.
+        position:
+          trySafeSpawn(bounds.radius, occupied, random, bounds) ??
+          safeSpawn(bounds.radius, [], random, bounds),
         respawnVersion: player.respawnVersion + 1,
       });
       if (id === state.curse.cursedPlayerId) context.cursedRespawned = true;
@@ -725,7 +773,14 @@ function moveArenaMods(context: AdvanceContext) {
   const mods = context.arenaMods ?? state.arenaMods;
   const moved = mods.map((mod) => {
     const velocity = state.pickupVelocities.get(mod.id) ?? { x: 0, y: 0 };
-    const next = advanceMagneticPickup(mod.position, velocity, sources, collectors, dt);
+    const next = advanceMagneticPickup(
+      mod.position,
+      velocity,
+      sources,
+      collectors,
+      dt,
+      context.wallInset,
+    );
     if (Math.hypot(next.velocity.x, next.velocity.y) > 0.001) velocities.set(mod.id, next.velocity);
     if (next.position.x === mod.position.x && next.position.y === mod.position.y) return mod;
     context.changed = true;
@@ -786,7 +841,7 @@ function advanceEnemySchedule(
   while (remaining <= 1e-9) {
     const definition = resolveChoice(schedule.definition, context.random);
     const size = sampleIsh(definition.size ?? DEFAULT_CHARACTER_SIZE, context.random);
-    const bounds = characterBounds(size, ENEMY_RADIUS, 12);
+    const bounds = characterBounds(size, ENEMY_RADIUS, 12, context.wallInset);
     const position = trySafeSpawn(bounds.radius, occupied, context.random, bounds);
     if (!position) {
       (context.events ??= []).push({
@@ -836,7 +891,12 @@ function advanceModSchedule(context: AdvanceContext, schedule: ModSchedule): Mod
     if (context.nextModId >= Number.MAX_SAFE_INTEGER)
       throw new Error("Mod spawn ID limit exceeded.");
     (context.arenaMods ??= [...context.state.arenaMods]).push(
-      spawnArenaMod(schedule.definition, `mod-${context.nextModId++}`, context.random),
+      spawnArenaMod(
+        schedule.definition,
+        `mod-${context.nextModId++}`,
+        context.random,
+        context.wallInset,
+      ),
     );
     remaining += sampleIsh(schedule.interval, context.random);
     context.changed = true;
@@ -866,10 +926,14 @@ export function advanceGame(
   collections: readonly PickupCollection[];
 } {
   validateElapsedTime(state, dt);
+  const wallInset = state.squeeze
+    ? Math.min(state.squeeze.limit, (state.wallInset ?? 0) + state.squeeze.speed * dt)
+    : 0;
   const context: AdvanceContext = {
     state,
     inputs,
     dt,
+    wallInset,
     random,
     activePlayers: new Map(state.activePlayers),
     health: new Map(state.health),
@@ -888,6 +952,7 @@ export function advanceGame(
     impacts: undefined,
     collections: undefined,
   };
+  closeWalls(context);
   advancePlayers(context);
   processEnemyHits(context, advanceEnemyMovement(context));
   collectArenaMods(context);
@@ -905,6 +970,7 @@ export function advanceGame(
   return {
     state: {
       ...state,
+      ...(state.squeeze && { wallInset }),
       activePlayers: context.activePlayers,
       health: context.health,
       enemies: context.enemies,

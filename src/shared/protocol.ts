@@ -4,6 +4,7 @@ import {
   ARENA_PLAY_INSET,
   ARENA_SIDE_WALL,
   ARENA_WIDTH,
+  MAX_WALL_INSET,
   TICK_SECONDS,
   type Position,
 } from "./arena";
@@ -189,6 +190,7 @@ const RoomStateSchema = z.object({
   levelStartedAtMs: z.number().int().nonnegative().optional(),
   matchElapsedMs: z.number().int().nonnegative().optional(),
   matchTick: z.number().int().nonnegative().optional(),
+  wallInset: z.number().min(0).max(MAX_WALL_INSET).optional(),
   arenaStartId: z.number().int().positive().optional(),
   connections: z.number().int().nonnegative(),
   arenaMods: z.array(ArenaModSchema),
@@ -211,6 +213,7 @@ const RoomTickSchema = z.object({
   type: z.literal("room_tick"),
   matchElapsedMs: RoomStateSchema.shape.matchElapsedMs,
   matchTick: RoomStateSchema.shape.matchTick,
+  wallInset: RoomStateSchema.shape.wallInset,
   enemies: z.array(EnemySchema),
   players: z.array(PlayerTickSchema),
   m: pickupMovesSchema.optional(),
@@ -229,6 +232,7 @@ const RoomDeltaSchema = z.object({
     .optional(),
   ps: z.array(z.tuple([rosterIndex, PlayerTickSchema.shape.size])).optional(),
   es: z.array(z.tuple([rosterIndex, EnemySchema.shape.size])).optional(),
+  w: RoomStateSchema.shape.wallInset,
   m: pickupMovesSchema.optional(),
   r: z.array(z.tuple([rosterIndex, z.string().min(1).nullable()])).optional(),
   s: z
@@ -353,6 +357,7 @@ export function applyRoomTick(base: RoomState | null, tick: RoomTick): RoomState
     ...base,
     ...(tick.matchElapsedMs !== undefined && { matchElapsedMs: tick.matchElapsedMs }),
     ...(tick.matchTick !== undefined && { matchTick: tick.matchTick }),
+    ...(tick.wallInset !== undefined && { wallInset: tick.wallInset }),
     enemies: tick.enemies,
     arenaMods,
     players,
@@ -441,6 +446,11 @@ function sizeUpdates(previous: RoomState, current: RoomState) {
   return { ...(ps.length && { ps }), ...(es.length && { es }) };
 }
 
+function wallUpdate(previous: RoomState, current: RoomState) {
+  const w = wireCoordinate(current.wallInset ?? 0);
+  return w === wireCoordinate(previous.wallInset ?? 0) ? {} : { w };
+}
+
 export function createRoomDelta(previous: RoomState, current: RoomState): RoomDelta | null {
   const { matchTick: n, matchElapsedMs: t } = current;
   if (n === undefined || t === undefined || previous.level !== current.level) return null;
@@ -470,6 +480,7 @@ export function createRoomDelta(previous: RoomState, current: RoomState): RoomDe
     type: "d",
     t,
     n,
+    ...wallUpdate(previous, current),
     ...(p.length && { p }),
     ...(e.length && { e }),
     ...sizeUpdates(previous, current),
@@ -596,6 +607,7 @@ export function applyRoomDelta(base: RoomState | null, delta: RoomDelta): RoomSt
     ...base,
     matchElapsedMs: delta.t,
     matchTick: delta.n,
+    ...(delta.w !== undefined && { wallInset: delta.w }),
     players,
     enemies,
     arenaMods,
