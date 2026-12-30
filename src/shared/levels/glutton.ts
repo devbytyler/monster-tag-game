@@ -3,7 +3,7 @@ import { SIZE, SPEED } from "../levelStats";
 import { haste } from "../mods";
 import { every, ish } from "../util";
 
-/** Glutton: Survive one steadily growing enemy until time runs out. */
+/** Glutton: Evade one steadily growing enemy for as long as possible. */
 export const glutton: GameConfig = {
   enemies: [
     {

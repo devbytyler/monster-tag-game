@@ -289,7 +289,7 @@ describe("game simulation", () => {
       undefined,
       30,
       undefined,
-      30,
+      undefined,
       undefined,
       undefined,
     ]);
@@ -310,7 +310,6 @@ describe("game simulation", () => {
     const game = createGame([player], () => 0.5, glutton);
     expect(game.enemies).toHaveLength(1);
     expect(game.enemies[0]).toMatchObject({ name: "ogre", size: 24, growth: 5 });
-    expect(game.duration).toBe(30);
     expect(game.enemySchedules).toHaveLength(0);
     const isolated = {
       ...game,
