@@ -2,6 +2,7 @@ import { every } from "../util/every";
 import { GameConfig } from "../game";
 import { ish } from "../util/ish";
 import { SIZE, SPEED } from "../levelStats";
+import { randomMod } from "../mods";
 
 /**
  * Speed Demon
@@ -19,5 +20,5 @@ export const speedDemon: GameConfig = {
       acceleration: 5,
     },
   ],
-  mods: [every(ish(1), { name: "haste", velocity: 10, time: 10 })],
+  mods: [every(ish(1), { name: "haste", velocity: 10, time: 10 }), every(ish(15), randomMod)],
 };

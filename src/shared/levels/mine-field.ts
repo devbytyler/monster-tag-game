@@ -2,7 +2,8 @@ import { GameConfig } from "../game";
 import { ish } from "../util/ish";
 import { SIZE, SPEED } from "../levelStats";
 import { repeat } from "../util/repeat";
-import { disorientation, snare } from "../mods";
+import { disorientation, randomMod, snare } from "../mods";
+import { every } from "../util/every";
 
 /**
  * Mine Field: Many snares scattered around the arena
@@ -19,5 +20,9 @@ export const mineField: GameConfig = {
       shielded: true,
     },
   ],
-  mods: [repeat(75, () => ({ ...snare })), repeat(25, () => ({ ...disorientation }))],
+  mods: [
+    repeat(75, () => ({ ...snare })),
+    repeat(25, () => ({ ...disorientation })),
+    every(ish(15), randomMod),
+  ],
 };

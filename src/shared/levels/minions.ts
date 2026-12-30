@@ -2,6 +2,7 @@ import { every } from "../util/every";
 import { GameConfig } from "../game";
 import { ish } from "../util/ish";
 import { SIZE, SPEED } from "../levelStats";
+import { randomMod } from "../mods";
 
 /**
  * Minions: One large, slow enemy that spawns many small, fast enemies
@@ -23,5 +24,5 @@ export const minions: GameConfig = {
       acceleration: 1,
     }),
   ],
-  mods: [],
+  mods: [every(ish(15), randomMod)],
 };

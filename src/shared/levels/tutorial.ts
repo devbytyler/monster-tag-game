@@ -1,8 +1,18 @@
 import type { GameConfig } from "../game";
 import { SPEED } from "../levelStats";
 import type { ModDefinition } from "../mod";
-import { disorientation, haste, invisibility, life, magnetism, shield, snare } from "../mods";
-import { repeat } from "../util";
+import {
+  cleanse,
+  disorientation,
+  haste,
+  invisibility,
+  life,
+  magnetism,
+  revive,
+  shield,
+  snare,
+} from "../mods";
+import { every, repeat } from "../util";
 
 const enemy = { name: "zombie-1", velocity: SPEED.verySlow, acceleration: 0 };
 const allSeeing = { name: "all-seeing", allSeeing: true, time: 10 } satisfies ModDefinition;
@@ -51,5 +61,18 @@ export const tutorialLevels: readonly GameConfig[] = [
     duration: 10,
     enemies: [],
     mods: [pickups(disorientation)],
+  },
+  {
+    briefing: "Revive brings back an eliminated friend.",
+    duration: 10,
+    enemies: [enemy],
+    // Spread out so one is still around after somebody is eliminated.
+    mods: [every(2, revive)],
+  },
+  {
+    briefing: "Cursed? Cleanse passes it to a friend.",
+    duration: 10,
+    enemies: [enemy],
+    mods: [pickups(cleanse)],
   },
 ];

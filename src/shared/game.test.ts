@@ -24,7 +24,7 @@ import { ish, sampleIsh } from "./util/ish";
 import { every } from "./util/every";
 import { createArenaMods, MOD_RADIUS, prepareModDefinitions } from "./mod";
 import { repeat } from "./util/repeat";
-import { resolveSample, sample } from "./util/sample";
+import { choiceOptions, resolveSample, sample } from "./util/sample";
 import { captureTheFlag, glutton, mineField, minions, speedDemon, squeeze } from "./levels";
 import { cleanse, disorientation, haste, life, randomMod, revive, shield, snare } from "./mods";
 import { freePlay, party, tutorial } from "./games";
@@ -351,15 +351,21 @@ describe("game simulation", () => {
       "magnetism",
       "snare",
       "disorientation",
+      "revive",
+      "cleanse",
     ];
     expect(levels).toHaveLength(names.length);
+    expect(names).toEqual(expect.arrayContaining(choiceOptions(randomMod).map((mod) => mod.name)));
     for (const [index, level] of levels.entries()) {
       const state = createGame([{ id: "one", health: 1, velocity: 100 }], () => 0.5, level);
       expect(state.duration).toBe(10);
+      // Scheduled pickups only appear once time passes.
+      const later = advanceGame(state, new Map(), 2, () => 0.5).state;
       expect(
-        state.arenaMods.filter((mod) => mod.name === names[index] && !mod.hidden).length,
+        [...state.arenaMods, ...later.arenaMods].filter(
+          (mod) => mod.name === names[index] && !mod.hidden,
+        ).length,
       ).toBeGreaterThan(0);
-      expect(state.modSchedules).toHaveLength(0);
       expect(gameOutcome(state, 9.999)).toBeNull();
       expect(gameOutcome(state, 10)).toEqual({ winnerId: null });
     }

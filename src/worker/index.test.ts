@@ -271,7 +271,7 @@ describe("worker", () => {
         level: 3,
         arenaMods: expect.arrayContaining([expect.objectContaining({ name: "life" })]),
       });
-      for (let level = 4; level <= 8; level++) {
+      for (let level = 4; level <= 10; level++) {
         vi.advanceTimersByTime(10_050);
         restoredMatch.onMessage(player, JSON.stringify({ type: "resync" }));
         expect(lastMessage(player)).toMatchObject({ started: true, gameMode: "tutorial", level });
@@ -280,8 +280,8 @@ describe("worker", () => {
       expect(lastMessage(player)).toMatchObject({
         started: true,
         gameMode: "tutorial",
-        level: 8,
-        arenaMods: expect.arrayContaining([expect.objectContaining({ name: "disorientation" })]),
+        level: 10,
+        arenaMods: expect.arrayContaining([expect.objectContaining({ name: "cleanse" })]),
       });
       vi.advanceTimersByTime(10_035);
       restoredMatch.onMessage(player, JSON.stringify({ type: "resync" }));
