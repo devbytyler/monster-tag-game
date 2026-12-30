@@ -4,6 +4,7 @@ const MODE_TITLES: Record<RoomState["gameMode"], string> = {
   party: "Party",
   zombies: "Zombies",
   tutorial: "Tutorial",
+  freeplay: "Free Play",
 };
 
 /**
@@ -17,6 +18,7 @@ export function levelTitle({
   level,
   levelName,
 }: Pick<RoomState, "gameMode" | "level" | "levelName">): string {
-  const numbered = `${gameMode === "zombies" ? "Round" : "Level"} ${level}`;
+  const usesRounds = gameMode === "zombies" || gameMode === "freeplay";
+  const numbered = `${usesRounds ? "Round" : "Level"} ${level}`;
   return `${MODE_TITLES[gameMode]}: ${levelName ?? numbered}`;
 }

@@ -488,6 +488,7 @@ describe("room WebSocket integration", () => {
     clients.push(alice, blake);
     const joined = (m: ServerMessage) => m.type === "room_state" && m.connections === 2;
     await Promise.all([alice.next(joined), blake.next(joined)]);
+    alice.send({ type: "set_game_mode", gameMode: "zombies" });
     alice.send({ type: "toggle_ready" });
     blake.send({ type: "toggle_ready" });
     await alice.next(

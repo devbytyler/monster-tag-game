@@ -101,6 +101,11 @@ function lastMessage(player: Connection<State>) {
   return ServerMessageSchema.parse(JSON.parse(String(vi.mocked(player.send).mock.lastCall?.[0])));
 }
 
+// e.g. selectZombies(room, player) after room.onConnect(player), before starting.
+function selectZombies(room: GameRoom, player: Connection<State>) {
+  room.onMessage(player, JSON.stringify({ type: "set_game_mode", gameMode: "zombies" }));
+}
+
 function expectGameOverFeed(player: Connection<State>, winner: string | null | undefined) {
   expect(lastMessage(player)).toEqual({
     type: "match_feed",
@@ -393,6 +398,52 @@ describe("worker", () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("plays the lobby-configured Free Play rounds and restores their settings", () => {
+      vi.useFakeTimers();
+      vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
+        enemies: [...enemies],
+        hits: [],
+      }));
+      const room = new GameRoom({} as DurableObjectState, {} as Env);
+      const player = makeConnection("one");
+      vi.spyOn(room, "getConnections").mockReturnValue([player]);
+      room.onConnect(player, FEED_CONTEXT);
+      const settings = {
+        rounds: 2,
+        duration: 5,
+        modInterval: null,
+        enemyInterval: null,
+        enemyVelocity: 150,
+        enemyAcceleration: 5,
+      };
+      room.onMessage(player, JSON.stringify({ type: "set_game_mode", gameMode: "freeplay" }));
+      room.onMessage(player, JSON.stringify({ type: "set_free_play", settings }));
+
+      const restored = new GameRoom({} as DurableObjectState, {} as Env);
+      vi.spyOn(restored, "getConnections").mockReturnValue([player]);
+      restored.onStart();
+      restored.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
+      restored.onMessage(player, JSON.stringify({ type: "start" }));
+      restored.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({
+        freePlay: settings,
+        level: 1,
+        levelDuration: 5,
+        enemies: [{ acceleration: 5 }],
+        arenaMods: [],
+      });
+      restored.onMessage(player, JSON.stringify({ type: "set_free_play", settings }));
+      expect(lastMessage(player)).toMatchObject({ type: "error" });
+
+      vi.advanceTimersByTime(5_035);
+      restored.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({ level: 2, players: [{ crowns: 1 }] });
+      vi.advanceTimersByTime(5_035);
+      restored.onMessage(player, JSON.stringify({ type: "resync" }));
+      expect(lastMessage(player)).toMatchObject({ started: false, players: [{ crowns: 2 }] });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
     it("shares the selected mode and restores party progression after a room restart", () => {
       vi.useFakeTimers();
       vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
@@ -485,7 +536,7 @@ describe("worker", () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it("starts Zombies by default and gives each room an independent lazy round sequence", () => {
+    it("gives each Zombies room an independent lazy round sequence", () => {
       vi.useFakeTimers();
       vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({
         enemies: [...enemies],
@@ -498,6 +549,7 @@ describe("worker", () => {
       const start = (room: GameRoom, player: Connection<State>) => {
         vi.spyOn(room, "getConnections").mockReturnValue([player]);
         room.onConnect(player);
+        selectZombies(room, player);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
         room.onMessage(player, JSON.stringify({ type: "start" }));
       };
@@ -568,6 +620,7 @@ describe("worker", () => {
         room.onConnect(player, FEED_CONTEXT);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
+      selectZombies(room, players[0]);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
       vi.spyOn(enemySimulation, "advanceEnemies").mockImplementationOnce((enemies, active) => ({
         enemies: [...enemies],
@@ -722,7 +775,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
-          gameMode: "zombies",
+          gameMode: "party",
           started: false,
           connections: 1,
           arenaMods: [],
@@ -759,7 +812,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
-          gameMode: "zombies",
+          gameMode: "party",
           started: false,
           connections: 2,
           arenaMods: [],
@@ -829,7 +882,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
-          gameMode: "zombies",
+          gameMode: "party",
           started: false,
           connections: 2,
           arenaMods: [],
@@ -889,7 +942,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
-          gameMode: "zombies",
+          gameMode: "party",
           started: false,
           connections: 2,
           arenaMods: [],
@@ -971,6 +1024,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenCalledTimes(beforeRejectedStart);
 
       room.onMessage(second, JSON.stringify({ type: "toggle_ready" }));
+      selectZombies(room, first);
       vi.spyOn(Math, "random").mockReturnValue(0);
       room.onMessage(first, JSON.stringify({ type: "start" }));
       const firstPosition = first.state?.position;
@@ -1107,7 +1161,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
-          gameMode: "zombies",
+          gameMode: "party",
           started: false,
           connections: 0,
           arenaMods: [],
@@ -1120,7 +1174,7 @@ describe("worker", () => {
       expect(broadcast).toHaveBeenLastCalledWith(
         JSON.stringify({
           type: "room_state",
-          gameMode: "zombies",
+          gameMode: "party",
           started: false,
           connections: 1,
           arenaMods: [],
@@ -1555,7 +1609,7 @@ describe("worker", () => {
       restored.onMessage(player, JSON.stringify({ type: "resync" }));
       expect(lastMessage(player)).toMatchObject({
         type: "room_state",
-        gameMode: "zombies",
+        gameMode: "party",
         players: [{ id: "one", skin: PLAYER_SKINS[0] }],
       });
     });
@@ -2322,6 +2376,7 @@ describe("worker", () => {
         room.onConnect(player, player === players[0] ? FEED_CONTEXT : undefined);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
+      selectZombies(room, players[0]);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
       vi.spyOn(enemySimulation, "advanceEnemies").mockImplementationOnce((enemies, players) => ({
         enemies: [...enemies],
@@ -2347,6 +2402,7 @@ describe("worker", () => {
       vi.spyOn(room, "getConnections").mockReturnValue([player]);
       const broadcast = vi.spyOn(room, "broadcast");
       room.onConnect(player, FEED_CONTEXT);
+      selectZombies(room, player);
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(player, JSON.stringify({ type: "start" }));
       expect(
@@ -2423,6 +2479,7 @@ describe("worker", () => {
         room.onConnect(player);
         room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       }
+      selectZombies(room, players[0]);
       room.onMessage(players[0], JSON.stringify({ type: "start" }));
       expect(create.mock.calls[0]?.[2]).toMatchObject({ duration: 20 });
       const spectator = makeConnection("late");
@@ -2469,6 +2526,7 @@ describe("worker", () => {
       const connections = vi.spyOn(room, "getConnections").mockReturnValue([player]);
       const broadcast = vi.spyOn(room, "broadcast");
       room.onConnect(player);
+      selectZombies(room, player);
       room.onMessage(player, JSON.stringify({ type: "toggle_ready" }));
       room.onMessage(player, JSON.stringify({ type: "start" }));
       vi.spyOn(enemySimulation, "advanceEnemies").mockImplementation((enemies) => ({

@@ -9,6 +9,7 @@ import {
   type Position,
 } from "./arena";
 import { MAX_CHARACTER_SIZE } from "./character";
+import { FreePlaySettingsSchema } from "./freePlaySettings";
 import { MOD_RADIUS, MOD_SIDE_EDGE } from "./mod";
 import { EXHAUSTION_SECONDS, MAX_STAMINA } from "./player";
 import { PLAYER_SKINS } from "./playerSkins";
@@ -113,7 +114,7 @@ export const PlayerNameSchema = z
   .max(32)
   .regex(/^[^\p{C}]+$/u);
 
-const GameModeSchema = z.enum(["party", "zombies", "tutorial"]);
+const GameModeSchema = z.enum(["party", "zombies", "tutorial", "freeplay"]);
 
 const EnemyPositionSchema = z.object({
   x: z
@@ -182,6 +183,8 @@ const RoomStateSchema = z.object({
   type: z.literal("room_state"),
   started: z.boolean(),
   gameMode: GameModeSchema,
+  // Sent only while the room is in Free Play.
+  freePlay: FreePlaySettingsSchema.optional(),
   level: z.number().int().positive().optional(),
   levelName: z.string().min(1).optional(),
   levelBriefing: z.string().min(1).optional(),
@@ -308,6 +311,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("set_game_mode"),
     gameMode: GameModeSchema,
   }),
+  z.object({ type: z.literal("set_free_play"), settings: FreePlaySettingsSchema }),
   z.object({
     type: z.literal("toggle_ready"),
   }),

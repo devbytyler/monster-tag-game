@@ -42,7 +42,7 @@ import {
   type Player,
 } from "./player";
 import { choiceOptions, resolveChoice, sample, type Choice } from "./util/sample";
-import { shield, haste, invisibility, magnetism, life, snare, disorientation } from "./mods";
+import { randomMod } from "./mods";
 
 export interface GameState {
   levelName?: string;
@@ -136,30 +136,33 @@ export interface GameConfig {
 
 const DEFAULT_ENEMY_SPEED = 75;
 
-const defaultEnemies = sample(
-  [
-    "golem-1",
-    "golem-2",
-    "golem-3",
-    "skeleton-1",
-    "skeleton-2",
-    "skeleton-3",
-    "orc",
-    "ogre",
-    "goblin",
-  ].map((name) => ({
-    name,
-    size: ish(SIZE.large),
-    velocity: ish(DEFAULT_ENEMY_SPEED),
-    acceleration: ish(2),
-  })),
-);
+/**
+ * Describes a random large monster with the given movement stats.
+ *
+ * @example
+ * const enemies = [every(ish(12), roamingEnemies(ish(75), 2))];
+ */
+export function roamingEnemies(velocity: number | Ish, acceleration: number | Ish) {
+  return sample(
+    [
+      "golem-1",
+      "golem-2",
+      "golem-3",
+      "skeleton-1",
+      "skeleton-2",
+      "skeleton-3",
+      "orc",
+      "ogre",
+      "goblin",
+    ].map((name) => ({ name, size: ish(SIZE.large), velocity, acceleration })),
+  );
+}
+
+const defaultEnemies = roamingEnemies(ish(DEFAULT_ENEMY_SPEED), ish(2));
 
 export const DEFAULT_GAME_CONFIG: GameConfig = {
   enemies: [every(ish(12), defaultEnemies)],
-  mods: [
-    every(ish(4), sample([shield, haste, invisibility, magnetism, life, snare, disorientation])),
-  ],
+  mods: [every(ish(4), randomMod)],
 };
 
 const NO_MOVEMENT: MovementInput = { x: 0, y: 0 };

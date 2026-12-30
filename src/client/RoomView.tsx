@@ -42,6 +42,7 @@ import { targetAcquisitions } from "./targetCues";
 import { updateStaminaMeter } from "./staminaMeter";
 import { TitleImage } from "./TitleImage";
 import { levelTitle } from "./levelTitle";
+import { FreePlayOptions } from "./FreePlayOptions";
 import { Scoreboard } from "./Scoreboard";
 import { LevelIntro, levelIntro, type Intro } from "./LevelIntro";
 import { clockValue, isAlive, updateLevelClock, type SurvivalTime } from "./levelClock";
@@ -88,8 +89,8 @@ function formatGameOver({
   if (crowns === undefined) return `${winner} wins!`;
   const total = `${crowns} ${crowns === 1 ? "crown" : "crowns"}`;
   return coWinners
-    ? `${[winner, ...coWinners].join(" and ")} tie for the party with ${total}!`
-    : `${winner} wins the party with ${total}!`;
+    ? `${[winner, ...coWinners].join(" and ")} tie for the win with ${total}!`
+    : `${winner} wins the game with ${total}!`;
 }
 
 function isAboutPlayer(entry: MatchFeedEntry, name: string): boolean {
@@ -114,6 +115,7 @@ function sameRoomSummary(
     previous !== null &&
     previous.started === next.started &&
     previous.gameMode === next.gameMode &&
+    JSON.stringify(previous.freePlay) === JSON.stringify(next.freePlay) &&
     previous.level === next.level &&
     previous.levelDuration === next.levelDuration &&
     (previous.matchElapsedMs === undefined) === (next.matchElapsedMs === undefined) &&
@@ -658,7 +660,7 @@ function LobbyPanel({
                 <label className="block space-y-1 text-sm text-zinc-300">
                   <span>Game mode</span>
                   <select
-                    className="h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-2 text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="select h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 pl-3 text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
                     value={roomState.gameMode}
                     disabled={!connected}
                     onChange={(event) => {
@@ -666,7 +668,8 @@ function LobbyPanel({
                       if (
                         gameMode === "party" ||
                         gameMode === "zombies" ||
-                        gameMode === "tutorial"
+                        gameMode === "tutorial" ||
+                        gameMode === "freeplay"
                       ) {
                         sendMessage({ type: "set_game_mode", gameMode });
                       }
@@ -675,8 +678,16 @@ function LobbyPanel({
                     <option value="party">Party</option>
                     <option value="zombies">Zombies</option>
                     <option value="tutorial">Tutorial</option>
+                    <option value="freeplay">Free Play</option>
                   </select>
                 </label>
+                {roomState.freePlay && (
+                  <FreePlayOptions
+                    settings={roomState.freePlay}
+                    disabled={!connected}
+                    onChange={(settings) => sendMessage({ type: "set_free_play", settings })}
+                  />
+                )}
                 <LobbyPlayers
                   roomState={roomState}
                   currentPlayer={currentPlayer}

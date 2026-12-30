@@ -3,6 +3,7 @@ import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generato
 import { TICK_RATE, TICK_SECONDS, type Position } from "../shared/arena";
 import { DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import type { EnemyImpact } from "../shared/enemy";
+import { DEFAULT_FREE_PLAY_SETTINGS, type FreePlaySettings } from "../shared/freePlaySettings";
 import { LEVEL_INTERMISSION_MS } from "../shared/levelIntro";
 import type { PickupCollection } from "../shared/mod";
 import { PLAYER_SKINS, type PlayerSkin } from "../shared/playerSkins";
@@ -25,7 +26,7 @@ import {
   type GameEvent,
   type GameState,
 } from "../shared/game";
-import { party, tutorial, zombies } from "../shared/games";
+import { freePlay, party, tutorial, zombies } from "../shared/games";
 import {
   COMPACT_SNAPSHOT_VERSION,
   DELTA_SNAPSHOT_VERSION,
@@ -46,10 +47,13 @@ import {
 
 const FULL_SNAPSHOT_INTERVAL = TICK_RATE;
 const ARENA_READY_TIMEOUT_MS = 5000;
-const levelSets = { party, tutorial, zombies } satisfies Record<
+const DEFAULT_GAME_MODE: GameMode = "party";
+const levelSets = { party, tutorial, zombies, freeplay: freePlay } satisfies Record<
   GameMode,
-  () => Iterable<GameConfig>
+  (settings?: FreePlaySettings) => Iterable<GameConfig>
 >;
+// Modes where every round awards crowns and everyone returns for the next one.
+const CROWN_MODES: ReadonlySet<GameMode> = new Set(["party", "freeplay"]);
 
 type PlayerState = {
   compactSnapshots?: boolean;
@@ -59,6 +63,7 @@ type PlayerState = {
   skin?: PlayerSkin;
   ready: boolean;
   gameMode?: GameMode;
+  freePlay?: FreePlaySettings;
   isCursed: boolean;
   position: Position | null;
   // Older hibernated connections may not have a velocity yet.
@@ -85,8 +90,10 @@ export class GameRoom extends Server<Env> {
   private matchStartedAt: number | null = null;
   private matchTick = 0;
   private levelIndex = 0;
-  private gameMode: GameMode = "zombies";
-  private levels = zombies()[Symbol.iterator]();
+  private gameMode: GameMode = DEFAULT_GAME_MODE;
+  // Unset until someone changes the Free Play defaults.
+  private freePlaySettings: FreePlaySettings | undefined;
+  private levels = levelSets[DEFAULT_GAME_MODE]()[Symbol.iterator]();
   private levelStartedAt: number | null = null;
   private deltaBase: RoomState | null = null;
   private arenaStartId = 0;
@@ -99,10 +106,10 @@ export class GameRoom extends Server<Env> {
   private matchFeed: MatchFeedEntry[] = [];
 
   private restoreMode() {
-    const savedMode = [...this.getConnections<PlayerState>()].find(
-      (connection) => connection.state?.gameMode,
-    )?.state?.gameMode;
-    if (savedMode) this.gameMode = savedMode;
+    for (const { state } of this.getConnections<PlayerState>()) {
+      if (state?.gameMode) this.gameMode = state.gameMode;
+      if (state?.freePlay) this.freePlaySettings = state.freePlay;
+    }
   }
 
   onStart() {
@@ -220,7 +227,7 @@ export class GameRoom extends Server<Env> {
 
   private restoreLevel(index: number): GameConfig {
     if (!Number.isSafeInteger(index) || index < 0) throw new Error(`Invalid level index: ${index}`);
-    this.levels = levelSets[this.gameMode]()[Symbol.iterator]();
+    this.levels = levelSets[this.gameMode](this.freePlaySettings)[Symbol.iterator]();
     let config: GameConfig | undefined;
     for (let level = 0; level <= index; level++) {
       config = this.nextLevel();
@@ -255,7 +262,8 @@ export class GameRoom extends Server<Env> {
   ) {
     const outcome = this.roundOutcome();
     if (!this.game || !outcome) throw new Error("Cannot finish a round that is still in progress.");
-    if (this.game.activePlayers.size === 0 && this.gameMode !== "party") {
+    const scored = CROWN_MODES.has(this.gameMode);
+    if (this.game.activePlayers.size === 0 && !scored) {
       this.finishGame(excludeId, impacts, collections);
       return;
     }
@@ -263,11 +271,10 @@ export class GameRoom extends Server<Env> {
       (connection) => connection.id !== excludeId && connection.state?.matchParticipant,
     );
     const activePlayers = this.game.activePlayers;
-    const continuing =
-      this.gameMode === "party"
-        ? participants
-        : participants.filter((connection) => activePlayers.has(connection.id));
-    if (this.gameMode === "party") this.awardCrowns(participants);
+    const continuing = scored
+      ? participants
+      : participants.filter((connection) => activePlayers.has(connection.id));
+    if (scored) this.awardCrowns(participants);
     const nextConfig = this.nextLevel();
     if (!nextConfig || continuing.length === 0) {
       this.finishGame(excludeId, impacts, collections);
@@ -315,8 +322,8 @@ export class GameRoom extends Server<Env> {
     );
   }
 
-  // A party goes to whoever collected the most crowns; everyone tied for most shares it.
-  private partyResult(excludeId?: string) {
+  // The game goes to whoever collected the most crowns; everyone tied for most shares it.
+  private crownResult(excludeId?: string) {
     const participants = [...this.getConnections<PlayerState>()].flatMap(({ id, state }) =>
       id !== excludeId && state?.matchParticipant ? [state] : [],
     );
@@ -340,10 +347,9 @@ export class GameRoom extends Server<Env> {
     const outcome = this.roundOutcome();
     if (!outcome) throw new Error("Cannot finish a game that is still in progress.");
     const players = this.getPlayers(excludeId);
-    const result =
-      this.gameMode === "party"
-        ? this.partyResult(excludeId)
-        : { winner: players.find((player) => player.id === outcome.winnerId)?.name ?? null };
+    const result = CROWN_MODES.has(this.gameMode)
+      ? this.crownResult(excludeId)
+      : { winner: players.find((player) => player.id === outcome.winnerId)?.name ?? null };
     this.broadcastRoomState(players, impacts, excludeId, collections);
     this.publishFeed(
       [{ id: (this.matchFeed.at(-1)?.id ?? 0) + 1, type: "game_over", ...result }],
@@ -378,7 +384,7 @@ export class GameRoom extends Server<Env> {
     this.matchStartedAt = null;
     this.matchTick = 0;
     this.levelIndex = 0;
-    this.levels = levelSets[this.gameMode]()[Symbol.iterator]();
+    this.levels = levelSets[this.gameMode](this.freePlaySettings)[Symbol.iterator]();
     this.levelStartedAt = null;
     this.deltaBase = null;
     this.inputs.clear();
@@ -597,6 +603,9 @@ export class GameRoom extends Server<Env> {
     return {
       type: "room_state",
       gameMode: this.gameMode,
+      ...(this.gameMode === "freeplay" && {
+        freePlay: this.freePlaySettings ?? DEFAULT_FREE_PLAY_SETTINGS,
+      }),
       started: this.game !== null,
       level: this.game ? this.levelIndex + 1 : undefined,
       levelName: this.game?.levelName,
@@ -731,7 +740,8 @@ export class GameRoom extends Server<Env> {
       name: uniqueNamesGenerator({ dictionaries: [adjectives, animals], separator: "-" }),
       skin: PLAYER_SKINS[Math.floor(Math.random() * PLAYER_SKINS.length)],
       ready: false,
-      ...(this.gameMode !== "zombies" && { gameMode: this.gameMode }),
+      ...(this.gameMode !== DEFAULT_GAME_MODE && { gameMode: this.gameMode }),
+      ...(this.freePlaySettings && { freePlay: this.freePlaySettings }),
       isCursed: false,
       position: null,
       velocity: PLAYER_SPEED,
@@ -757,7 +767,8 @@ export class GameRoom extends Server<Env> {
     const players = this.getPlayers(connection.id);
     if (players.length === 0) {
       this.stopLoop();
-      this.gameMode = "zombies";
+      this.gameMode = DEFAULT_GAME_MODE;
+      this.freePlaySettings = undefined;
     } else if (this.roundOutcome()) {
       this.finishRound(connection.id);
       return;
@@ -821,20 +832,8 @@ export class GameRoom extends Server<Env> {
         this.handleStart(connection);
         return;
       case "set_game_mode":
-        if (this.game) {
-          connection.send(
-            JSON.stringify({
-              type: "error",
-              message: "Game mode cannot be changed after the room starts.",
-            }),
-          );
-          return;
-        }
-        this.gameMode = message.gameMode;
-        for (const player of this.getConnections<PlayerState>()) {
-          if (player.state) player.setState({ ...player.state, gameMode: this.gameMode });
-        }
-        this.broadcastRoomState();
+      case "set_free_play":
+        this.handleGameSettings(connection, message);
         return;
       case "set_name":
       case "set_skin":
@@ -842,6 +841,30 @@ export class GameRoom extends Server<Env> {
         this.handlePlayerSettings(connection, message);
         return;
     }
+  }
+
+  private handleGameSettings(
+    connection: Connection<PlayerState>,
+    message: Extract<ClientMessage, { type: "set_game_mode" | "set_free_play" }>,
+  ) {
+    if (this.game) {
+      const reply: ServerMessage = {
+        type: "error",
+        message: "Game mode cannot be changed after the room starts.",
+      };
+      connection.send(JSON.stringify(reply));
+      return;
+    }
+    const change =
+      message.type === "set_game_mode"
+        ? { gameMode: message.gameMode }
+        : { freePlay: message.settings };
+    if (change.gameMode) this.gameMode = change.gameMode;
+    if (change.freePlay) this.freePlaySettings = change.freePlay;
+    for (const player of this.getConnections<PlayerState>()) {
+      if (player.state) player.setState({ ...player.state, ...change });
+    }
+    this.broadcastRoomState();
   }
 
   private handlePing(connection: Connection<PlayerState>) {
@@ -948,7 +971,7 @@ export class GameRoom extends Server<Env> {
       player.setState({
         ...player.state,
         matchParticipant: true,
-        crowns: this.gameMode === "party" ? 0 : undefined,
+        crowns: CROWN_MODES.has(this.gameMode) ? 0 : undefined,
         levelIndex: 0,
         skin: player.state.skin ?? PLAYER_SKINS[Math.floor(Math.random() * PLAYER_SKINS.length)],
       });

@@ -1,4 +1,5 @@
 import type { ModDefinition } from "./mod";
+import { sample } from "./util/sample";
 
 export const shield = {
   name: "shield",
@@ -50,3 +51,13 @@ export const disorientation = {
   time: 5,
   // hidden: chance(0.6),
 } satisfies ModDefinition;
+
+export const randomMod = sample([
+  shield,
+  haste,
+  invisibility,
+  magnetism,
+  life,
+  snare,
+  disorientation,
+]);
