@@ -22,7 +22,6 @@ import { SIZE } from "./levelStats";
 import { advanceMagneticPickup } from "./magnetism";
 import type { Character } from "./character";
 import {
-  clampModPosition,
   createArenaMods,
   prepareModDefinitions,
   spawnArenaMod,
@@ -485,18 +484,6 @@ function validateElapsedTime(state: GameState, dt: number) {
   }
 }
 
-function closeWalls(context: AdvanceContext) {
-  const { state, wallInset } = context;
-  if (wallInset === (state.wallInset ?? 0)) return;
-  context.changed = true;
-  context.arenaMods = state.arenaMods.map((mod) => {
-    const position = clampModPosition(mod.position, wallInset);
-    return position.x === mod.position.x && position.y === mod.position.y
-      ? mod
-      : Object.assign({}, mod, { position });
-  });
-}
-
 function advancePlayers(context: AdvanceContext) {
   const { state, inputs, dt, activePlayers, health } = context;
   for (const [id, player] of activePlayers) {
@@ -773,14 +760,7 @@ function moveArenaMods(context: AdvanceContext) {
   const mods = context.arenaMods ?? state.arenaMods;
   const moved = mods.map((mod) => {
     const velocity = state.pickupVelocities.get(mod.id) ?? { x: 0, y: 0 };
-    const next = advanceMagneticPickup(
-      mod.position,
-      velocity,
-      sources,
-      collectors,
-      dt,
-      context.wallInset,
-    );
+    const next = advanceMagneticPickup(mod.position, velocity, sources, collectors, dt);
     if (Math.hypot(next.velocity.x, next.velocity.y) > 0.001) velocities.set(mod.id, next.velocity);
     if (next.position.x === mod.position.x && next.position.y === mod.position.y) return mod;
     context.changed = true;
@@ -945,14 +925,13 @@ export function advanceGame(
     modSchedules: state.modSchedules,
     nextModId: state.nextModId,
     curse: state.curse,
-    changed: false,
+    changed: wallInset !== (state.wallInset ?? 0),
     cursedEliminated: false,
     cursedRespawned: false,
     events: undefined,
     impacts: undefined,
     collections: undefined,
   };
-  closeWalls(context);
   advancePlayers(context);
   processEnemyHits(context, advanceEnemyMovement(context));
   collectArenaMods(context);

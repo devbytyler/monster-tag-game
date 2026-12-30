@@ -21,7 +21,6 @@ export function advanceMagneticPickup(
   sources: readonly MagneticSource[],
   collectors: readonly Collector[],
   dt: number,
-  wallInset = 0,
 ): { position: Position; velocity: Position } {
   if (!(dt > 0) || !Number.isFinite(dt)) throw new Error("Invalid magnetic elapsed time.");
   let ax = 0;
@@ -60,7 +59,7 @@ export function advanceMagneticPickup(
     dy *= (MAX_SPEED * dt) / distance;
   }
   const unclamped = { x: position.x + dx, y: position.y + dy };
-  const next = clampModPosition(unclamped, wallInset);
+  const next = clampModPosition(unclamped);
   if (next.x !== unclamped.x) nextVelocity.x = 0;
   if (next.y !== unclamped.y) nextVelocity.y = 0;
 

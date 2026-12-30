@@ -284,11 +284,10 @@ describe("game simulation", () => {
   it("cycles independently through party levels with their configured durations", () => {
     const first = party()[Symbol.iterator]();
     const second = party()[Symbol.iterator]();
-    const rounds = Array.from({ length: 7 }, () => first.next().value);
+    const rounds = Array.from({ length: 6 }, () => first.next().value);
     expect(rounds.map((level) => level?.duration)).toEqual([
       undefined,
       30,
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -300,14 +299,13 @@ describe("game simulation", () => {
       minions.mods,
       glutton.mods,
       squeeze.mods,
-      DEFAULT_GAME_CONFIG.mods,
       rounds[0]?.mods,
     ]);
-    expect(rounds[0]?.enemies).toBe(rounds[6]?.enemies);
+    expect(rounds[0]?.enemies).toBe(rounds[5]?.enemies);
     expect(second.next().value?.enemies).toBe(rounds[0]?.enemies);
   });
 
-  it("closes the Squeeze walls, pushing everything inside them up to the limit", () => {
+  it("closes the Squeeze walls, pushing characters but not pickups, up to the limit", () => {
     const game = createGame([{ id: "one", health: 1, velocity: 0 }], () => 0.5, squeeze);
     const corner = {
       ...game,
@@ -324,12 +322,16 @@ describe("game simulation", () => {
     expect(first.state.activePlayers.get("one")?.position).toEqual({ x: 37, y: 48.5 });
     expect(first.state.enemies[0].position.x).toBeLessThanOrEqual(600);
     expect(first.state.enemies[0].position.y).toBeLessThanOrEqual(350);
-    expect(first.state.arenaMods[0].position.x).toBeLessThan(610);
-    expect(first.state.arenaMods[0].position.y).toBeGreaterThan(48);
+    expect(first.state.arenaMods[0].position).toEqual({ x: 620, y: 30 });
 
     const closed = advanceGame(first.state, new Map(), 100, random).state;
     expect(closed.wallInset).toBe(150);
-    for (const { position } of closed.arenaMods) {
+    // Earlier pickups stay put, covered or not; later ones spawn inside the walls.
+    const earlier = first.state.arenaMods;
+    expect(closed.arenaMods.slice(0, earlier.length)).toEqual(earlier);
+    const spawned = closed.arenaMods.slice(earlier.length);
+    expect(spawned.length).toBeGreaterThan(0);
+    for (const { position } of spawned) {
       expect(position.x).toBeGreaterThan(158);
       expect(position.x).toBeLessThan(482);
       expect(position.y).toBeGreaterThan(166);

@@ -204,17 +204,15 @@ export function createArenaMods(
 }
 
 /**
- * Keeps a pickup inside the walls, which may have closed in.
+ * Keeps a pickup inside the arena.
  *
  * @example
- * clampModPosition({ x: 0, y: 200 }, 50); // x is pushed to MOD_SIDE_EDGE + 50
+ * clampModPosition({ x: 0, y: 200 }); // { x: MOD_SIDE_EDGE, y: 200 }
  */
-export function clampModPosition({ x, y }: Position, wallInset = 0): Position {
-  const sideEdge = MOD_SIDE_EDGE + wallInset;
-  const edge = MOD_EDGE + wallInset;
+export function clampModPosition({ x, y }: Position): Position {
   return {
-    x: Math.max(sideEdge, Math.min(ARENA_WIDTH - sideEdge, x)),
-    y: Math.max(edge, Math.min(ARENA_HEIGHT - edge, y)),
+    x: Math.max(MOD_SIDE_EDGE, Math.min(ARENA_WIDTH - MOD_SIDE_EDGE, x)),
+    y: Math.max(MOD_EDGE, Math.min(ARENA_HEIGHT - MOD_EDGE, y)),
   };
 }
 

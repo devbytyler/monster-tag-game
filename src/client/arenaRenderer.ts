@@ -8,13 +8,7 @@ import {
   Text,
 } from "pixi.js";
 import type { Texture } from "pixi.js";
-import {
-  ARENA_HEIGHT,
-  ARENA_SIDE_WALL,
-  ARENA_TILE_WALL,
-  ARENA_WIDTH,
-  type Position,
-} from "../shared/arena";
+import { ARENA_HEIGHT, ARENA_WIDTH, type Position } from "../shared/arena";
 import { characterBounds, DEFAULT_CHARACTER_SIZE } from "../shared/character";
 import { enemyCollisionShape, type EnemyImpact } from "../shared/enemy";
 import { DEFAULT_GAME_CONFIG } from "../shared/game";
@@ -31,6 +25,7 @@ import arenaBackgroundUrl from "./assets/catacomb-arena.webp";
 import { createVelocityTrail } from "./velocityTrail";
 import { TARGET_CUE_MS } from "./targetCues";
 import type { CollectionCue } from "./GameCanvas";
+import { drawWalls } from "./walls";
 
 const MARKER_RADIUS = 7;
 const MYSTERY_BOX_SIZE = 21;
@@ -518,20 +513,11 @@ export async function createArenaRenderer() {
   const updateWalls = (inset: number) => {
     if (drawnWallInset === inset) return;
     drawnWallInset = inset;
-    walls.clear();
-    if (inset <= 0) return;
-    if (!walls.parent) background.addChild(walls);
-    const x = ARENA_SIDE_WALL + inset;
-    const y = ARENA_TILE_WALL + inset;
-    const width = ARENA_WIDTH - 2 * x;
-    const height = ARENA_HEIGHT - 2 * y;
-    walls
-      .rect(0, 0, ARENA_WIDTH, y)
-      .rect(0, ARENA_HEIGHT - y, ARENA_WIDTH, y)
-      .rect(0, y, x, height)
-      .rect(ARENA_WIDTH - x, y, x, height)
-      .fill({ color: 0x3f3f46 });
-    walls.rect(x, y, width, height).stroke({ color: 0xa1a1aa, width: 3 });
+    // Over the pickups so covered ones look buried, but under the characters.
+    if (inset > 0 && !walls.parent) {
+      stage.addChildAt(walls, stage.getChildIndex(players.container));
+    }
+    drawWalls(walls, inset);
   };
   const pickups = markerLayer((mod: ArenaMod) => createPickupMarker(mod, potion, pickupSprites));
   const players = markerLayer<PlayerMarker, ReturnType<typeof createPlayerMarker>>((player) =>

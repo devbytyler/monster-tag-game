@@ -1,4 +1,4 @@
-import { DEFAULT_GAME_CONFIG, type GameConfig } from "../game";
+import { type GameConfig } from "../game";
 import { glutton, mineField, minions, speedDemon, squeeze } from "../levels";
 
 /**
@@ -10,7 +10,7 @@ import { glutton, mineField, minions, speedDemon, squeeze } from "../levels";
 export function party(): Iterable<GameConfig> {
   return {
     *[Symbol.iterator]() {
-      const levels = [mineField, speedDemon, minions, glutton, squeeze, DEFAULT_GAME_CONFIG];
+      const levels = [mineField, speedDemon, minions, glutton, squeeze];
       while (true) {
         yield* levels;
       }
