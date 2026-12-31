@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  createGame,
-  DEFAULT_GAME_CONFIG,
-  gameOutcome,
-  removeGamePlayer,
-  restoreGame,
-  type GameConfig,
-} from "../game";
+import { createGame, gameOutcome, removeGamePlayer, restoreGame, type GameConfig } from "../game";
 import { SIZE, SPEED } from "../levelStats";
-import { ish } from "../util";
+import { randomMod } from "../mods";
+import { every, ish } from "../util";
 import { zombies } from "./index";
 
 function nextRound(rounds: Iterator<GameConfig>): GameConfig {
@@ -26,7 +20,7 @@ describe("zombies", () => {
       const config = nextRound(firstMatch);
       const enemies = Array.from(config.enemies);
       expect(config.duration).toBe(20);
-      expect(config.mods).toBe(DEFAULT_GAME_CONFIG.mods);
+      expect(config.mods).toEqual([every(ish(15), randomMod)]);
       expect(enemies).toHaveLength(round * round);
       expect(enemies).toEqual(
         Array.from({ length: round * round }, (_, index) => ({
